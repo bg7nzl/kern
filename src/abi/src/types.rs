@@ -465,12 +465,17 @@ impl KrxApiTable {
             return;
         }
         self.fill_rect(x + 1, y, 1, h, COLOR_FILL);
-        let th = self
-            .udivmod(
-                (h as u32) * (visible as u32) + ((total as u32) >> 1),
-                total as u32,
-            )
-            .clamp(4, h as u32) as u8;
+        let raw_th = self.udivmod(
+            (h as u32) * (visible as u32) + ((total as u32) >> 1),
+            total as u32,
+        );
+        let th = if raw_th < 4 {
+            4u8
+        } else if raw_th > h as u32 {
+            h
+        } else {
+            raw_th as u8
+        };
         let max_off = (total - visible) as u32;
         let travel = (h - th) as u32;
         let pos = (scroll as u32).min(max_off);

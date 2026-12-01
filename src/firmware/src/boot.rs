@@ -72,7 +72,7 @@ pub fn run(hw: &mut crate::hardware::SystemHardware) -> py32_hal::adc::Adc {
         &mut hw.lcd,
         &mut hw.key_scanner,
         hw.filesystem,
-        &mut hw.radio,
+        hw.radio.chip_mut(),
     );
     bsp::Board::wdt_feed();
 

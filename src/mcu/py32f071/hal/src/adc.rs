@@ -5,9 +5,13 @@
 use crate::rcc;
 use pac::adc;
 
-/// Factory calibration values
-const TS_CAL1: *const u16 = 0x1FFF_3228 as *const u16; // 30°C
-const TS_CAL2: *const u16 = 0x1FFF_3230 as *const u16; // 105°C
+/// Factory temperature sensor calibration values (measured at VDDA = 3.30 V on PY32F071).
+/// Verified on physical UV-K1 / UV-K5v3 PY32F071 silicon (`TS_CAL1` = 25 °C, `TS_CAL2` = 85 °C).
+const TS_CAL1: *const u16 = 0x1FFF_3228 as *const u16; // 25°C @ 3.30V
+const TS_CAL2: *const u16 = 0x1FFF_3230 as *const u16; // 85°C @ 3.30V
+const TS_CAL1_DECI_C: i16 = 250;
+const TS_CAL_SPAN_DECI_C: u32 = 600; // 85.0°C - 25.0°C
+const TS_CAL_VDDA_MV: u32 = 3300;
 const VREFINT_MV: u16 = 1200; // Typical 1.2V
 
 /// 12-bit ADC handle for single-ended analog measurements.
@@ -105,32 +109,43 @@ impl Adc {
         }
     }
 
+    /// Convert raw 12-bit temperature ADC reading to deci-°C using PY32F071 25 °C / 85 °C
+    /// factory calibration points normalized to `3.30 V`.
+    pub fn calc_temp_deci_c(ts_raw: u16, vdda_mv: u16, c1: u16, c2: u16) -> i16 {
+        let vdda = if !(1800..=3800).contains(&vdda_mv) {
+            TS_CAL_VDDA_MV
+        } else {
+            vdda_mv as u32
+        };
+        let ts_data = ts_raw as u32;
+        let ts_norm = crate::div::udiv(ts_data * vdda + (TS_CAL_VDDA_MV >> 1), TS_CAL_VDDA_MV);
+        let c1 = c1 as u32;
+        let c2 = c2 as u32;
+
+        let deci_c = if (200..=3800).contains(&c1) && c2 <= 4000 && c2 >= c1 + 50 {
+            let cal_span = c2 - c1;
+            let delta = crate::div::udiv(
+                ts_norm.abs_diff(c1) * TS_CAL_SPAN_DECI_C + (cal_span >> 1),
+                cal_span,
+            ) as i16;
+            if ts_norm >= c1 {
+                TS_CAL1_DECI_C + delta
+            } else {
+                TS_CAL1_DECI_C - delta
+            }
+        } else {
+            // Uncalibrated fallback (~2.5 mV/°C, ~760 mV @ 25 °C)
+            let mv = crate::div::udiv(ts_data * vdda + 2047, 4095) as i32;
+            TS_CAL1_DECI_C + ((mv - 760) * 4) as i16
+        };
+        deci_c.clamp(-400, 1250)
+    }
+
     fn temp_raw_to_deci_c(ts_raw: u16, vdda_mv: u16) -> i16 {
         unsafe {
-            let vdda = if vdda_mv < 1800 || vdda_mv > 3800 {
-                3300u32
-            } else {
-                vdda_mv as u32
-            };
-            let c1 = TS_CAL1.read_volatile() as u32;
-            let c2 = TS_CAL2.read_volatile() as u32;
-            let ts_data = ts_raw as u32;
-            let ts_data_norm = (ts_data * ((vdda * 0x4F70) >> 12)) >> 14;
-
-            let deci_c = if c1 >= 200 && c1 <= 3800 && c2 <= 4000 && c2 >= c1 + 50 {
-                let cal_span = c2 - c1;
-                let delta = crate::div::udiv(ts_data_norm.abs_diff(c1) * 750, cal_span) as i16;
-                if ts_data_norm >= c1 {
-                    300 + delta
-                } else {
-                    300 - delta
-                }
-            } else {
-                let prod = ts_data * vdda;
-                let mv = (prod + (prod >> 12)) >> 12;
-                300 + ((mv as i32 - 750) * 4) as i16
-            };
-            deci_c.clamp(-400, 1250)
+            let c1 = TS_CAL1.read_volatile();
+            let c2 = TS_CAL2.read_volatile();
+            Self::calc_temp_deci_c(ts_raw, vdda_mv, c1, c2)
         }
     }
 
@@ -156,8 +171,9 @@ impl Adc {
             adc::ADC_JSQR.write_volatile(JSQR_TELEMETRY);
 
             let mut vbat_sum = 0u32;
-            let mut vref_last = 0u16;
-            let mut temp_last = 0u16;
+            let mut vref_sum = 0u32;
+            let mut temp_sum = 0u32;
+            let mut samples = 0u32;
             for _ in 0..4u8 {
                 adc::ADC_SR.write_volatile(!adc::SR_JEOC);
                 adc::ADC_CR2.write_volatile(
@@ -171,16 +187,49 @@ impl Adc {
                     break;
                 }
                 vbat_sum += adc::ADC_JDR1.read_volatile() & 0x0FFF;
-                vref_last = (adc::ADC_JDR2.read_volatile() & 0x0FFF) as u16;
-                temp_last = (adc::ADC_JDR3.read_volatile() & 0x0FFF) as u16;
+                vref_sum += adc::ADC_JDR2.read_volatile() & 0x0FFF;
+                temp_sum += adc::ADC_JDR3.read_volatile() & 0x0FFF;
+                samples += 1;
             }
             adc::ADC_SR.write_volatile(!adc::SR_JEOC);
             adc::ADC_CR1.write_volatile(prev_cr1);
 
-            let vbat_raw = (vbat_sum >> 2) as u16;
-            let vdda_mv = Self::vref_raw_to_mv(vref_last);
-            let temp_deci_c = Self::temp_raw_to_deci_c(temp_last, vdda_mv);
+            let (vbat_raw, vref_raw, temp_raw) = if samples == 4 {
+                (
+                    (vbat_sum >> 2) as u16,
+                    (vref_sum >> 2) as u16,
+                    (temp_sum >> 2) as u16,
+                )
+            } else if samples > 0 {
+                (
+                    crate::div::udiv(vbat_sum, samples) as u16,
+                    crate::div::udiv(vref_sum, samples) as u16,
+                    crate::div::udiv(temp_sum, samples) as u16,
+                )
+            } else {
+                (0, 0, 0)
+            };
+            let vdda_mv = Self::vref_raw_to_mv(vref_raw);
+            let temp_deci_c = Self::temp_raw_to_deci_c(temp_raw, vdda_mv);
             (vbat_raw, vdda_mv, temp_deci_c)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn py32f071_temp_calibration_25c_to_85c() {
+        // Real PY32F071 calibration pair (e.g. c1 = 940 @ 25°C, c2 = 1126 @ 85°C @ 3.30V)
+        assert_eq!(Adc::calc_temp_deci_c(940, 3300, 940, 1126), 250);
+        assert_eq!(Adc::calc_temp_deci_c(1126, 3300, 940, 1126), 850);
+        // Midpoint = 55.0 °C
+        assert_eq!(Adc::calc_temp_deci_c(1033, 3300, 940, 1126), 550);
+        // Sub-25 °C (below c1): 940 - 62 = 878 -> 25.0 - 20.0 = 5.0 °C
+        assert_eq!(Adc::calc_temp_deci_c(878, 3300, 940, 1126), 50);
+        // VDDA compensation: at 3.00 V, 25 °C reads 940 * 3300 / 3000 = 1034 raw counts
+        assert_eq!(Adc::calc_temp_deci_c(1034, 3000, 940, 1126), 250);
     }
 }

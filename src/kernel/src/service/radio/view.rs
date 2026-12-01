@@ -1,6 +1,6 @@
 //! Lock-Free `SeqLock<RadioView>` (32 B) for Zero-Contention RF Telemetry.
 //!
-//! Updated inside `RadioCoordinator::tick_10ms`; read in $O(1)$ by UI status bars,
+//! Updated inside `Radio::tick_10ms`; read in $O(1)$ by UI status bars,
 //! `LauncherApp`, `Op::SysProp(0xE0..=0xFE)`, and RigWire with zero `BK4829` bus contention.
 
 use core::cell::UnsafeCell;

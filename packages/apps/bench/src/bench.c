@@ -186,7 +186,7 @@ int krx_main(u32 op, const KrxApiTable* api, const void* param) {
             TAB_TITLES, (u16)(sizeof(TAB_TITLES) - 1u)
         );
 
-        static const char* const ACT_LBL[6] = { "Toast", "Modal", "Sweep", "Tone", "Test", "Torch" };
+        static const char ACT_LBL[6][6] = { "Toast", "Modal", "Sweep", "Tone", "Test", "Torch" };
         const char* act = ACT_LBL[g_st.tab];
         krx_ui_draw_key_badge(api, 2, 56, (const u8*)"*#", 2u, (const u8*)"Tab", 3u);
         krx_ui_draw_key_badge(api, 40, 56, (const u8*)"M", 1u, (const u8*)act, bench_slen(act));

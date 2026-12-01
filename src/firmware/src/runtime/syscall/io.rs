@@ -169,12 +169,12 @@ pub unsafe fn op_io_bus(a0: usize, a1: usize, a2: usize) -> usize {
         }
         io_bus::GPIO_GET => return hw_gpio_read(a1 as u8) as usize,
         io_bus::RF_RD => {
-            let (_, radio) = crate::services::state_and_radio();
-            return radio.read_reg(a1 as u8) as usize;
+            return crate::services::radio_mut().chip_mut().read_reg(a1 as u8) as usize;
         }
         io_bus::RF_WR => {
-            let (_, radio) = crate::services::state_and_radio();
-            radio.write_reg(a1 as u8, a2 as u16);
+            crate::services::radio_mut()
+                .chip_mut()
+                .write_reg(a1 as u8, a2 as u16);
             return 0;
         }
         _ => {}

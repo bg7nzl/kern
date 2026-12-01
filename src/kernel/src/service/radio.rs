@@ -2,8 +2,9 @@
 
 pub mod af;
 pub mod agc;
-pub mod arbitrator;
 pub mod channel;
+pub mod claims;
+pub mod engine;
 pub mod event;
 pub mod fsk;
 pub mod modulation;
@@ -14,14 +15,17 @@ pub mod squelch;
 pub mod tone;
 pub mod tone_gen;
 pub mod tuner;
+pub mod tx;
 pub mod vernier;
 pub mod view;
 pub mod vox;
+pub mod watch;
 
 pub use af::*;
 pub use agc::*;
-pub use arbitrator::*;
 pub use channel::*;
+pub use claims::*;
+pub use engine::*;
 pub use event::*;
 pub use fsk::*;
 pub use modulation::*;
@@ -32,9 +36,11 @@ pub use squelch::*;
 pub use tone::*;
 pub use tone_gen::*;
 pub use tuner::*;
+pub use tx::*;
 pub use vernier::*;
 pub use view::*;
 pub use vox::*;
+pub use watch::*;
 
 /// Transceiver front-panel RF status indicator state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

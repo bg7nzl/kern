@@ -3,20 +3,12 @@
 
 use super::{ptr_ref, ptr_ref_mut, ptr_slice, ptr_slice_mut};
 use crate::data::ChannelRecord;
-use crate::services::radio::RadioCoordinator;
-use drivers::bk4829::Bk4829;
+use drivers::bk4829::AfType;
 use kernel::proc::abi::{KrxRadioState, KrxSweepReq, KrxSymbol};
 use kernel::service::radio::{
-    CssTailMode, RfResourceMask, RfSquelch, RfSubaudible, RfToneGenerator, SubaudibleTone, VfoSlot,
+    Actor, ClaimIntent, CssTailMode, ModulationMode, RfPowerLevel, RfRes, RfSquelch, RfSubaudible,
+    RfToneGenerator, SubaudibleTone, TxPayload, VfoSlot, claim_flags, tier,
 };
-
-#[inline(always)]
-fn with_radio<R>(
-    f: impl FnOnce(&mut RadioCoordinator, &mut Bk4829<'static, bsp::RadioBus>) -> R,
-) -> R {
-    let (st, radio) = crate::services::state_and_radio();
-    f(&mut st.coord, radio)
-}
 
 #[cfg(feature = "fm_radio")]
 #[inline(always)]
@@ -30,20 +22,14 @@ fn fm_tuner() -> drivers::bk1080::Bk1080<
     )
 }
 
-fn active_krx_token(exclusive: bool) -> kernel::service::radio::ClientToken {
-    use kernel::service::radio::{ClientId, ClientToken, LockTier};
+#[inline(always)]
+fn caller_actor() -> Actor {
     let pid = super::service::active_caller_pid();
-    let id = if pid > 1 {
-        ClientId::for_krx_pid(pid)
+    if pid > 1 {
+        Actor::Proc(pid)
     } else {
-        ClientId::VFO_UI
-    };
-    let tier = if exclusive {
-        LockTier::EXCLUSIVE
-    } else {
-        LockTier::FOREGROUND
-    };
-    ClientToken::new(id, tier)
+        Actor::INPUT
+    }
 }
 
 /// Result of an operation refused because the image lacks `Cap::RadioTx`.
@@ -71,30 +57,28 @@ fn decode_subaudible(kind: u8, value: u16) -> SubaudibleTone {
     }
 }
 
-/// Read any live radio scalar (`0xE0..=0xF8`) through `RadioCoordinator` & `Bk4829`.
+/// Read any live radio scalar (`0xE0..=0xF8`) through `Radio`.
 pub fn radio_prop_get(id: u8) -> usize {
     use ::abi::prop;
-    with_radio(|coord, radio| match id {
-        prop::RF_FREQ | prop::RF_BANDWIDTH | prop::RF_MODULATION | prop::RF_TX => {
-            let ch = coord.active_channel();
-            match id {
-                prop::RF_FREQ => ch.rx_frequency_hz as usize,
-                prop::RF_BANDWIDTH => ch.bandwidth().in_hz() as usize,
-                prop::RF_MODULATION => ch.modulation as usize,
-                _ => coord.is_transmitting as usize,
-            }
-        }
-        prop::RF_RSSI => radio.get_rssi_dbm() as i32 as u32 as usize,
-        prop::RF_CARRIER => usize::from(coord.carrier_active || radio.is_carrier_open()),
-        prop::RF_MONITOR => coord.monitor_active as usize,
+    let r = crate::services::radio_mut();
+    match id {
+        prop::RF_FREQ => r.active().rx_frequency_hz as usize,
+        prop::RF_BANDWIDTH => r.active().bandwidth().in_hz() as usize,
+        prop::RF_MODULATION => r.active().modulation as usize,
+        prop::RF_TX => r.is_tx() as usize,
+        prop::RF_RSSI => r.chip_mut().get_rssi_dbm() as i32 as u32 as usize,
+        prop::RF_CARRIER => usize::from(r.carrier_open || r.chip_mut().is_carrier_open()),
+        prop::RF_MONITOR => r.monitor as usize,
         prop::RF_GLITCH..=prop::RF_NOISE => {
             const REG_LUT: [u8; 3] = [0x63, 0x66, 0x65];
-            (radio.read_reg(REG_LUT[(id - prop::RF_GLITCH) as usize]) & 0xFF) as usize
+            (r.chip_mut()
+                .read_reg(REG_LUT[(id - prop::RF_GLITCH) as usize])
+                & 0xFF) as usize
         }
         prop::RF_AFC..=prop::RF_CTCSS_SCAN => {
             const EXT_LUT: [u8; 4] = [0x6D, 0x6E, 0x6F, 0x68];
             let reg = EXT_LUT[(id - prop::RF_AFC) as usize];
-            let raw = radio.read_reg(reg);
+            let raw = r.chip_mut().read_reg(reg);
             if id == prop::RF_CTCSS_SCAN {
                 drivers::bk4829::subaudible::reg_to_ctcss_deci_hz(raw) as usize
             } else {
@@ -110,47 +94,79 @@ pub fn radio_prop_get(id: u8) -> usize {
             0
         }
         _ => 0,
-    })
+    }
 }
 
-/// Write any live radio scalar (`0xE4..=0xF8`) through `RadioCoordinator` & `Bk4829`.
+/// Write any live radio scalar (`0xE4..=0xF8`) through `Radio`.
 pub fn radio_prop_set(id: u8, val: usize) -> usize {
     use ::abi::prop;
-    with_radio(|coord, radio| match id {
-        prop::RF_MODULATION..=prop::RF_AGC => {
-            let slot = coord.active_vfo;
-            coord.set_slot_param(radio, slot, id - prop::RF_MODULATION, val as u8);
+    const AF_LUT: [AfType; 8] = [
+        AfType::Mute,
+        AfType::Fm,
+        AfType::Mute,
+        AfType::Mute,
+        AfType::Baseband1,
+        AfType::Baseband2,
+        AfType::Mute,
+        AfType::Am,
+    ];
+    let r = crate::services::radio_mut();
+    let slot = r.active_vfo;
+    match id {
+        prop::RF_MODULATION => {
+            r.set_modulation(slot, ModulationMode::from_u8(val as u8));
+            0
+        }
+        prop::RF_SQUELCH => {
+            r.set_squelch(slot, val as u8);
+            0
+        }
+        prop::RF_TX_POWER => {
+            r.set_power(slot, RfPowerLevel::from_u8(val as u8));
+            0
+        }
+        prop::RF_AF_MODE => {
+            r.chip_mut()
+                .set_af(AF_LUT.get(val).copied().unwrap_or(AfType::Mute));
+            0
+        }
+        prop::RF_MIC_MUTE => {
+            r.chip_mut().mute_mic(val != 0);
+            0
+        }
+        prop::RF_AGC => {
+            r.chip_mut().set_agc(val != 0);
             0
         }
         prop::RF_TX => {
-            if val != 0 {
-                let perm = coord.request_ptt_start(radio, active_krx_token(false));
+            let res = if val != 0 {
+                let env = crate::services::radio::radio_env();
+                let perm = r.request_tx_start(caller_actor(), tier::FG, TxPayload::Voice, &env);
                 if perm.is_granted() {
                     0
                 } else {
                     (perm as usize) + 1
                 }
             } else {
-                coord.request_ptt_stop(radio);
+                r.request_tx_stop();
                 0
-            }
+            };
+            crate::TX_ACTIVE_IRQ.store(r.is_tx(), core::sync::atomic::Ordering::Release);
+            res
         }
         prop::RF_MONITOR => {
-            let target = if val >= 2 {
-                !coord.monitor_active
-            } else {
-                val != 0
-            };
-            coord.set_monitor(radio, target);
-            usize::from(coord.monitor_active)
+            let target = if val >= 2 { !r.monitor } else { val != 0 };
+            r.set_monitor(target);
+            usize::from(r.monitor)
         }
-        prop::RF_WATCH_MODE => usize::from(!coord.apply_watch_mode(radio, val as u32)),
+        prop::RF_WATCH_MODE => usize::from(!r.apply_watch_packed(val as u32)),
         prop::RF_TAIL => {
-            radio.send_css_tail(CssTailMode::Tone55Hz);
+            r.chip_mut().send_css_tail(CssTailMode::Tone55Hz);
             0
         }
         prop::RF_UNLOCK_VFO => {
-            usize::from(!coord.release_client_lock(radio, active_krx_token(false).id))
+            r.revoke_actor(caller_actor());
+            0
         }
         #[cfg(feature = "fm_radio")]
         prop::FM_RSSI => {
@@ -168,12 +184,13 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
             0
         }
         _ => 0,
-    })
+    }
 }
 
 pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::rf_tune;
     use kernel::service::radio::{Bandwidth, StepSetting};
+    let r = crate::services::radio_mut();
     if a0 >= 16 {
         let bandwidth = match a1 {
             0 => Bandwidth::Narrow12k5,
@@ -184,22 +201,19 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
         let Some(step) = StepSetting::from_request_hz(a2 as u32) else {
             return 1;
         };
-        return with_radio(|coord, radio| {
-            let slot = coord.active_vfo;
-            coord.tune_slot(radio, slot, a0 as u32, Some(bandwidth), Some(step));
-            0
-        });
+        let slot = r.active_vfo;
+        r.tune(slot, a0 as u32, Some(bandwidth), Some(step));
+        return 0;
     }
     let sub = a0 as u8;
     if sub == rf_tune::BURST && (a2 as u16) != 0 && !super::has_cap(::abi::Cap::RadioTx) {
         return RF_TX_DENIED;
     }
-    with_radio(|coord, radio| match sub {
+    match sub {
         rf_tune::SUBAUDIBLE => {
             let mask = a1 as u8;
             let kind = (a1 >> 8) as u8;
-            coord.set_subaudible_split(
-                radio,
+            r.set_subaudible(
                 (mask & 1) != 0,
                 (mask & 2) != 0,
                 decode_subaudible(kind, a2 as u16),
@@ -207,35 +221,37 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
             0
         }
         rf_tune::DTMF => {
-            RadioCoordinator::set_dtmf(radio, a1 as u8, a2 as u8);
+            r.set_dtmf(a1 as u8, a2 as u8);
             0
         }
         rf_tune::BURST => {
             let dur = a2 as u16;
             if dur == 0 {
-                coord.stop_1750hz_burst(radio);
+                r.stop_1750hz();
                 0
             } else {
-                usize::from(!coord.trigger_1750hz_burst(radio, dur))
+                let env = crate::services::radio::radio_env();
+                usize::from(!r.trigger_1750hz(caller_actor(), dur, &env))
             }
         }
         rf_tune::TONES_RAW | rf_tune::TONES_HZ => {
             let (t1, g1) = (a1 as u16, (a1 >> 16) as u8);
             let (t2, g2) = (a2 as u16, (a2 >> 16) as u8);
             if sub == rf_tune::TONES_HZ {
-                RadioCoordinator::set_dual_tones_hz(radio, t1, g1, t2, g2);
+                r.set_dual_tones_hz(t1, g1, t2, g2);
             } else {
-                radio.set_dual_tones_raw(t1, g1, t2, g2);
+                r.chip_mut().set_dual_tones_raw(t1, g1, t2, g2);
             }
             0
         }
         _ => 1,
-    })
+    }
 }
 
 pub unsafe fn op_rf_vfo(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::rf_vfo;
-    with_radio(|coord, radio| match a0 as u8 {
+    let r = crate::services::radio_mut();
+    match a0 as u8 {
         rf_vfo::GET_CHANNEL | rf_vfo::SET_CHANNEL => {
             let is_get = (a0 as u8) == rf_vfo::GET_CHANNEL;
             let (Some(vfo), Some(rec)) = (decode_vfo_slot(a1 as u8), unsafe {
@@ -249,19 +265,20 @@ pub unsafe fn op_rf_vfo(a0: usize, a1: usize, a2: usize) -> usize {
             if is_get {
                 unsafe { core::ptr::write_bytes(rec, 0, 1) };
                 rec.zone_mask = 1;
-                coord.save_vfo_to_channel(vfo, rec);
-                let memory = coord.vfo_memory_index[vfo.index().min(2)];
+                r.save_channel(vfo, rec);
+                let memory = r.mem_index[vfo.index().min(2)];
                 return memory.map_or(0, |i| i as usize + 1) << 8;
             }
             let memory = ((a1 >> 8) as u16).checked_sub(1);
-            coord.load_channel_into_vfo(radio, vfo, memory, rec);
+            r.load_channel(vfo, memory, rec);
             0
         }
         rf_vfo::STATE => {
             let Some(out) = (unsafe { ptr_ref_mut(a1 as *mut KrxRadioState) }) else {
                 return 1;
             };
-            coord.fill_krx_state(active_krx_token(false), out);
+            let env = crate::services::radio::radio_env();
+            r.fill_krx_state(caller_actor(), tier::FG, &env, out);
             0
         }
         rf_vfo::LOCK => {
@@ -270,13 +287,21 @@ pub unsafe fn op_rf_vfo(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(vfo) = decode_vfo_slot(slot) else {
                 return 1;
             };
-            let res = RfResourceMask(a1 as u16);
-            let token = active_krx_token(exclusive);
+            let res = RfRes(a1 as u16);
+            let t = if exclusive { tier::EXCL } else { tier::FG };
             let lease_ms = if (a2 as u16) == 0 { 1500 } else { a2 as u16 };
-            usize::from(!coord.request_resource_lock(token, res, vfo, lease_ms, false))
+            usize::from(!r.acquire_claim(
+                caller_actor(),
+                t,
+                res,
+                vfo,
+                ClaimIntent::HoldSlot,
+                lease_ms,
+                claim_flags::NONE,
+            ))
         }
         _ => 1,
-    })
+    }
 }
 
 pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
@@ -285,23 +310,24 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
     if sub == rf_bulk::FSK_SEND && !super::has_cap(::abi::Cap::RadioTx) {
         return RF_TX_DENIED;
     }
-    with_radio(|coord, radio| match sub {
+    let r = crate::services::radio_mut();
+    match sub {
         rf_bulk::SWEEP => {
-            let Some(r) = (unsafe { ptr_ref(a1 as *const KrxSweepReq) }) else {
+            let Some(req) = (unsafe { ptr_ref(a1 as *const KrxSweepReq) }) else {
                 return 0;
             };
             let Some(bytes) =
-                (unsafe { ptr_slice_mut(r.out_rssi as *mut u8, (r.count as usize) * 2) })
+                (unsafe { ptr_slice_mut(req.out_rssi as *mut u8, (req.count as usize) * 2) })
             else {
                 return 0;
             };
             let slice = unsafe {
-                core::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut i16, r.count as usize)
+                core::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut i16, req.count as usize)
             };
-            coord.sweep_rssi(radio, r.start_hz, r.step_hz, slice)
+            r.sweep_rssi(req.start_hz, req.step_hz, slice)
         }
         rf_bulk::SYMBOLS => {
-            if coord.is_transmitting && !super::has_cap(::abi::Cap::RadioTx) {
+            if r.is_tx() && !super::has_cap(::abi::Cap::RadioTx) {
                 return RF_TX_DENIED;
             }
             let count = a2 as u16;
@@ -311,12 +337,16 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             let slice = unsafe {
                 core::slice::from_raw_parts(bytes.as_ptr() as *const KrxSymbol, count as usize)
             };
-            RadioCoordinator::emit_symbols(radio, slice);
+            let chip = r.chip_mut();
+            for sym in slice {
+                chip.set_tone1_freq_word(sym.freq_word);
+                py32_hal::delay::delay_us(sym.duration_us as u32);
+            }
             0
         }
         #[cfg(feature = "rf_fsk")]
         rf_bulk::FSK_INIT => {
-            crate::services::radio::fsk_stream::FskStreamService::arm_rx_baud(radio, a1 as u16);
+            r.fsk_arm_rx(a1 as u16);
             0
         }
         #[cfg(feature = "rf_fsk")]
@@ -324,15 +354,11 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(slice) = (unsafe { ptr_slice(a1 as *const u8, (a2 as u16) as usize) }) else {
                 return 1;
             };
-            let perm =
-                coord.check_tx_permission(coord.effective_tx_slot(), active_krx_token(false));
-            if !perm.is_granted() {
-                return (perm as usize) + 1;
+            let env = crate::services::radio::radio_env();
+            match r.fsk_send(caller_actor(), slice, &env) {
+                Ok(()) => 0,
+                Err(perm) => (perm as usize) + 1,
             }
-            usize::from(
-                crate::services::radio::fsk_stream::FskStreamService::transmit_bytes(radio, slice)
-                    .is_err(),
-            )
         }
         #[cfg(feature = "rf_fsk")]
         rf_bulk::FSK_RECV => {
@@ -340,12 +366,12 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             else {
                 return 0;
             };
-            crate::services::radio::fsk_stream::FskStreamService::receive_bytes(radio, slice)
+            r.fsk_recv(slice)
         }
         #[cfg(not(feature = "rf_fsk"))]
         rf_bulk::FSK_SEND => 1,
         _ => 0,
-    })
+    }
 }
 
 #[cfg(test)]

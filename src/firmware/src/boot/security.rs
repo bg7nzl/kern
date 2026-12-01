@@ -149,11 +149,11 @@ fn process_unlock_submission(
     let mut unlocked = false;
     match res {
         Ok(true) => {
-            handle_unlock_success(&mut hw.backlight, &mut hw.radio, master_cfg, stealth);
+            handle_unlock_success(&mut hw.backlight, hw.radio.chip_mut(), master_cfg, stealth);
             unlocked = true;
         }
         Ok(false) => {
-            handle_unlock_failure(&mut hw.lcd, &mut hw.radio, hw.filesystem, stealth);
+            handle_unlock_failure(&mut hw.lcd, hw.radio.chip_mut(), hw.filesystem, stealth);
         }
         _ => {}
     }
@@ -187,7 +187,7 @@ pub fn run_boot_unlock_prompt(
     let stealth = cfg.stealth;
 
     // 1. Initial Lockout check if device rebooted while locked out
-    handle_lockout_penalty(&mut hw.lcd, &mut hw.radio, hw.filesystem);
+    handle_lockout_penalty(&mut hw.lcd, hw.radio.chip_mut(), hw.filesystem);
 
     hw.lcd.turn_on();
 
@@ -229,6 +229,7 @@ pub fn run_boot_unlock_prompt(
                 hw.backlight.wake();
                 if master_cfg.audio.key_beep != 0 {
                     hw.radio
+                        .chip_mut()
                         .play_beep(crate::services::melody::BeepType::from_u8(
                             master_cfg.audio.key_beep,
                         ));

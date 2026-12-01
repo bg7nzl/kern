@@ -29,7 +29,7 @@ CPU = ["-mthumb", "-mcpu=cortex-m0plus", "-nostdlib"]
 CFLAGS = CPU + [
     "-Os", "-fPIC", "-fPIE", "-fvisibility=hidden", "-fno-builtin", "-fno-jump-tables",
     "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections",
-    "-Wl,--gc-sections", "-Wl,--no-dynamic-linker", "-Wl,--build-id=none", "-Wl,-e,0",
+    "-Wl,--gc-sections", "-Wl,--emit-relocs", "-Wl,--no-dynamic-linker", "-Wl,--build-id=none", "-Wl,-e,0",
     "-T", os.path.join(SDK, "krx.ld"), "-I", os.path.join(SDK, "c"),
 ]
 LEAF_MAX = 1024
@@ -107,6 +107,7 @@ def build_unit(src_dir: str, out_dir: str, source: str, limit: int | None) -> st
             "-C", "link-arg=-mcpu=cortex-m0plus",
             "-C", f"link-arg=-T{ld_script}",
             "-C", "link-arg=-Wl,--gc-sections",
+            "-C", "link-arg=-Wl,--emit-relocs",
             "-C", "link-arg=-Wl,--no-dynamic-linker",
             "-C", "link-arg=-Wl,--build-id=none",
             "-C", "link-arg=-Wl,-e,0",
@@ -119,13 +120,23 @@ def build_unit(src_dir: str, out_dir: str, source: str, limit: int | None) -> st
         run("arm-none-eabi-gcc", *CFLAGS, "-I", src_dir, f"-Wa,-I{out_dir}", "-o", elf, src_path)
     size = len(objcopy(elf))
     undefs = run("arm-none-eabi-nm", "-u", elf).split()
-    relocs = run("arm-none-eabi-readelf", "-r", elf).count("R_ARM_")
+    reloc_out = run("arm-none-eabi-readelf", "-r", elf)
+    in_debug = False
+    bad_relocs: list[str] = []
+    for ln in reloc_out.splitlines():
+        if ln.startswith("Relocation section '"):
+            sec = ln.split("'")[1]
+            in_debug = sec.startswith(".rel.debug") or sec.startswith(".rela.debug") or sec.startswith(".rel.ARM")
+            continue
+        if not in_debug and any(t in ln for t in ("R_ARM_ABS", "R_ARM_GOT", "R_ARM_TARGET", "R_ARM_SBREL", "R_ARM_RELATIVE")):
+            bad_relocs.append(ln.strip())
+    relocs = len(bad_relocs)
     symbols = [line.split() for line in run("arm-none-eabi-nm", elf).splitlines()]
     entry = [s[2] for s in symbols if len(s) == 3 and s[1] in "Tt" and int(s[0], 16) & ~1 == 0]
     got = any(s[2] == "_GLOBAL_OFFSET_TABLE_" for s in symbols if len(s) == 3)
     print(f"  {stem}: {size} B")
     if undefs or relocs or got:
-        fail(f"{stem}: must have 0 undefined symbols, 0 relocations and no GOT (undefs={undefs}, relocs={relocs})")
+        fail(f"{stem}: must have 0 undefined symbols, 0 non-PIC relocations and no GOT (undefs={undefs}, relocs={relocs})")
     if not entry:
         fail(f"{stem}: no function at offset 0; mark the entry `section(\".text.entry\")`")
     if limit is not None and size > limit:

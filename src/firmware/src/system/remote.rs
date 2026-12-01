@@ -73,17 +73,16 @@ pub(super) fn enforce_tx_failsafe(hw: &mut SystemHardware, now: u32) {
     if !WIRE_TX_ACTIVE.load(Ordering::Relaxed) {
         return;
     }
-    let coord = &mut crate::radio_state().coord;
     let lost = tx_link_lost(
         true,
-        coord.is_transmitting,
+        hw.radio.is_tx(),
         LAST_WIRE_ACTIVITY_MS.load(Ordering::Relaxed),
         now,
     );
     if lost {
-        coord.stop_tx(&mut hw.radio);
+        hw.radio.stop_tx_now();
     }
-    if lost || !coord.is_transmitting {
+    if lost || !hw.radio.is_tx() {
         set_wire_tx(false);
     }
 }

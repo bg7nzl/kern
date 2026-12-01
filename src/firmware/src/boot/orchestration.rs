@@ -31,7 +31,9 @@ fn init_system_services(
     power_service
         .battery_driver
         .set_calib_const(calibration.battery_calib_const());
-    hw.radio.set_xtal_freq_trim(calibration.xtal_freq_low());
+    hw.radio
+        .chip_mut()
+        .set_xtal_freq_trim(calibration.xtal_freq_low());
 
     hw.key_scanner.configure(master_cfg.keys.hold_delay_ms());
     crate::services::telemetry::sample_battery_and_system(adc, false);
@@ -61,7 +63,7 @@ pub fn run_boot_splash(
     init_system_services(hw, master_cfg, passcode_state, adc);
 
     crate::radio_state().tone_seq.enqueue_jingle(
-        &mut hw.radio,
+        hw.radio.chip_mut(),
         hw.filesystem,
         audio_cfg.boot_jingle,
         audio_cfg.jingle_path_str(),
@@ -117,7 +119,9 @@ pub fn run_boot_splash(
     loop {
         bsp::Board::wdt_feed();
         let now_ms = py32_hal::delay::millis();
-        crate::radio_state().tone_seq.tick(&mut hw.radio, now_ms);
+        crate::radio_state()
+            .tone_seq
+            .tick(hw.radio.chip_mut(), now_ms);
         let elapsed = now_ms.wrapping_sub(start_ms);
 
         if cur_frame < FRAMES {
@@ -142,7 +146,7 @@ pub fn run_boot_splash(
         let _ = hw.usb.poll();
         if let Some((code, kernel::event::KeyState::Pressed)) = hw.key_scanner.scan() {
             crate::orchestrator::sink_key(code);
-            crate::radio_state().tone_seq.abort(&mut hw.radio);
+            crate::radio_state().tone_seq.abort(hw.radio.chip_mut());
             break;
         }
         py32_hal::delay::delay_ms(1);
@@ -277,9 +281,9 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
     // ── STAGE 2: Instant Security & Recovery Introspection (<30ms) ──
     let showed_panic = boot_stage_security_check(hw, master_cfg, passcode_state, &adc);
 
-    let _ = hw.radio.init();
+    let _ = hw.radio.chip_mut().init();
     hw.audio.init();
-    crate::hardware::apply_audio_hardware(&master_cfg.audio, &mut hw.audio, &mut hw.radio);
+    crate::hardware::apply_audio_hardware(&master_cfg.audio, &mut hw.audio, hw.radio.chip_mut());
 
     if !passcode_state.is_locked {
         crate::hardware::apply_display_hardware(

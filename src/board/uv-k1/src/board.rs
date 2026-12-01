@@ -102,9 +102,15 @@ pub struct RadioBus;
 
 impl RadioBus {
     #[inline(always)]
-    fn delay_bus() {
-        // Cached O(1) ~0.45us setup/hold scaled to active sysclk (zero RCC MMIO reads)
-        cortex_m::asm::delay(hal::rcc::radio_half_bit_cycles());
+    fn delay_write() {
+        // ~0.9 µs half-period for MCU-driven address/data writes (verified down to 1.0 µs across radios)
+        cortex_m::asm::delay(hal::rcc::radio_half_bit_cycles() << 1);
+    }
+
+    #[inline(always)]
+    fn delay_read() {
+        // ~3.1 µs turnaround & falling-edge settle for BK4829 SDATA readback (chip propagation is ~2.25 µs)
+        cortex_m::asm::delay(hal::rcc::radio_half_bit_cycles() * 7);
     }
 
     fn bitbang_write_bits(data: u16, bits: u8) {
@@ -115,9 +121,9 @@ impl RadioBus {
             } else {
                 board_pins::BK_SDA.set_low();
             }
-            Self::delay_bus();
+            Self::delay_write();
             board_pins::BK_SCL.set_high();
-            Self::delay_bus();
+            Self::delay_write();
         }
         board_pins::BK_SCL.set_low();
     }
@@ -125,7 +131,7 @@ impl RadioBus {
     fn begin_cmd(cmd: u8) {
         board_pins::BK_CSN.set_high();
         board_pins::BK_SCL.set_low();
-        Self::delay_bus();
+        Self::delay_write();
 
         board_pins::BK_CSN.set_low();
         Self::bitbang_write_bits(cmd as u16, 8);
@@ -134,7 +140,7 @@ impl RadioBus {
     fn end_cmd() {
         board_pins::BK_CSN.set_high();
 
-        Self::delay_bus();
+        Self::delay_write();
         board_pins::BK_SCL.set_high();
         board_pins::BK_SDA.set_high();
     }
@@ -142,17 +148,17 @@ impl RadioBus {
     #[inline(always)]
     fn bitbang_read_u16(&mut self) -> u16 {
         board_pins::BK_SDA.configure_input(py32_pac::gpio::PULL_UP);
-        Self::delay_bus();
+        Self::delay_read();
         let mut val: u16 = 0;
         for _ in 0..16 {
             val <<= 1;
-            board_pins::BK_SCL.set_high();
-            Self::delay_bus();
             if board_pins::BK_SDA.is_high() {
                 val |= 1;
             }
+            board_pins::BK_SCL.set_high();
+            Self::delay_write();
             board_pins::BK_SCL.set_low();
-            Self::delay_bus();
+            Self::delay_read();
         }
         board_pins::BK_SDA.configure_output(py32_pac::gpio::SPEED_LOW);
         val
@@ -172,9 +178,9 @@ impl kern_platform_traits::radio::RadioBus for RadioBus {
     fn write_reg(&mut self, addr: u8, val: u16) {
         cortex_m::interrupt::free(|_| {
             Self::begin_cmd(addr);
-            Self::delay_bus();
+            Self::delay_write();
             Self::bitbang_write_bits(val, 16);
-            Self::delay_bus();
+            Self::delay_write();
             Self::end_cmd();
         });
     }

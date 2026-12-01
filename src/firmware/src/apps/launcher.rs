@@ -592,13 +592,7 @@ impl LauncherApp {
         let torch_on = is_torch_on();
 
         #[cfg(all(target_arch = "arm", feature = "radio"))]
-        let active_freq_hz = {
-            let coord = &crate::radio_state_ref().coord;
-            coord
-                .vfo_channel(coord.active_vfo)
-                .effective_rx_freq()
-                .raw()
-        };
+        let active_freq_hz = crate::services::radio::radio_view().active_freq_hz;
         #[cfg(not(all(target_arch = "arm", feature = "radio")))]
         let active_freq_hz = 0u32;
 

@@ -5,12 +5,14 @@
 //! - `LCD_A0 = PF2` (requires Option Byte `NRST_MODE` GPIO)
 //! - `PTT = PC13` (active-low, `EXTI13`)
 //! - `AUDIO_PA_EN = PA6` (`LN4898`), `APRS_AF = PB1` (`ADC1_IN9` buffered discriminator tap)
-//! - RGB PWM Backlight: `PA15` (`LCD_GLED` `TIM1_CH1`), `PB5` (`LCD_BLED` `TIM3_CH2`), `PB6` (`LCD_RLED` `TIM1_CH3`)
+//! - RGB PWM Backlight: `PA15` (`LCD_GLED` `AF2 TIM2_CH1`), `PB5` (`LCD_BLED` `AF1 TIM3_CH2`), `PB6` (`LCD_RLED` `AF11 TIM1_CH3`)
 //! - Dual `PB8`/`PB9` `I2C1` receivers: `BK1080` (`0x40`) + `Si4732-A10` (`0x11`, HF/SSB)
-//! - `USART3` (`PB10`/`PB11`, `DMA1_Ch7`): `PHY6235SC` BLE 5.4 Wireless RigWire (`PortId::Wireless`)
-//! - `USART1` (`PA9`/`PA10`) + `BL1551B` mux (`BK4829 GPIO5/6`): Kenwood K-plug / `ATGM336H` GNSS
+//! - `USART3` (`PB10`/`PB11`, `115200 8N1`): `PHY6235SC` BLE 5.4 Wireless RigWire (`ble::Phy6235Link`)
+//! - `USART1` (`PA9`/`PA10`) + `BL1551B` mux (`BK4829 GPIO5/6`): Kenwood K-plug / `ATGM336H-5N31` GNSS
 
 #![no_std]
+
+pub mod ble;
 
 use kern_platform_traits::display::BacklightOutput;
 use py32_hal::gpio::Pin;
@@ -22,22 +24,32 @@ pub const APP_VTOR_BASE: u32 = 0x0800_2000;
 
 pub const LCD_A0: Pin = Pin::new(gpio::GPIOF_BASE, 2);
 pub const PTT: Pin = Pin::new(gpio::GPIOC_BASE, 13);
+/// Rotary power-switch sense input (`PB7`, active-high with pull-down; required for BL DFU reset).
+pub const POWER_SENSE: Pin = Pin::new(gpio::GPIOB_BASE, 7);
 pub const AUDIO_PA_EN: Pin = Pin::new(gpio::GPIOA_BASE, 6);
 pub const APRS_AF_PIN: Pin = Pin::new(gpio::GPIOB_BASE, 1);
 
 pub const LCD_GLED: Pin = Pin::new(gpio::GPIOA_BASE, 15);
 pub const LCD_BLED: Pin = Pin::new(gpio::GPIOB_BASE, 5);
 pub const LCD_RLED: Pin = Pin::new(gpio::GPIOB_BASE, 6);
+pub const LCD_RLED_AF: u8 = 11; // TIM1_CH3
+pub const LCD_GLED_AF: u8 = 2; // TIM2_CH1
+pub const LCD_BLED_AF: u8 = 1; // TIM3_CH2
 
 pub const BK_CSN: Pin = Pin::new(gpio::GPIOF_BASE, 9);
 pub const BK_SCL: Pin = Pin::new(gpio::GPIOF_BASE, 5);
 pub const BK_SDA: Pin = Pin::new(gpio::GPIOF_BASE, 6);
+pub const BK_GPIO_BT_EN: u8 = 5;
+pub const BK_GPIO_GPS_EN: u8 = 6;
 
 pub const I2C1_SCL: Pin = Pin::new(gpio::GPIOB_BASE, 8);
 pub const I2C1_SDA: Pin = Pin::new(gpio::GPIOB_BASE, 9);
+pub const SI4732_I2C_ADDR: u8 = 0x11;
+pub const BK1080_I2C_ADDR: u8 = 0x40;
 
 pub const BLE_UART_TX: Pin = Pin::new(gpio::GPIOB_BASE, 10);
 pub const BLE_UART_RX: Pin = Pin::new(gpio::GPIOB_BASE, 11);
+pub const BLE_UART_BAUD: u32 = 115_200;
 
 /// Configurable RGB backlight profile (`0..=255` per channel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

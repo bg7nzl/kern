@@ -47,7 +47,7 @@ int block_main(u32 op, const KrxApiTable* api, const void* param) {
             krx_draw_str_ex(api, 4, 44, (const u8*)"M:RUN 64-BIN SWEEP", 18u, KRX_FONT_TOMTHUMB, COLOR_FILL);
         }
     } else {
-        static const char* const TONE_LBL[4] = { "440 HZ", "880 HZ", "1000 HZ", "1750 HZ" };
+        static const char TONE_LBL[4][8] = { "440 HZ", "880 HZ", "1000 HZ", "1750 HZ" };
         const char* tl = TONE_LBL[st->aud_idx & 3u];
         krx_draw_str_ex(api, 4, 20, (const u8*)"AUDIO BENCH", 11u, KRX_FONT_MUMATRIX, COLOR_FILL);
         krx_ui_draw_tag_badge(api, 82, 13, (const u8*)tl, bench_slen(tl), 1u);

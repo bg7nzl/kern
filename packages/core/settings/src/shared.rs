@@ -1,21 +1,30 @@
 //! Shared `#[repr(C, align(4))]` State, Constants & Zero-Relocation Helpers for `settings.krx`.
 //!
-//! Resident in Zone B `[0..cache_base_off)` so every P1 v2 2 KiB domain block executes with
-//! 0 heap, minimal Cortex-M0+ stack frames, and guaranteed-live modal/OptionSheet buffers.
+//! Permanently resident in Zone B `[0..<=2048)` alongside `main.rs`, leaving `4,096 B`
+//! (`2 × 2,048 B` ways) for `.data.ramfunc` 12-cycle `P1 v2` domain block caching.
 #![allow(dead_code)]
 
 use kern_sdk::{
     COLOR_CLEAR, KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE,
-    KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxStatusBar, KrxWidget, Op, div_rem_10_u16, hash_app_action,
-    sub,
+    KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxStatusBar, KrxWidget, Op, SEC_FLAG_AVAILABLE,
+    div_rem_10_u16, hash_app_action, prop, sub,
 };
 
-// ── P1 v2 Demand-Paged Domain Blocks (0-based `SEC_BLOCK_MAP` indices) ───────
-pub const PAGE_SCHEMA: u8 = 0;
-pub const PAGE_PACKAGES: u8 = 1;
-pub const PAGE_SHORTCUTS: u8 = 2;
-pub const PAGE_ASSETS: u8 = 3;
-pub const PAGE_SYSTEM: u8 = 4;
+// ── P1 v2 Demand-Paged 2 KiB Domain Blocks (0-based `SEC_BLOCK_MAP` indices) ─
+pub const PAGE_CAT_RENDER: u8 = 0;
+pub const PAGE_CHOICES: u8 = 1;
+pub const PAGE_CAT_OPS: u8 = 2;
+pub const PAGE_PKG_LIST: u8 = 3;
+pub const PAGE_PKG_LOAD: u8 = 4;
+pub const PAGE_PKG_DETAIL: u8 = 5;
+pub const PAGE_SC_RENDER: u8 = 6;
+pub const PAGE_SC_OPS: u8 = 7;
+pub const PAGE_BANDPLANS: u8 = 8;
+pub const PAGE_BOOT: u8 = 9;
+pub const PAGE_ASSETS: u8 = 10;
+pub const PAGE_DEVICE: u8 = 11;
+pub const PAGE_INFO: u8 = 12;
+pub const PAGE_SYSTEM: u8 = 13;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
@@ -28,12 +37,28 @@ pub const VIEW_BANDPLANS: u8 = 6;
 pub const VIEW_BATT_INFO: u8 = 7;
 pub const VIEW_SYS_INFO: u8 = 8;
 
-// ── Top-level Categories ─────────────────────────────────────────────────────
+// ── Categories & Submenus ────────────────────────────────────────────────────
 pub const CAT_COUNT: u8 = 9;
 pub const CAT_LANGUAGE: u8 = 6;
 pub const CAT_SECURITY: u8 = 8;
 
-// ── Submenu Ranges & Action IDs ──────────────────────────────────────────────
+pub const CAT_NAMES: &[u8] =
+    b"Display\0Audio\0Buttons\0Battery\0Device\0Apps\0Language\0System\0Security\0";
+pub const CAT_SLICES: [(u8, u8); 9] = [
+    (0, 8),
+    (8, 7),
+    (15, 6),
+    (21, 5),
+    (26, 6),
+    (32, 6),
+    (0, 0),
+    (38, 9),
+    (47, 5),
+];
+pub const SUB_SLICES: [(u8, u8); 4] = [(52, 3), (55, 2), (57, 3), (60, 6)];
+pub const SUB_TITLES: &[u8] = b"Boot Splash\0Tweaks\0Battery Tweaks\0Runtime\0";
+
+// ── Action IDs ───────────────────────────────────────────────────────────────
 pub const ACT_INSTALLED_APPS: u8 = 1;
 pub const ACT_SYS_MODULES: u8 = 2;
 pub const ACT_SHORTCUTS: u8 = 3;
@@ -63,54 +88,107 @@ pub const ACT_SYS_STORAGE: u8 = 26;
 pub const ACT_SYS_CALIB: u8 = 27;
 pub const ACT_SYS_DFU: u8 = 28;
 
+// ── Item Kinds & Choice Table IDs ────────────────────────────────────────────
+pub const KIND_TOGGLE: u8 = 0;
+pub const KIND_NUM: u8 = 1;
+pub const KIND_CHOICE: u8 = 2;
+pub const KIND_ACTION: u8 = 3;
+
+pub const CH_BL_TIME: u8 = 0;
+pub const CH_SHADING: u8 = 1;
+pub const CH_REFRESH: u8 = 2;
+pub const CH_KEY_BEEP: u8 = 3;
+pub const CH_AUDIO_PROF: u8 = 4;
+pub const CH_PTT_MODE: u8 = 5;
+pub const CH_AUTO_LOCK: u8 = 6;
+pub const CH_F_TIMEOUT: u8 = 7;
+pub const CH_BATT_K1: u8 = 8;
+pub const CH_BATT_K5: u8 = 9;
+pub const CH_BATT_FMT: u8 = 10;
+pub const CH_AUTO_OFF: u8 = 11;
+pub const CH_LAUNCHER: u8 = 12;
+pub const CH_STARTUP: u8 = 13;
+pub const CH_PAGER: u8 = 14;
+pub const CH_SWAP: u8 = 15;
+pub const CH_CPU_CLK: u8 = 16;
+pub const CH_UART_BAUD: u8 = 17;
+pub const CH_SPLASH_ANIM: u8 = 18;
+pub const CH_SPLASH_DUR: u8 = 19;
+pub const CH_HOLD_DELAY: u8 = 20;
+pub const CH_REPEAT: u8 = 21;
+pub const CH_PWR_PROF: u8 = 22;
+
 // ── Page Command Opcodes ─────────────────────────────────────────────────────
-// Page 0: Schema & Category/Submenu engine
-pub const CMD_SCHEMA_RENDER: u8 = 0;
-pub const CMD_SCHEMA_ACTIVATE: u8 = 1;
-pub const CMD_SCHEMA_ADJUST: u8 = 2;
-pub const CMD_SCHEMA_CHOICE_APPLY: u8 = 3;
+// Page 0: Category Render & Selected Item Metadata Lookup
+pub const CMD_CAT_RENDER: u8 = 0;
+pub const CMD_CAT_LOAD_SEL: u8 = 1;
 
-// Page 1: Packages & Services browser + Detail card
+// Page 1: Choice Table Hydrator & OptionSheet Opener
+pub const CMD_CH_HYDRATE: u8 = 0;
+pub const CMD_CH_OPEN: u8 = 1;
+pub const CMD_CH_APPLY: u8 = 2;
+
+// Page 2: Navigation Controller (Confirm / Back / Modal / Adjust)
+pub const CMD_OPS_CONFIRM: u8 = 0;
+pub const CMD_OPS_BACK: u8 = 1;
+pub const CMD_OPS_MODAL: u8 = 2;
+pub const CMD_OPS_ADJUST: u8 = 3;
+
+// Page 3: Package Scanner & List Renderer
 pub const CMD_PKG_SCAN: u8 = 0;
-pub const CMD_PKG_RENDER: u8 = 1;
-pub const CMD_PKG_LOAD_DETAIL: u8 = 2;
-pub const CMD_PKG_LAUNCH: u8 = 3;
-pub const CMD_PKG_REQ_DEL: u8 = 4;
-pub const CMD_PKG_DO_DEL: u8 = 5;
+pub const CMD_PKG_RENDER_LIST: u8 = 1;
 
-// Page 2: Shortcuts & Bandplans
+// Page 4: Package Detail Loader & Launch/Remove Ops
+pub const CMD_PKG_LOAD_DETAIL: u8 = 0;
+pub const CMD_PKG_LAUNCH: u8 = 1;
+pub const CMD_PKG_REQ_DEL: u8 = 2;
+pub const CMD_PKG_DO_DEL: u8 = 3;
+pub const CMD_PKG_LAUNCH_MOD: u8 = 4;
+
+// Page 5: Package Detail Renderer
+pub const CMD_PKG_RENDER_DETAIL: u8 = 0;
+
+// Page 6/7: Shortcuts Render & Ops
+pub const CMD_SC_RENDER: u8 = 0;
 pub const CMD_SC_LOAD: u8 = 0;
-pub const CMD_SC_RENDER: u8 = 1;
-pub const CMD_SC_OPEN: u8 = 2;
-pub const CMD_SC_APPLY_PICK: u8 = 3;
-pub const CMD_SC_TOGGLE_DRAWER: u8 = 4;
-pub const CMD_BP_LOAD: u8 = 5;
-pub const CMD_BP_RENDER: u8 = 6;
-pub const CMD_BP_TOGGLE: u8 = 7;
+pub const CMD_SC_OPEN: u8 = 1;
+pub const CMD_SC_APPLY_PICK: u8 = 2;
+pub const CMD_SC_TOGGLE_DRAWER: u8 = 3;
 
-// Page 3: Assets, Language & Device Identity
+// Page 8: Bandplans
+pub const CMD_BP_LOAD: u8 = 0;
+pub const CMD_BP_RENDER: u8 = 1;
+pub const CMD_BP_TOGGLE: u8 = 2;
+
+// Page 9: Boot Hydration
 pub const CMD_ASSETS_BOOT: u8 = 0;
-pub const CMD_ASSET_OPEN: u8 = 1;
-pub const CMD_ASSET_APPLY: u8 = 2;
-pub const CMD_DEV_MODEL_SHEET: u8 = 3;
-pub const CMD_DEV_TEXT_PROMPT: u8 = 4;
-pub const CMD_DEV_MODEL_PICK: u8 = 5;
-pub const CMD_DEV_TEXT_APPLY: u8 = 6;
-pub const CMD_DEV_BATT_TWEAK_SAVE: u8 = 7;
 
-// Page 4: Telemetry, System Ops & Security Enclave
-pub const CMD_SYS_RENDER_BATT: u8 = 0;
-pub const CMD_SYS_RENDER_INFO: u8 = 1;
-pub const CMD_SYS_LAUNCH_MOD: u8 = 2;
-pub const CMD_SYS_REQ_RESET: u8 = 3;
-pub const CMD_SYS_DO_RESET: u8 = 4;
-pub const CMD_SYS_REQ_REBOOT: u8 = 5;
-pub const CMD_SYS_SEC_OPEN: u8 = 6;
-pub const CMD_SYS_SEC_ACTION: u8 = 7;
-pub const CMD_SYS_SEC_TOGGLE: u8 = 8;
-pub const CMD_SYS_SEC_TRIES_OPEN: u8 = 9;
-pub const CMD_SYS_SEC_TRIES_PICK: u8 = 10;
-pub const CMD_SYS_SEC_PIN_MODAL: u8 = 11;
+// Page 10: Language & Media Asset Pickers
+pub const CMD_ASSET_OPEN: u8 = 0;
+pub const CMD_ASSET_APPLY: u8 = 1;
+
+// Page 11: Device Identity & Battery Calib Tweak
+pub const CMD_DEV_MODEL_SHEET: u8 = 0;
+pub const CMD_DEV_TEXT_PROMPT: u8 = 1;
+pub const CMD_DEV_MODEL_PICK: u8 = 2;
+pub const CMD_DEV_TEXT_APPLY: u8 = 3;
+pub const CMD_DEV_BATT_TWEAK_SAVE: u8 = 4;
+
+// Page 12: Live Telemetry (Battery Info + System Info)
+pub const CMD_INFO_BATT: u8 = 0;
+pub const CMD_INFO_SYS: u8 = 1;
+
+// Page 13: System Ops & Security Enclave
+pub const CMD_SYS_LAUNCH_MOD: u8 = 0;
+pub const CMD_SYS_REQ_RESET: u8 = 1;
+pub const CMD_SYS_DO_RESET: u8 = 2;
+pub const CMD_SYS_REQ_REBOOT: u8 = 3;
+pub const CMD_SYS_SEC_OPEN: u8 = 4;
+pub const CMD_SYS_SEC_ACTION: u8 = 5;
+pub const CMD_SYS_SEC_TOGGLE: u8 = 6;
+pub const CMD_SYS_SEC_TRIES_OPEN: u8 = 7;
+pub const CMD_SYS_SEC_TRIES_PICK: u8 = 8;
+pub const CMD_SYS_SEC_PIN_MODAL: u8 = 9;
 
 // ── Modal Tags ───────────────────────────────────────────────────────────────
 pub const MODAL_CHOICE: u8 = 30;
@@ -132,7 +210,6 @@ pub const MODAL_SEC_VERIFY: u8 = 45;
 pub const MODAL_SEC_NEW_PIN: u8 = 46;
 pub const MODAL_SEC_CONFIRM_PIN: u8 = 47;
 
-// ── Asset Domains & Synthetic Property IDs ───────────────────────────────────
 pub const ASSET_SPLASH: u8 = 0;
 pub const ASSET_ROGER: u8 = 1;
 pub const ASSET_JINGLE: u8 = 2;
@@ -140,9 +217,8 @@ pub const ASSET_LANG: u8 = 3;
 
 pub const PROP_BATT_TWEAK: u8 = 0xFF;
 
-// ── UI Layout & `KRX_WIDGET_MENU_ITEM` Flag Bits ─────────────────────────────
 pub const VISIBLE_ROWS: u8 = 4;
-pub const ROW_START_Y: i16 = 9;
+pub const ROW_START_Y: i16 = 10;
 pub const ROW_STEP_Y: i16 = 13;
 
 pub const FLAG_SELECTED: u8 = 1 << 0;
@@ -156,8 +232,6 @@ pub const FLAG_SHORTCUT: u8 = 1 << 7;
 
 pub const APPS_MAX: usize = 12;
 pub const MAX_BP: usize = 8;
-
-// ── Mutually-Exclusive View Caches (288 B union) ─────────────────────────────
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -214,10 +288,10 @@ pub union ViewCache {
     pub meta: AppMeta,
     pub sc: ShortcutCache,
     pub bp: BandplanCache,
-    pub raw: [u8; 288],
+    pub raw: [u8; 280],
 }
 
-/// Resident shared state (`~660 B`, 4-byte aligned, permanently live in Zone B root).
+/// Resident shared state (`~644 B`, 4-byte aligned, permanently live in Zone B root).
 #[repr(C, align(4))]
 pub struct SharedState {
     pub sec_status: u32,
@@ -237,8 +311,17 @@ pub struct SharedState {
     pub saved_cat_sel: u8,
     pub saved_cat_top: u8,
     pub editing: u8,
+    pub sel_kind: u8,
+    pub sel_prop: u8,
+    pub sel_meta: u8,
+    pub sel_lo: u8,
+    pub sel_hi: u8,
+    pub sel_step: u8,
     pub choice_prop: u8,
     pub choice_meta: u8,
+    pub choice_ord: u8,
+    pub sheet_tlen: u8,
+    pub sheet_olen: u8,
     pub dirty: u8,
     pub held_key: u8,
     pub repeat_steps: u8,
@@ -258,13 +341,14 @@ pub struct SharedState {
     pub bp_sel: u8,
     pub info_sel: u8,
     pub result: u8,
-    pub cmd: u8,
+    pub modal_tag: u8,
+    pub modal_res: u8,
     pub arg0: u8,
     pub pin_len: u8,
     /// `[0]=Splash, [1]=Roger, [2]=Jingle, [3]=Lang, [4]=Model, [5]=Owner, [6]=Tag, [7]=RadioID`
     pub str_fields: [[u8; 12]; 8],
     pub sheet_title: [u8; 20],
-    pub sheet_buf: [u8; 148],
+    pub sheet_buf: [u8; 140],
     pub confirm_ok: [u8; 8],
     pub confirm_cancel: [u8; 8],
     pub fmt_buf: [u8; 20],
@@ -292,8 +376,17 @@ impl SharedState {
             saved_cat_sel: 0,
             saved_cat_top: 0,
             editing: 0,
+            sel_kind: 0,
+            sel_prop: 0,
+            sel_meta: 0,
+            sel_lo: 0,
+            sel_hi: 0,
+            sel_step: 1,
             choice_prop: 0,
             choice_meta: 0,
+            choice_ord: 0,
+            sheet_tlen: 0,
+            sheet_olen: 0,
             dirty: 0,
             held_key: 0,
             repeat_steps: 0,
@@ -313,17 +406,27 @@ impl SharedState {
             bp_sel: 0,
             info_sel: 0,
             result: 0,
-            cmd: 0,
+            modal_tag: 0,
+            modal_res: 0,
             arg0: 0,
             pin_len: 0,
             str_fields: [[0; 12]; 8],
             sheet_title: [0; 20],
-            sheet_buf: [0; 148],
+            sheet_buf: [0; 140],
             confirm_ok: [0; 8],
             confirm_cancel: [0; 8],
             fmt_buf: [0; 20],
             pin_buf: [0; 16],
-            cache: ViewCache { raw: [0; 288] },
+            cache: ViewCache { raw: [0; 280] },
+        }
+    }
+
+    #[inline(always)]
+    pub fn visible_cats(&self) -> u8 {
+        if (self.sec_status & SEC_FLAG_AVAILABLE) != 0 {
+            CAT_COUNT
+        } else {
+            CAT_COUNT - 1
         }
     }
 
@@ -344,57 +447,48 @@ impl SharedState {
     pub fn apps(&self) -> &AppListCache {
         unsafe { &self.cache.apps }
     }
-
     #[inline(always)]
     pub fn apps_mut(&mut self) -> &mut AppListCache {
         unsafe { &mut self.cache.apps }
     }
-
     #[inline(always)]
     pub fn meta(&self) -> &AppMeta {
         unsafe { &self.cache.meta }
     }
-
     #[inline(always)]
     pub fn meta_mut(&mut self) -> &mut AppMeta {
         unsafe { &mut self.cache.meta }
     }
-
     #[inline(always)]
     pub fn sc(&self) -> &ShortcutCache {
         unsafe { &self.cache.sc }
     }
-
     #[inline(always)]
     pub fn sc_mut(&mut self) -> &mut ShortcutCache {
         unsafe { &mut self.cache.sc }
     }
-
     #[inline(always)]
     pub fn bp(&self) -> &BandplanCache {
         unsafe { &self.cache.bp }
     }
-
     #[inline(always)]
     pub fn bp_mut(&mut self) -> &mut BandplanCache {
         unsafe { &mut self.cache.bp }
     }
-
     #[inline(always)]
-    pub fn raw_mut(&mut self) -> &mut [u8; 288] {
+    pub fn raw_mut(&mut self) -> &mut [u8; 280] {
         unsafe { &mut self.cache.raw }
     }
 }
 
-// ── Zero-memcpy / Zero-relocation Helpers ────────────────────────────────────
+#[inline(always)]
+pub const fn clamp_i16(v: i16, lo: i16, hi: i16) -> i16 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
 
 #[inline(always)]
 pub fn byte_at(s: &[u8], i: usize) -> u8 {
-    if i < s.len() {
-        unsafe { *s.get_unchecked(i) }
-    } else {
-        0
-    }
+    if i < s.len() { unsafe { *s.get_unchecked(i) } } else { 0 }
 }
 
 #[inline(always)]
@@ -448,11 +542,7 @@ pub fn copy_trimmed(dst: &mut [u8], src: &[u8]) {
     let mut end = src.len();
     while end > 0 {
         let b = byte_at(src, end - 1);
-        if b == 0 || b == b' ' {
-            end -= 1;
-        } else {
-            break;
-        }
+        if b == 0 || b == b' ' { end -= 1; } else { break; }
     }
     let _ = copy_bytes(dst, 0, subslice(src, 0, end));
 }
@@ -507,17 +597,23 @@ pub fn is_mod_name(s: &[u8]) -> bool {
 
 #[inline(never)]
 pub fn asset_matches(domain: u8, name: &[u8]) -> bool {
+    let n = name.len();
+    if n < 5 || byte_at(name, n - 4) != b'.' {
+        return false;
+    }
+    let a = byte_at(name, n - 3) | 32;
+    let b = byte_at(name, n - 2) | 32;
+    let c = byte_at(name, n - 1) | 32;
     if domain == ASSET_SPLASH {
-        ends_with_ci(name, b".rle") || ends_with_ci(name, b".img")
+        (a == b'r' && b == b'l' && c == b'e') || (a == b'i' && b == b'm' && c == b'g')
     } else if domain == ASSET_ROGER || domain == ASSET_JINGLE {
-        ends_with_ci(name, b".ton")
+        a == b't' && b == b'o' && c == b'n'
     } else {
-        if !ends_with_ci(name, b".lng") {
+        if !(a == b'l' && b == b'n' && c == b'g') {
             return false;
         }
-        // Skip app-scoped translations (`en_vfo.lng`) in OS Language picker.
         let mut i = 0usize;
-        while i < name.len() {
+        while i < n {
             if byte_at(name, i) == b'_' {
                 return false;
             }
@@ -527,26 +623,20 @@ pub fn asset_matches(domain: u8, name: &[u8]) -> bool {
     }
 }
 
-/// Convert `/user/rogers/01_classic.ton` -> `Classic` into `out`.
 #[inline(never)]
 pub fn format_pretty_asset(path: &[u8], out: &mut [u8]) -> usize {
     let mut start = 0usize;
     let mut i = 0usize;
     while i < path.len() {
-        if byte_at(path, i) == b'/' {
-            start = i + 1;
-        }
+        if byte_at(path, i) == b'/' { start = i + 1; }
         i += 1;
     }
     let mut end = path.len();
     i = start;
     while i < path.len() {
-        if byte_at(path, i) == b'.' {
-            end = i;
-        }
+        if byte_at(path, i) == b'.' { end = i; }
         i += 1;
     }
-    // Strip leading numeric prefix like `01_`
     let mut p = start;
     while p < end && byte_at(path, p) >= b'0' && byte_at(path, p) <= b'9' {
         p += 1;
@@ -563,9 +653,7 @@ pub fn format_pretty_asset(path: &[u8], out: &mut [u8]) -> usize {
             ch = b' ';
             cap_next = true;
         } else if cap_next {
-            if ch >= b'a' && ch <= b'z' {
-                ch -= 32;
-            }
+            if ch >= b'a' && ch <= b'z' { ch -= 32; }
             cap_next = false;
         }
         set_byte(out, w, ch);
@@ -575,7 +663,19 @@ pub fn format_pretty_asset(path: &[u8], out: &mut [u8]) -> usize {
     w
 }
 
-/// Read self-describing `__LANG_ASCII__` value from a `.lng` binary pack (if present).
+pub const fn fnv1a_32_const(bytes: &[u8]) -> u32 {
+    let mut h = 0x811C_9DC5u32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        h ^= bytes[i] as u32;
+        h = h.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    h
+}
+
+const LANG_ASCII_HASH: u32 = fnv1a_32_const(b"__LANG_ASCII__");
+
 #[inline(never)]
 pub fn read_lng_ascii_name(
     api: &KrxApiTable,
@@ -586,14 +686,11 @@ pub fn read_lng_ascii_name(
     if api.read_file_at(path, 0, hdr16) < 12 {
         return 0;
     }
-    // Check `LNG1` / `LNG2` header
     if byte_at(hdr16, 0) != b'L' || byte_at(hdr16, 1) != b'N' || byte_at(hdr16, 2) != b'G' {
         return 0;
     }
     let count = rd16(hdr16, 4) as u32;
     let str_base = (12 + count * 8) as u32;
-    // FNV-1a 32-bit hash of `__LANG_ASCII__`
-    let target = fnv1a_32(b"__LANG_ASCII__");
     let mut lo = 0u32;
     let mut hi = count;
     while lo < hi {
@@ -602,16 +699,13 @@ pub fn read_lng_ascii_name(
             return 0;
         }
         let h = u32::from_le_bytes([
-            byte_at(hdr16, 0),
-            byte_at(hdr16, 1),
-            byte_at(hdr16, 2),
-            byte_at(hdr16, 3),
+            byte_at(hdr16, 0), byte_at(hdr16, 1), byte_at(hdr16, 2), byte_at(hdr16, 3),
         ]);
-        if h == target {
+        if h == LANG_ASCII_HASH {
             let soff = rd16(hdr16, 4) as u32;
             let slen = (rd16(hdr16, 6) as usize).min(out.len());
             return api.read_file_at(path, str_base + soff, subslice_mut(out, 0, slen));
-        } else if h < target {
+        } else if h < LANG_ASCII_HASH {
             lo = mid + 1;
         } else {
             hi = mid;
@@ -620,24 +714,11 @@ pub fn read_lng_ascii_name(
     0
 }
 
-#[inline(never)]
-pub fn fnv1a_32(bytes: &[u8]) -> u32 {
-    let mut h = 0x811C_9DC5u32;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        h ^= byte_at(bytes, i) as u32;
-        h = h.wrapping_mul(0x0100_0193);
-        i += 1;
-    }
-    h
-}
-
 #[inline(always)]
 pub fn hash_app_path(path: &[u8]) -> u16 {
     hash_app_action(path, 0)
 }
 
-/// Resolve `(action, is_overridden)` for shortcut `slot` (`0..19`) in `scope` (`0=Global, 1..4=Ctx`).
 #[inline(never)]
 pub fn get_slot_action_override(keys_cfg: &[u8; 64], slot: u8, scope: u8) -> (u16, bool) {
     if scope != 0 {
@@ -656,9 +737,7 @@ pub fn get_slot_action_override(keys_cfg: &[u8; 64], slot: u8, scope: u8) -> (u1
 
 #[inline(never)]
 pub fn format_u32_into(api: &KrxApiTable, mut v: u32, dst: &mut [u8]) -> usize {
-    if dst.is_empty() {
-        return 0;
-    }
+    if dst.is_empty() { return 0; }
     if v == 0 {
         set_byte(dst, 0, b'0');
         return 1;
@@ -689,9 +768,7 @@ pub fn push_u16_dec(buf: &mut [u8], mut pos: usize, mut val: u16, dec: u8) -> us
         set_byte(&mut tmp, n, b'0' + r);
         n += 1;
         val = q;
-        if val == 0 && n > (dec as usize) {
-            break;
-        }
+        if val == 0 && n > (dec as usize) { break; }
     }
     while n > 0 && pos < buf.len() {
         if dec > 0 && n == (dec as usize) {
@@ -705,7 +782,22 @@ pub fn push_u16_dec(buf: &mut [u8], mut pos: usize, mut val: u16, dec: u8) -> us
     pos
 }
 
-/// Draw a standard 13px menu row via `KRX_WIDGET_MENU_ITEM`.
+#[inline(never)]
+pub fn scroll_adjust(st: &mut SharedState, sel: u8, total: u8, animate: bool) {
+    let mut top = st.top_row;
+    if sel < top {
+        top = sel;
+    } else if sel >= top + VISIBLE_ROWS {
+        top = sel - (VISIBLE_ROWS - 1);
+    }
+    st.top_row = top.min(total.saturating_sub(VISIBLE_ROWS));
+    let y = (st.top_row as i16) * ROW_STEP_Y;
+    st.target_y = y;
+    if !animate {
+        st.cur_y = y;
+    }
+}
+
 #[inline(never)]
 pub fn draw_row(
     api: &KrxApiTable,
@@ -732,38 +824,39 @@ pub fn draw_row(
         b: icon_flags as u8,
         _pad: [0; 2],
     };
-    let _ = api.call_op(
-        Op::UiWidget,
-        KRX_WIDGET_MENU_ITEM as usize,
-        &raw const desc as usize,
-        0,
-    );
+    let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const desc as usize, 0);
 }
 
 #[inline(never)]
 pub fn finish_list_frame(api: &KrxApiTable, scroll_px: i16, total: u8) {
-    api.fill_rect(0, 0, 128, 8, COLOR_CLEAR);
+    api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
+    api.fill_rect(0, 62, 128, 2, COLOR_CLEAR);
     if total > VISIBLE_ROWS {
         let pos = scroll_px.max(0) as u16;
         let tot = (total as u16) * (ROW_STEP_Y as u16);
         let vis = (VISIBLE_ROWS as u16) * (ROW_STEP_Y as u16);
-        api.draw_scrollbar(125, 9, 52, pos, tot, vis);
+        api.draw_scrollbar(125, 10, 52, pos, tot, vis);
     }
 }
 
-/// Set status bar title using caller's resident `SharedState::sheet_buf` (0 stack cost).
 #[inline(never)]
 pub fn set_status_title(api: &KrxApiTable, st: &mut SharedState, title: &[u8]) {
     let sb = subslice_mut(&mut st.sheet_buf, 0, 64);
     fill_bytes(sb, 0);
     set_byte(sb, 0, KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE);
     let _ = copy_bytes(sb, 12, subslice(title, 0, 16));
-    unsafe {
-        api.set_status_bar(&*(sb.as_ptr() as *const KrxStatusBar));
-    }
+    unsafe { api.set_status_bar(&*(sb.as_ptr() as *const KrxStatusBar)); }
 }
 
-/// Show a confirm dialog using resident `SharedState` buffers for `ok`/`cancel` lifetimes.
+#[inline(never)]
+pub fn enter_view(api: &KrxApiTable, st: &mut SharedState, view: u8, title: &[u8], slide: i8) {
+    st.view = view;
+    st.editing = 0;
+    st.held_key = 0;
+    st.slide_x = if api.prop_get(prop::UI_ANIMATIONS) != 0 { slide } else { 0 };
+    set_status_title(api, st, title);
+}
+
 #[inline(never)]
 pub fn show_confirm_res(
     api: &KrxApiTable,
@@ -789,21 +882,45 @@ pub fn show_confirm_res(
     );
 }
 
-/// Invoke a P1 v2 2 KiB domain block via `Op::ProcExec(PAGED_FAULT)` (12-cycle `.data.ramfunc` hit).
+#[inline(never)]
+pub fn save_cfg_crc(api: &KrxApiTable, file: &[u8], buf: &mut [u8], clen: usize) {
+    let crc = api.crc32(subslice(buf, 0, clen - 4)).to_le_bytes();
+    let _ = copy_bytes(buf, clen - 4, &crc);
+    if api.write_file(file, subslice(buf, 0, clen)) {
+        let _ = api.reload_config();
+    }
+}
+
+/// Return value from a `P1 v2` block requesting the resident root to tail-chain `(page, cmd, arg)`.
+/// Guarantees O(1) stack depth and 100% cache-eviction safety even when only 1 cache way is available.
+#[inline(always)]
+pub const fn chain_page(page_id: u8, cmd: u8, arg: u8) -> u32 {
+    0x8000_0000 | ((page_id as u32) << 16) | ((cmd as u32) << 8) | (arg as u32)
+}
+
+/// Invoke a `P1 v2` 2 KiB domain block via `Op::ProcExec(PAGED_FAULT)` (`12-cycle` SRAM hit!).
 #[inline(never)]
 pub fn call_page(api: &KrxApiTable, page_id: u8, st: &mut SharedState, cmd: u8, arg: u8) -> u32 {
-    st.cmd = cmd;
     st.arg0 = arg;
-    let addr = api.call_op(
-        Op::ProcExec,
-        sub::proc_exec::PAGED_FAULT as usize,
-        page_id as usize,
-        0,
-    );
+    let addr = api.call_op(Op::ProcExec, sub::proc_exec::PAGED_FAULT as usize, page_id as usize, 0);
     if addr == 0 {
         return 0;
     }
     let f: unsafe extern "C" fn(u32, &KrxApiTable, *mut SharedState) -> u32 =
         unsafe { core::mem::transmute(addr) };
     unsafe { f(cmd as u32, api, st as *mut SharedState) }
+}
+
+/// Resident-root eviction-proof tail-chain runner (`main.rs` only).
+#[inline(never)]
+pub fn run_page(api: &KrxApiTable, mut pg: u8, st: &mut SharedState, mut cmd: u8, mut arg: u8) -> u32 {
+    loop {
+        let r = call_page(api, pg, st, cmd, arg);
+        if (r & 0x8000_0000) == 0 {
+            return r;
+        }
+        pg = ((r >> 16) & 0xFF) as u8;
+        cmd = ((r >> 8) & 0xFF) as u8;
+        arg = (r & 0xFF) as u8;
+    }
 }

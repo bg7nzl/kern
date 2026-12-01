@@ -270,8 +270,11 @@ fn early_init() -> Board {
 #[cfg(not(test))]
 #[inline(never)]
 fn handoff(hw: &mut SystemHardware) {
-    apply_active_calibration(&mut hw.radio);
+    apply_active_calibration(hw.radio.chip_mut());
     system::restore_from_config(hw);
+    #[cfg(all(feature = "radio", feature = "filesystem"))]
+    hw.sync_radio_calibration();
+    hw.radio.reconcile();
 
     #[cfg(any(feature = "uart", feature = "usb_cdc"))]
     {
@@ -388,7 +391,7 @@ fn main() -> ! {
             core::ptr::addr_of_mut!((*p).audio),
             drivers::audio::AudioAmplifier::new(bsp::BspAudioPa),
         );
-        core::ptr::write(
+        kernel::service::radio::Radio::init_in_place(
             core::ptr::addr_of_mut!((*p).radio),
             Bk4829::new(bsp::RadioBus),
         );

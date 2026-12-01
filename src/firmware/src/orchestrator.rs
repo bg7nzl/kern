@@ -196,15 +196,14 @@ impl Orchestrator {
     }
 
     fn quench_app_radio(app_id: usize) {
-        let (state, radio) = crate::services::state_and_radio();
-        if state.coord.is_transmitting {
-            state.coord.request_ptt_stop(radio);
+        let radio = crate::services::radio_mut();
+        if radio.is_tx() {
+            radio.request_tx_stop();
         }
         if app_id >= crate::AppRegistry::count()
             && let Some(pcb) = proc_table().find_by_app(app_id)
         {
-            let cid = kernel::service::radio::ClientId::for_krx_pid(pcb.pid.0);
-            let _ = state.coord.release_client_lock(radio, cid);
+            radio.revoke_actor(kernel::service::radio::Actor::Proc(pcb.pid.0));
         }
     }
 

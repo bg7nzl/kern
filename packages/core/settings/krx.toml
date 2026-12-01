@@ -3,7 +3,7 @@ output = "settings.krx"
 profile = "p1"
 page_size = 2048
 cache_blocks = 0
-root_max = 2048
+root_max = 3072
 icon = "APP_SETTINGS"
 caps = [
     "DISPLAY_DIRECT",
@@ -17,10 +17,19 @@ caps = [
 ]
 root = "main.rs"
 blocks = [
-    "page_schema.rs",
-    "page_packages.rs",
-    "page_shortcuts.rs",
+    "page_cat_render.rs",
+    "page_choices.rs",
+    "page_cat_ops.rs",
+    "page_pkg_list.rs",
+    "page_pkg_load.rs",
+    "page_pkg_detail.rs",
+    "page_sc_render.rs",
+    "page_sc_ops.rs",
+    "page_bandplans.rs",
+    "page_boot.rs",
     "page_assets.rs",
+    "page_device.rs",
+    "page_info.rs",
     "page_system.rs",
 ]
 

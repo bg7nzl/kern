@@ -92,7 +92,7 @@ impl ToneSequencer {
             idx: 0,
             len: 0,
             priority: 0,
-            rx_pwr: 0x3FF1,
+            rx_pwr: drivers::bk4829::registers::SYS_POWER_RX,
             _pad: 0,
             deadline_ms: 0,
             notes: [ToneNote::new(0, 0); SEQUENCER_MAX_NOTES],

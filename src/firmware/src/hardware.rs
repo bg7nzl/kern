@@ -181,7 +181,7 @@ pub struct SystemHardware<'a> {
     pub orchestrator: crate::orchestrator::Orchestrator,
     #[cfg(any(feature = "uart", feature = "usb_cdc"))]
     pub wire: kernel::wire::WireEngine<SystemSerialPort>,
-    pub radio: Bk4829<'a, bsp::RadioBus>,
+    pub radio: kernel::service::radio::Radio<Bk4829<'a, bsp::RadioBus>>,
     pub lcd: St7565<bsp::LcdBus>,
 }
 
@@ -237,7 +237,7 @@ impl<'a> SystemHardware<'a> {
             config.hw_dirty &= !crate::config::HW_DIRTY_KEYS;
         }
         if (config.hw_dirty & crate::config::HW_DIRTY_AUDIO) != 0 {
-            apply_audio_hardware(&config.audio, &mut self.audio, &mut self.radio);
+            apply_audio_hardware(&config.audio, &mut self.audio, self.radio.chip_mut());
             config.hw_dirty &= !crate::config::HW_DIRTY_AUDIO;
         }
         if (config.hw_dirty & crate::config::HW_DIRTY_DISPLAY) != 0 {
@@ -299,44 +299,36 @@ impl<'a> SystemHardware<'a> {
         consumed
     }
 
+    #[cfg(all(feature = "radio", feature = "filesystem"))]
+    pub fn sync_radio_calibration(&mut self) {
+        let target = if self.radio.is_tx() {
+            self.radio.slot(self.radio.tx_slot)
+        } else {
+            self.radio.listening()
+        };
+        let freq_hz = target.rx_frequency_hz;
+        let sql = target.squelch_level;
+        let cal = crate::calibration_mut();
+        let prev_band = cal.band_idx;
+        let prev_sql = cal.squelch_lvl;
+        crate::services::calibration::refresh_active_band(cal, self.filesystem, freq_hz, sql);
+        if cal.band_idx != prev_band || cal.squelch_lvl != prev_sql {
+            <Bk4829<'_, bsp::RadioBus> as kernel::service::radio::RfSquelch>::set_squelch_level(
+                self.radio.chip_mut(),
+                sql,
+            );
+        }
+    }
+
     #[inline(never)]
     pub fn tick_radio_services(&mut self) {
         #[cfg(feature = "radio")]
         {
-            let state = crate::radio_state();
-            if crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire) {
-                crate::PVD_TX_QUENCHED.store(false, core::sync::atomic::Ordering::Release);
-                if state.coord.is_transmitting {
-                    state.coord.stop_tx(&mut self.radio);
-                }
-            }
-            let radio_ev = state.coord.tick_10ms(&mut self.radio);
-            state.rssi_dbm = state.coord.vfo_rssi(state.coord.listening_vfo);
-            let mut view = crate::services::radio::RADIO_VIEW.read();
-            let vfo_a = state
-                .coord
-                .vfo_channel(kernel::service::radio::VfoSlot::VfoA);
-            let vfo_b = state
-                .coord
-                .vfo_channel(kernel::service::radio::VfoSlot::VfoB);
-            let act = state.coord.vfo_channel(state.coord.active_vfo);
-            view.vfo_a_hz = vfo_a.effective_rx_freq().raw();
-            view.vfo_b_hz = vfo_b.effective_rx_freq().raw();
-            view.active_freq_hz = act.effective_rx_freq().raw();
-            view.rssi_dbm = state.rssi_dbm;
-            view.active_vfo = state.coord.active_vfo as u8;
-            view.listening_vfo = state.coord.listening_vfo as u8;
-            view.squelch_level = act.squelch_level;
-            view.tx_power = act.power_level() as u8;
-            view.flags = if state.coord.is_transmitting {
-                kernel::service::radio::RADIO_FLAG_TX
-            } else {
-                0
-            } | if state.coord.is_slot_rx_active(state.coord.listening_vfo) {
-                kernel::service::radio::RADIO_FLAG_RX_OPEN
-            } else {
-                0
-            };
+            #[cfg(feature = "filesystem")]
+            self.sync_radio_calibration();
+            let env = crate::services::radio::radio_env();
+            let (radio_ev, view) = self.radio.tick_10ms(&env);
+            crate::TX_ACTIVE_IRQ.store(self.radio.is_tx(), core::sync::atomic::Ordering::Release);
             crate::services::radio::RADIO_VIEW.write(view);
             if let Some(bus_ev) = radio_ev.to_bus_event(2) {
                 crate::system::enqueue_event(kernel::event::Event::Bus(bus_ev));

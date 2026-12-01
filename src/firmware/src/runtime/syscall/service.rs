@@ -253,8 +253,9 @@ pub fn live_prop_get(id: u8) -> usize {
         prop::CPU_HZ => py32_hal::rcc::sysclk_hz() as usize,
         prop::STACK_FREE => kernel::sys::SystemDiagnostics::stack_margin_bytes() as u16 as usize,
         prop::RAND32 => {
-            let (_, radio) = crate::services::state_and_radio();
-            let noise = radio.read_reg(drivers::bk4829::registers::REG_NOISE_VAL) as u32;
+            let noise = crate::services::radio_mut()
+                .chip_mut()
+                .read_reg(drivers::bk4829::registers::REG_NOISE_VAL) as u32;
             let seed = py32_hal::delay::millis() ^ (noise << 16);
             crypto::crc::CrcEngine::crc32(&seed.to_le_bytes()) as usize
         }
@@ -279,10 +280,10 @@ pub fn live_prop_get(id: u8) -> usize {
             0
         }
         prop::AUD_PLAYING => crate::kern_hw().audio.is_active() as usize,
-        prop::AUD_MIC_LEVEL => {
-            let (_, radio) = crate::services::state_and_radio();
-            radio.read_reg(drivers::bk4829::registers::REG_AUDIO_AMP) as usize
-        }
+        prop::AUD_MIC_LEVEL => crate::services::radio_mut()
+            .chip_mut()
+            .read_reg(drivers::bk4829::registers::REG_AUDIO_AMP)
+            as usize,
         prop::AUD_CAPTURING => crate::audio_capture_mut().is_capturing() as usize,
         prop::MODAL_STATE => {
             let m = crate::orchestrator::compositor::active_modal_mut();

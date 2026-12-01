@@ -1,6 +1,6 @@
 //! 64-Byte Power-of-Two Aligned Canonical Channel Record (`CHAN`).
 //!
-//! Single unified channel schema across RAM (`RadioCoordinator` VFO slots),
+//! Single unified channel schema across RAM (`Radio` VFO slots),
 //! KernFS (`/user/channels.ch`, `/user/vfo_*.vfo`), KRX syscalls, and RigWire v2.
 //! Zero conversion glue, $O(1)$ seeking (`16 + (index << 6)`), zero unaligned access.
 

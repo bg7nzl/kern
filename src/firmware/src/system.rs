@@ -35,7 +35,7 @@ pub(crate) fn poll_usb_and_wire(hw: &mut SystemHardware, now: u32, dirty_render:
     #[cfg(feature = "usb")]
     {
         #[cfg(feature = "radio")]
-        let tx_active = crate::radio_state_ref().coord.is_transmitting;
+        let tx_active = hw.radio.is_tx();
         #[cfg(not(feature = "radio"))]
         let tx_active = false;
         hw.usb.set_rf_tx_active(tx_active);
@@ -107,7 +107,7 @@ fn poll_battery_tick(hw: &mut SystemHardware, adc: &Adc, dirty_render: &mut bool
             crate::orchestrator::compositor::show_low_battery_popup();
         }
         crate::radio_state().tone_seq.enqueue(
-            &mut hw.radio,
+            hw.radio.chip_mut(),
             crate::services::melody::MelodyEngine::dialog_notes(
                 crate::services::melody::DialogSoundType::Warning,
             ),
@@ -152,7 +152,7 @@ fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
         if headless::poll_physical_escape(dt, escape_held) {
             set_headless(hw, false);
             crate::radio_state().tone_seq.enqueue(
-                &mut hw.radio,
+                hw.radio.chip_mut(),
                 crate::services::melody::MelodyEngine::dialog_notes(
                     crate::services::melody::DialogSoundType::Unlock,
                 ),
@@ -262,7 +262,7 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         py32_hal::wdt::Watchdog::feed();
 
         let now = py32_hal::delay::millis();
-        crate::radio_state().tone_seq.tick(&mut hw.radio, now);
+        crate::radio_state().tone_seq.tick(hw.radio.chip_mut(), now);
         poll_usb_and_wire(hw, now, &mut dirty_render);
         headless::service_deferred(hw, &mut dirty_render);
 

@@ -132,7 +132,7 @@ impl<'a, 'b> WireDataHost for FirmwareDataHost<'a, 'b> {
         let calib = crate::calibration_mut();
         crate::services::calibration::commit_calib_slice(calib, fs, staging)
             .map_err(|_| Status::SafetyBlocked)?;
-        let radio = &mut self.hw.radio;
+        let radio = self.hw.radio.chip_mut();
         crate::apply_active_calibration(radio);
         radio.set_xtal_freq_trim(calib.xtal_freq_low());
         Ok(crypto::crc::CrcEngine::crc32(staging))
@@ -296,20 +296,20 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
 
 // ── CH_CONTROL (0x01): Universal Resource Handle RPC ────────────────────────
 
-fn active_radio_slot(
+fn active_radio_slot<'a>(
+    hw: &'a SystemHardware<'_>,
     instance: u8,
 ) -> (
     kernel::service::radio::VfoSlot,
-    &'static mut kernel::service::radio::ChannelRecord,
+    &'a kernel::service::radio::ChannelRecord,
 ) {
     use kernel::service::radio::VfoSlot;
-    let coord = &mut crate::radio_state().coord;
     let slot = match instance {
         RADIO_INSTANCE_VFO_A => VfoSlot::VfoA,
         RADIO_INSTANCE_VFO_B => VfoSlot::VfoB,
-        _ => coord.active_vfo,
+        _ => hw.radio.active_vfo,
     };
-    (slot, coord.vfo_channel_mut(slot))
+    (slot, hw.radio.slot(slot))
 }
 
 #[inline(never)]
@@ -339,7 +339,7 @@ fn on_handle_get(
             }
         }
         (DOMAIN_SYSTEM, FACET_SYS_METRICS) => {
-            let bk_gpio = hw.radio.read_gpio_reg();
+            let bk_gpio = hw.radio.chip_mut().read_gpio_reg();
             let status_led = if bk_gpio == 0xFFFF {
                 0
             } else {
@@ -376,13 +376,12 @@ fn on_handle_get(
             c.pos += n;
         }
         (DOMAIN_RADIO, facet) => {
-            let (slot, ch) = active_radio_slot(handle.instance);
-            let coord = &crate::radio_state_ref().coord;
+            let (slot, ch) = active_radio_slot(hw, handle.instance);
             match facet {
                 FACET_RADIO_TUNING => {
                     c.wr_u32(ch.effective_rx_freq().raw());
                     c.wr_u32(ch.step_setting().in_hz());
-                    c.wr_u8(coord.active_vfo as u8);
+                    c.wr_u8(hw.radio.active_vfo as u8);
                 }
                 FACET_RADIO_MODULATION => {
                     c.wr_u8(ch.modulation);
@@ -395,7 +394,7 @@ fn on_handle_get(
                     c.wr_u8(rv.is_rx_open() as u8);
                 }
                 FACET_RADIO_TRANSMIT => {
-                    c.put(&[coord.is_slot_tx_active(slot) as u8, ch.power_level() as u8]);
+                    c.put(&[hw.radio.is_slot_tx(slot) as u8, ch.power_level() as u8]);
                 }
                 FACET_RADIO_DIGITAL => c.zeroes(2),
                 _ => return Err(Status::Unsupported),
@@ -455,47 +454,52 @@ fn handle_resource_set(
     }
     match handle.domain {
         DOMAIN_RADIO => {
-            let (slot, _) = active_radio_slot(handle.instance);
-            let coord = &mut crate::radio_state().coord;
+            let (slot, _) = active_radio_slot(hw, handle.instance);
             match handle.facet {
                 FACET_RADIO_TUNING => {
                     if c.inp.is_empty() {
-                        coord.select_vfo(&mut hw.radio, slot);
+                        hw.radio.select_vfo(slot);
                     } else {
                         let freq_hz = c.rd_u32()?;
                         if !(18_000_000..=1_300_000_000).contains(&freq_hz) {
                             return Err(Status::InvalidArg);
                         }
-                        coord.tune_slot(&mut hw.radio, slot, freq_hz, None, None);
+                        hw.radio.tune(slot, freq_hz, None, None);
                     }
                 }
-                FACET_RADIO_MODULATION | FACET_RADIO_SQUELCH => {
+                FACET_RADIO_MODULATION => {
                     let v = c.rd_u8()?;
-                    coord.set_slot_param(
-                        &mut hw.radio,
-                        slot,
-                        (handle.facet - FACET_RADIO_MODULATION) as u8,
-                        v,
-                    );
+                    hw.radio
+                        .set_modulation(slot, kernel::service::radio::ModulationMode::from_u8(v));
+                }
+                FACET_RADIO_SQUELCH => {
+                    let v = c.rd_u8()?;
+                    hw.radio.set_squelch(slot, v);
                 }
                 FACET_RADIO_TRANSMIT => {
                     let tx = c.rd_u8()? != 0;
                     if tx {
-                        let token = kernel::service::radio::ClientToken::new(
-                            kernel::service::radio::ClientId::SYSTEM,
-                            kernel::service::radio::LockTier::FOREGROUND,
-                        );
-                        if !coord.request_ptt_start(&mut hw.radio, token).is_granted() {
+                        let env = crate::services::radio::radio_env();
+                        if !hw
+                            .radio
+                            .request_tx_start(
+                                kernel::service::radio::Actor::Wire(0),
+                                kernel::service::radio::tier::FG,
+                                kernel::service::radio::TxPayload::Voice,
+                                &env,
+                            )
+                            .is_granted()
+                        {
                             return Err(Status::SafetyBlocked);
                         }
                     } else {
-                        coord.request_ptt_stop(&mut hw.radio);
+                        hw.radio.request_tx_stop();
                     }
-                    crate::system::set_wire_tx(coord.is_transmitting);
+                    crate::system::set_wire_tx(hw.radio.is_tx());
                 }
                 FACET_RADIO_DIGITAL => {
                     let offset_dhz = c.rd_u16()? as i16;
-                    coord.set_vfo_sub_hz_offset(&mut hw.radio, slot, offset_dhz);
+                    hw.radio.set_fine_offset(slot, offset_dhz);
                 }
                 _ => return Err(Status::Unsupported),
             }
@@ -581,7 +585,7 @@ fn handle_resource_invoke(
             c.wr_u8(enable as u8);
         }
         (DOMAIN_RADIO, ACTION_RADIO_VFO_TOGGLE) => {
-            crate::radio_state().coord.toggle_vfo(&mut hw.radio);
+            hw.radio.toggle_vfo();
         }
         (DOMAIN_UI, ACTION_MODAL_DISMISS) => {
             crate::orchestrator::compositor::active_modal_mut().dismiss();

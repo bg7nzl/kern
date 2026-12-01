@@ -17,8 +17,11 @@ pub const REG_AGC_TABLE_2: u8 = 0x12;
 pub const REG_AGC_TABLE_3: u8 = 0x13;
 pub const REG_AGC_TABLE_MIN: u8 = 0x14; // RX AGC Gain Table[-1]
 
+pub const REG_EXPANDER: u8 = 0x28; // AF RX expander ratio & thresholds
+pub const REG_COMPRESSOR: u8 = 0x29; // AF TX compressor ratio & thresholds
 pub const REG_FILTERS: u8 = 0x2B; // AF Tx/Rx filter control (bit 0 preemp, bit 8 deemp)
-pub const REG_SYS_POWER: u8 = 0x30; // System blocks enable (0xBFF1 RX, 0xC3FE TX, 0xFFF7 Internal TX-to-RX Loopback)
+pub const REG_SYS_POWER: u8 = 0x30; // System blocks enable (0xBFF1 RX, 0xC1FE TX, 0xFFF7 Internal TX-to-RX Loopback)
+pub const REG_MOD_CTRL: u8 = 0x31; // Scramble (bit 1), VOX (bit 2), Compander (bit 3)
 pub const REG_SCAN_CTRL: u8 = 0x32; // Hardware frequency/tone scan control
 pub const REG_GPIO: u8 = 0x33; // GPIO output control
 pub const REG_PA_CTRL: u8 = 0x36; // PA bias and gain stages
@@ -32,7 +35,6 @@ pub const REG_INT_ENABLE: u8 = 0x3F; // Interrupt Enable Mask Register
 // Modulation & DSP Configuration
 pub const REG_MODULATION: u8 = 0x40;
 pub const REG_FILTER_BW: u8 = 0x43;
-pub const REG_MIC_GAIN: u8 = 0x44;
 pub const REG_AF_ROUTING: u8 = 0x47;
 pub const REG_AF_LEVEL: u8 = 0x48;
 pub const REG_AGC_TARGET: u8 = 0x49; // AGC target & timing parameters
@@ -80,6 +82,7 @@ pub const REG_TONE1_FREQ: u8 = 0x71; // Tone1 DDS frequency word
 pub const REG_TONE2_FREQ: u8 = 0x72; // Tone2 DDS frequency word / FSK baud rate divider
 pub const REG_AFC: u8 = 0x73; // Automatic Frequency Correction (bit 4 afc_disable)
 pub const REG_SQL_RSSI: u8 = 0x78; // RSSI open (bits 15:8) and close (bits 7:0) squelch thresholds
+pub const REG_MIC_GAIN: u8 = 0x7D; // Microphone sensitivity tuning (0xE940 | [4:0])
 pub const REG_AGC_CONFIG: u8 = 0x7E; // AGC fix mode (bit 15), AGC index (bits 14:12), DC filter bandwidth
 
 // Power & Loopback Mode Constants
@@ -87,7 +90,8 @@ pub const POWER_CTRL_RX: u16 = 0x9F1F; // 0x9D1F | (1 << 9): 2.7V RF LDO for ful
 pub const POWER_CTRL_TX: u16 = 0x9D1F; // 2.4V RF LDO for TX / Beep
 pub const POWER_CTRL_SLEEP: u16 = 0x1D00;
 pub const SYS_POWER_RX: u16 = 0xBFF1;
-pub const SYS_POWER_TX: u16 = 0xC3FE;
+pub const SYS_POWER_TX: u16 = 0xC1FE; // Voice TX: VCO calib + PLL/VCO + DISC + PA gain + MIC ADC + TX DSP
+pub const SYS_POWER_TX_TONE: u16 = 0xC3FA; // Tone/FSK TX: VCO calib + PLL/VCO + DISC + AF DAC + PA gain + TX DSP (MIC ADC off)
 pub const SYS_POWER_LOOPBACK: u16 = 0xFFF7; // Internal TX-to-RX coupling enabled with PA_GAIN (bit 3) disabled
 
 // Status & Interrupt Bits in Reg 0x02 and 0x3F

@@ -86,6 +86,12 @@ impl<P: AudioPa> AudioAmplifier<P> {
         HANGOVER_MS.load(Ordering::Relaxed) > 0
     }
 
+    /// Clear any active tone hangover without disabling the speaker PA (called when RX unmutes).
+    #[inline(always)]
+    pub fn clear_hangover() {
+        HANGOVER_MS.store(0, Ordering::Relaxed);
+    }
+
     /// Immediately cancel any active hangover and shut down the LN4898 amplifier.
     pub fn cancel_hangover(&mut self) {
         HANGOVER_MS.store(0, Ordering::Relaxed);

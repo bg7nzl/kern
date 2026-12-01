@@ -172,15 +172,10 @@ impl VfoState {
                 0
             }
             KRX_EV_KEY => {
+                // Delegate PTT to the kernel's unified system PTT handler (supports
+                // Momentary/Toggle/DoublePressLatch, roger beep, and BCLO/TOT feedback).
                 if ev.key == key::PTT {
-                    if ev.payload == key::STATE_PRESSED {
-                        rf::set_tx(api, true);
-                    } else if ev.payload == key::STATE_RELEASED {
-                        rf::set_tx(api, false);
-                    }
-                    rf::get_state(api, &mut self.radio);
-                    ui::sync_status_bar(api, &self.radio);
-                    return 1;
+                    return 0;
                 }
                 if ev.payload != key::STATE_PRESSED {
                     return 0;

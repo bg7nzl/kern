@@ -1,36 +1,43 @@
-//! Firmware Radio Subsystem Integration, VFO Channel State, and Audio Feedback.
+//! Firmware Radio Subsystem Integration (`RADIO_VIEW`, `radio_env`, `ToneSequencer`).
 
-pub mod coordinator;
-pub mod dwell;
-pub mod fsk_stream;
-
-pub use coordinator::*;
-pub use dwell::DwellController;
-pub use fsk_stream::*;
+pub use kernel::service::radio::*;
 
 /// Lock-free 32-byte live RF telemetry snapshot published every 10 ms tick.
-pub static RADIO_VIEW: kernel::service::radio::SeqLock<kernel::service::radio::RadioView> =
-    kernel::service::radio::SeqLock::new(kernel::service::radio::RadioView::empty());
+pub static RADIO_VIEW: SeqLock<RadioView> = SeqLock::new(RadioView::empty());
 
 #[inline(always)]
-pub fn radio_view() -> kernel::service::radio::RadioView {
+pub fn radio_view() -> RadioView {
     RADIO_VIEW.read()
 }
 
-/// System RF state holding live RSSI telemetry, the Multi-VFO `RadioCoordinator`,
-/// and the non-blocking `ToneSequencer`.
+/// Build the pure `RadioEnv` snapshot from live power, calibration, and PVD guards.
+pub fn radio_env() -> RadioEnv {
+    let pwr = crate::power_service();
+    let pvd = crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire);
+    if pvd {
+        crate::PVD_TX_QUENCHED.store(false, core::sync::atomic::Ordering::Release);
+    }
+    RadioEnv {
+        mcu_temp_deci_c: pwr.mcu_temp_deci_c,
+        vdda_mv: pwr.vdda_mv,
+        battery_low: pwr.is_low,
+        battery_critical: pwr.is_critical,
+        is_charging: pwr.is_charging,
+        calib_valid: true,
+        dry_tx: false,
+        pvd_quenched: pvd,
+    }
+}
+
+/// Auxiliary non-blocking audio feedback sequencer paired with `SystemHardware::radio`.
 #[derive(Debug, Clone)]
 pub struct RadioState {
-    pub rssi_dbm: i16,
-    pub coord: RadioCoordinator,
     pub tone_seq: crate::services::melody::ToneSequencer,
 }
 
 impl RadioState {
     pub const fn new() -> Self {
         Self {
-            rssi_dbm: -120,
-            coord: RadioCoordinator::new(),
             tone_seq: crate::services::melody::ToneSequencer::new(),
         }
     }
@@ -38,9 +45,6 @@ impl RadioState {
     pub unsafe fn init_in_place(ptr: *mut Self) {
         unsafe {
             core::ptr::write_bytes(ptr as *mut u8, 0, core::mem::size_of::<Self>());
-            let s = &mut *ptr;
-            s.rssi_dbm = -120;
-            s.coord.init_zeroed();
         }
     }
 }

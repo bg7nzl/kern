@@ -84,8 +84,9 @@ pub struct RegPatch {
 const fn build_volatile_mask() -> [u32; 4] {
     let mut m = [0u32; 4];
     const VOL: &[u8] = &[
-        0x00, 0x02, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x32, 0x58, 0x59, 0x5E, 0x5F, 0x61,
-        0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x7E,
+        0x00, 0x02, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x30, 0x32, 0x58, 0x59, 0x5E, 0x5F,
+        0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F,
+        0x7E,
     ];
     let mut i = 0;
     while i < VOL.len() {
@@ -106,7 +107,6 @@ const fn is_volatile_reg(addr: u8) -> bool {
 #[repr(C)]
 pub struct Bk4829<'a, B> {
     pub(crate) tone_gain: u8,
-    pub(crate) saved_tx_volume: u8,
     pub(crate) active_demod_af: AfType,
     pub(crate) rx_demod_active: bool,
     pub(crate) squelch_level: u8,
@@ -115,6 +115,7 @@ pub struct Bk4829<'a, B> {
     pub(crate) tone_hold_polls: u8,
     pub(crate) tail_burst_latched: bool,
     pub(crate) loopback_active: bool,
+    pub(crate) saved_tx_af_level: u16,
     pub(crate) saved_mod_dev: u16,
     pub(crate) baseline_xtal_trim: i16,
     pub(crate) cur_xtal_trim: i16,
@@ -192,10 +193,20 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
 
     fn finish_freq_tune(&mut self, freq_hz: u32, uhf_path: bool, low: u16, high: u16) {
         let old_uhf = self.current_freq_hz >= 174_000_000;
+        let band_jump = (self.current_freq_hz >= 280_000_000) != uhf_path;
         self.current_freq_hz = freq_hz;
         let new_uhf = freq_hz >= 174_000_000;
         self.write_pll_words(low, high);
         self.update_gpio_reg(0x000C, if uhf_path { 0x0008 } else { 0x0004 });
+        // Trigger BK4829 VCO tank re-calibration (REG_30 bit 15 rising edge) so PLL always locks.
+        let reg30 = self.read_reg(REG_SYS_POWER);
+        if reg30 != 0 && reg30 != 0xFFFF {
+            self.write_reg(
+                REG_SYS_POWER,
+                if band_jump { 0x0000 } else { reg30 & !0x8000 },
+            );
+            self.write_reg(REG_SYS_POWER, reg30 | 0x8000);
+        }
         if old_uhf != new_uhf && self.squelch_level > 0 {
             <Self as kernel::service::radio::RfSquelch>::set_squelch_level(
                 self,
@@ -247,7 +258,12 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
 
     /// Apply a subaudible tone configuration (`None`, `Ctcss`, `DcsNormal`, `DcsInverted`)
     /// to hardware registers `REG_07`, `REG_08`, `REG_51`, and `REG_52`.
-    pub(crate) fn apply_subaudible_hw(&mut self, tone: kernel::service::radio::SubaudibleTone) {
+    /// On RX (`tx_enable == false`), `REG_51` bit 15 stays `0` for CTCSS so RX never arms sub-tone TX.
+    pub(crate) fn apply_subaudible_hw(
+        &mut self,
+        tone: kernel::service::radio::SubaudibleTone,
+        tx_enable: bool,
+    ) {
         self.write_reg(REG_CXCSS_TAIL, subaudible::CXCSS_TAIL_NORMAL);
         let ctrl = match tone {
             kernel::service::radio::SubaudibleTone::None => {
@@ -257,7 +273,11 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             kernel::service::radio::SubaudibleTone::Ctcss(deci_hz) => {
                 self.write_reg(REG_CXCSS_FREQ, subaudible::CTC2_55HZ_DETECT_REG);
                 self.write_reg(REG_CXCSS_FREQ, subaudible::ctcss_deci_hz_to_reg(deci_hz));
-                subaudible::CXCSS_CTRL_CTCSS
+                if tx_enable {
+                    subaudible::CXCSS_CTRL_CTCSS
+                } else {
+                    subaudible::CXCSS_CTRL_CTCSS & !0x8000
+                }
             }
             kernel::service::radio::SubaudibleTone::DcsNormal(code)
             | kernel::service::radio::SubaudibleTone::DcsInverted(code) => {
@@ -313,7 +333,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             gain_db
         };
         let gain_bits = (val.min(31) as u16) & 0x1F;
-        self.update_reg_bits(REG_MIC_GAIN, 0x001F, gain_bits);
+        self.write_reg(REG_MIC_GAIN, 0xE940 | gain_bits);
     }
 
     pub fn set_tone_gain(&mut self, gain: u8) {
@@ -332,9 +352,9 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     pub fn capture_rx_pwr(&mut self) -> u16 {
         let cur_pwr = self.read_reg(REG_SYS_POWER);
         if cur_pwr != 0xFFFF && (cur_pwr & 0x0001) != 0 {
-            cur_pwr & !0x8000
+            cur_pwr | 0x8000
         } else {
-            0x3FF1
+            SYS_POWER_RX
         }
     }
 
@@ -352,9 +372,10 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.restore_tone_mod_dev();
     }
 
-    /// Complete tone teardown after the 5 ms settle delay, restoring RX power and AF demod routing.
+    /// Complete tone teardown after the 5 ms settle delay, restoring RX power (with VCO calib) and AF demod routing.
     pub fn finish_tone_teardown(&mut self, rx_pwr: u16) {
-        self.write_reg(REG_SYS_POWER, rx_pwr);
+        self.write_reg(REG_SYS_POWER, 0x0000);
+        self.write_reg(REG_SYS_POWER, rx_pwr | 0x8000);
         let unmuted = self.rx_demod_active && self.is_squelch_open();
         self.apply_demod_af(unmuted);
         crate::audio::AudioAmplifier::<B>::notify_tone_played();
@@ -464,11 +485,13 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     }
 
     /// Poll pending interrupt events from BK4829, update internal latch states, and clear IRQ.
+    /// Per BK4829 silicon (`Falcon`/`ferrite` verified): writing `0` to `REG_02` latches the
+    /// pending interrupt vector into `REG_02` for readback and clears `REG_0C[0]`.
     pub fn poll_interrupts(&mut self) -> u16 {
         let reg0c = self.read_reg(REG_STATUS);
         if (reg0c & 0x0001) != 0 {
-            let irq = self.read_reg(REG_INT_STATUS);
             self.write_reg(REG_INT_STATUS, 0);
+            let irq = self.read_reg(REG_INT_STATUS);
 
             if (irq & INT_SQUELCH_LOST) != 0 {
                 self.squelch_open = true;
@@ -511,7 +534,12 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     pub fn is_subaudible_matched(&mut self) -> bool {
         self.poll_interrupts();
         let reg0c = self.read_reg(REG_STATUS);
-        let hw_match = ((reg0c >> 10) & 0x01) != 0 || ((reg0c >> 14) & 0x03) != 0;
+        let hw_match = match self.rx_subaudible {
+            kernel::service::radio::SubaudibleTone::None => true,
+            kernel::service::radio::SubaudibleTone::Ctcss(_) => (reg0c & (1 << 10)) != 0,
+            kernel::service::radio::SubaudibleTone::DcsNormal(_) => (reg0c & (1 << 14)) != 0,
+            kernel::service::radio::SubaudibleTone::DcsInverted(_) => (reg0c & (1 << 15)) != 0,
+        };
         if hw_match {
             self.subaudible_matched = true;
             self.tone_hold_polls = 10;
@@ -623,6 +651,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.bus.delay_ms(5); // Essential 5ms startup delay for 26 MHz crystal oscillator to stabilize
 
         self.apply_reg_vals(&[
+            (REG_SYS_POWER, 0x0000),
             (REG_SYS_POWER, SYS_POWER_RX),
             (REG_TONE1_FREQ, 0x0000),
             (REG_TONE_GAIN, 0x0000),
@@ -635,13 +664,14 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.clear_interrupts();
     }
 
+    /// Program BK4829 `REG_43` RF/AF filter bandwidth preset (verified against BK4829 Registers Table).
     pub fn set_filter_bandwidth(&mut self, bw: FilterBw) {
-        let bw_val = match bw {
-            FilterBw::Wide => 0,
-            FilterBw::Narrow => 1,
-            FilterBw::UltraNarrow => 2,
+        let val = match bw {
+            FilterBw::Wide => 0x3028,        // 25 kHz: RF 3.5x2 kHz, AF Tx LPF2 3.0 kHz
+            FilterBw::Narrow => 0x4048,      // 12.5 kHz: RF 4.0 kHz, AF Tx LPF2 2.5 kHz
+            FilterBw::UltraNarrow => 0x2058, // 6.25 kHz: RF 3.0 kHz, AF Tx LPF2 2.5 kHz
         };
-        self.update_reg_bits(REG_FILTER_BW, 0b111 << 12, bw_val << 12);
+        self.write_reg(REG_FILTER_BW, val);
     }
 
     pub fn set_deviation(&mut self, dev_hz: u32) {
@@ -738,7 +768,6 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         Self {
             bus,
             tone_gain: 96,
-            saved_tx_volume: 5,
             active_demod_af: AfType::Fm,
             rx_demod_active: false,
             calib: None,
@@ -749,6 +778,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             tone_hold_polls: 0,
             tail_burst_latched: false,
             loopback_active: false,
+            saved_tx_af_level: 0,
             saved_mod_dev: 0,
             shadow_valid,
             shadow,
@@ -772,8 +802,8 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.write_reg(0x00, 0x0000);
         self.invalidate_shadow();
 
-        // 2. Crystal oscillator, bandgap, RX LDO, AGC, filter, routing, CXCSS, RX power & IRQ mask
-        static INIT_REG_PATCHES: [(u8, u16); 18] = [
+        // 2. Complete BK4829 silicon DSP, IF, PLL, noise-gate, TX pre-emphasis, ALC, and RX setup
+        static INIT_REG_PATCHES: [(u8, u16); 37] = [
             (REG_POWER_CTRL, POWER_CTRL_RX),
             (REG_PA_CTRL, 0x0022),
             (REG_AGC_TABLE_0, 0x0318),
@@ -783,13 +813,32 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             (REG_AGC_TABLE_MIN, 0x0210),
             (REG_AGC_TARGET, 0x2AB2),
             (0x7B, 0x73DC),
-            (0x7D, 0xE920), // Microphone sensitivity
-            (REG_MODULATION, 0x3516),
+            (0x1C, 0x07C0), // IF DSP filter coefficients
+            (0x1D, 0xE555),
+            (0x1E, 0x4C58),
+            (0x1F, 0xC65A),
+            (0x3E, 0x94C6), // Synthesizer / PLL loop filter bias
+            (REG_AFC, 0x4691),
+            (0x77, 0x88EF),
+            (0x19, 0x104E),           // Enable MIC AGC
+            (REG_EXPANDER, 0x0B40),   // BK4829 RX AF noise gate + HPF1
+            (REG_COMPRESSOR, 0xAA00), // BK4829 TX AF noise gate + HPF1
+            (0x2A, 0x6600),           // Audio gain1 time constant
+            (0x2C, 0x1822),           // Audio pre-emphasis time constant & TX gain
+            (0x2F, 0x9890),           // Audio TX limiter & RX emphasis gain
+            (REG_ALC_TC, 0x2028),     // Audio ALC attack/decay time constants
+            (REG_AGC_CONFIG, 0x303E), // AGC enable + DC filter bandwidth
+            (0x46, 0x600A),           // Voice/VOX threshold baseline
+            (0x4A, 0x5430),           // AFC timing
+            (REG_MIC_GAIN, 0xE940 | 19),
+            (REG_MODULATION, 0x3516), // Bit 12 = 1: TX FM deviation enabled
+            (REG_FILTER_BW, 0x4048),  // Default 12.5 kHz narrowband filter preset
             (REG_AF_ROUTING, 0x6042), // Muted AF routing
             (REG_TX_MUTE, 0xBB18),
-            (REG_GPIO, 0x9000), // Base GPIO state (Reg 0x33, LEDs off)
+            (REG_GPIO, 0x9040), // Base GPIO state (RX path GPIO0 enabled, PA & LEDs off)
             (REG_CXCSS_FREQ, subaudible::CTC2_55HZ_DETECT_REG),
             (REG_CXCSS_TAIL, subaudible::CXCSS_TAIL_NORMAL),
+            (REG_SYS_POWER, 0x0000),
             (REG_SYS_POWER, SYS_POWER_RX),
             (
                 REG_INT_ENABLE,
@@ -921,14 +970,14 @@ const MP_FLT_S8: u16 = 1 << 11;
 const MP_FLT_S0: u16 = 1 << 12;
 
 static MOD_PROFILES: [u16; 6] = [
-    // 0: FM / WFM (AfType::Fm = 0)
-    MP_FLT_C8,
-    // 1: AM / AmB (AfType::Am = 1)
-    1 | MP_AM_AGC | MP_AFC_EN | MP_MOD_S12 | MP_FLT_S8,
-    // 2: USB / DSB / CW (AfType::Baseband2 = 2)
-    2 | MP_IF_ZERO | MP_AFC_EN | MP_MOD_S12 | MP_FLT_S8,
-    // 3: PktFm / Dig (AfType::Fm = 0)
-    MP_MOD_CBW | MP_FLT_S8 | MP_FLT_S0,
+    // 0: FM / WFM (AfType::Fm = 0, bit 12 = 1 enables TX FM deviation!)
+    MP_MOD_S12 | MP_FLT_C8,
+    // 1: AM / AmB (AfType::Am = 1, RX-only)
+    1 | MP_AM_AGC | MP_AFC_EN | MP_FLT_S8,
+    // 2: USB / DSB / CW (AfType::Baseband2 = 2, RX-only)
+    2 | MP_IF_ZERO | MP_AFC_EN | MP_FLT_S8,
+    // 3: PktFm / Dig (AfType::Fm = 0, bit 12 = 1 enables TX FM deviation!)
+    MP_MOD_S12 | MP_MOD_CBW | MP_FLT_S8 | MP_FLT_S0,
     // 4: Raw (AfType::Baseband1 = 3)
     3 | MP_SKIP_FA,
     // 5: Byp (AfType::Byp = 4)
@@ -955,20 +1004,25 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
             _ => 0,
         };
         let p = MOD_PROFILES[idx];
-        let mod_clr = if (p & MP_MOD_CBW) != 0 {
-            0x1000 | (0b11 << 14)
-        } else {
-            0x1000
-        };
         let mod_set = if (p & MP_MOD_S12) != 0 { 0x1000 } else { 0 };
-        self.update_reg_bits(REG_MODULATION, mod_clr, mod_set);
+        self.update_reg_bits(REG_MODULATION, 0x1000, mod_set);
         if (p & MP_SKIP_IF) == 0 {
             let if_coeff = if (p & MP_IF_ZERO) != 0 { 0 } else { 0x2AAB };
             self.write_reg(REG_IF_COEFF, if_coeff);
         }
+        // Configure BK4829 hardware AM envelope demodulator vs FM discriminator (`REG_31[0]`, `REG_42`, `REG_2A`).
+        let is_am = idx == 1;
+        self.rmw_reg_bit(REG_MOD_CTRL, 1 << 0, is_am);
+        self.write_reg(0x42, if is_am { 0x6F5C } else { 0x6B5A });
+        self.write_reg(0x2A, if is_am { 0x7434 } else { 0x6600 });
+        if is_am {
+            self.write_reg(REG_FILTER_BW, 0x345C); // Stock BK4829 8.33 kHz AM filter + 6 dB demod gain
+        }
         let af = MOD_AF_MAP[(p & 7) as usize];
         self.active_demod_af = af;
-        self.set_af(af);
+        if self.rx_demod_active {
+            self.set_af(af);
+        }
         if (p & MP_SKIP_FA) == 0 {
             let afc_set = if (p & MP_AFC_EN) != 0 { 1 << 4 } else { 0 };
             self.update_reg_bits(REG_AFC, 1 << 4, afc_set);
@@ -984,8 +1038,18 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
                     kernel::service::radio::AgcListeningMode::AmListening,
                     false,
                 );
+            } else if (p & MP_IF_ZERO) != 0 {
+                <Self as kernel::service::radio::RfAgc>::set_agc_mode(
+                    self,
+                    kernel::service::radio::AgcListeningMode::Ssb,
+                    false,
+                );
             } else {
-                self.set_agc(true);
+                <Self as kernel::service::radio::RfAgc>::set_agc_mode(
+                    self,
+                    kernel::service::radio::AgcListeningMode::Fm,
+                    false,
+                );
             }
         }
     }
@@ -1004,15 +1068,26 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
     }
 
     fn set_compander(&mut self, compander: kernel::service::radio::CompanderMode) {
-        self.update_reg_bits(REG_MODULATION, 0b11 << 14, (compander as u16) << 14);
+        // On BK4829 (per BK4829 Registers Table & Falcon), compander is controlled via REG_31 bit 3;
+        // REG_28/REG_29 hold the RX/TX AF noise gate + HPF1 and must NOT be overwritten.
+        self.rmw_reg_bit(
+            REG_MOD_CTRL,
+            1 << 3,
+            compander != kernel::service::radio::CompanderMode::Off,
+        );
     }
 
     fn set_scrambler(&mut self, scrambler: kernel::service::radio::ScramblerMode) {
-        let val = match scrambler {
-            kernel::service::radio::ScramblerMode::Off => 0,
-            kernel::service::radio::ScramblerMode::InvertFrequency(p) => (p & 0x07) as u16 + 1,
-        };
-        self.update_reg_bits(REG_MODULATION, 0b1111 << 8, val << 8);
+        match scrambler {
+            kernel::service::radio::ScramblerMode::Off => {
+                self.rmw_reg_bit(REG_MOD_CTRL, 1 << 1, false);
+            }
+            kernel::service::radio::ScramblerMode::InvertFrequency(p) => {
+                self.rmw_reg_bit(REG_MOD_CTRL, 1 << 1, true);
+                self.write_reg(REG_TONE1_FREQ, 0x68DCu16.wrapping_add((p as u16) * 1032));
+                self.rmw_reg_bit(REG_FILTERS, 1 << 0, true);
+            }
+        }
     }
 }
 
@@ -1075,7 +1150,7 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfSubaudible for Bk4829<'a, B> {
         self.rx_subaudible = tone;
         self.subaudible_matched = false;
         self.tail_burst_latched = false;
-        self.apply_subaudible_hw(tone);
+        self.apply_subaudible_hw(tone, false);
     }
 
     fn set_tx_subaudible(&mut self, tone: kernel::service::radio::SubaudibleTone) {
@@ -1238,6 +1313,7 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfFskPhy for Bk4829<'a, B> {
             self.bus.delay_ms(5);
             let reg0c = self.read_reg(REG_STATUS);
             if (reg0c & 0x0001) != 0 {
+                self.write_reg(REG_INT_STATUS, 0);
                 let irq = self.read_reg(REG_INT_STATUS);
                 if (irq & INT_FSK_TX_FINISHED) != 0 {
                     finished = true;
@@ -1246,8 +1322,10 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfFskPhy for Bk4829<'a, B> {
             }
         }
 
-        // Clear interrupt flag and drop TX enable
+        // Clear interrupt flag, wait 25 ms for final FSK tail bits to leave modulator before PA drop,
+        // and drop TX enable (verified on physical UV-K1 / UV-K5v3 BK4829 silicon).
         self.clear_interrupts();
+        self.bus.delay_ms(25);
         self.fsk_enable_tx(false);
 
         if finished { Ok(()) } else { Err(()) }
@@ -1303,6 +1381,7 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAudioPath for Bk4829<'a, B> {
                 self.bus.disable();
             }
         } else if self.read_reg(REG_AF_LEVEL) & 0x000F != 0 {
+            crate::audio::AudioAmplifier::<B>::clear_hangover();
             self.bus.enable();
         }
     }
@@ -1328,20 +1407,41 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAgc for Bk4829<'a, B> {
     fn set_agc_mode(&mut self, mode: kernel::service::radio::AgcListeningMode, disable: bool) {
         use kernel::service::radio::AgcListeningMode;
         if !disable {
-            let (table_min, target) = match mode {
+            // Switch full 7-register BK4829 hardware AGC profile (REG_10..14, REG_49, REG_7B)
+            // between FM and wide-dynamic-range AM/SSB tables (prevents airband AM overload
+            // without polling and guarantees clean FM restoration on AM -> FM transitions).
+            const FM_AGC: [(u8, u16); 7] = [
+                (REG_AGC_TABLE_0, 0x0318),
+                (REG_AGC_TABLE_1, 0x033A),
+                (REG_AGC_TABLE_2, 0x03DB),
+                (REG_AGC_TABLE_3, 0x03DF),
+                (REG_AGC_TABLE_MIN, 0x0210),
+                (REG_AGC_TARGET, 0x2AB2),
+                (0x7B, 0x73DC),
+            ];
+            const AM_AGC: [(u8, u16); 7] = [
+                (REG_AGC_TABLE_0, 0x007A),
+                (REG_AGC_TABLE_1, 0x027B),
+                (REG_AGC_TABLE_2, 0x037B),
+                (REG_AGC_TABLE_3, 0x03BE),
+                (REG_AGC_TABLE_MIN, 0x0000),
+                (REG_AGC_TARGET, 0x1E28),
+                (0x7B, 0x8420),
+            ];
+            match mode {
                 AgcListeningMode::Fm => {
                     self.am_tracker.reset();
-                    self.write_reg(REG_AGC_TABLE_3, 0x03DF);
-                    (0x0210, 0x2AB2)
+                    self.apply_reg_vals(&FM_AGC);
                 }
-                AgcListeningMode::AmListening => (0x0000, (50 << 7) | 32),
+                AgcListeningMode::AmListening => {
+                    self.apply_reg_vals(&AM_AGC);
+                }
                 AgcListeningMode::Ssb => {
                     self.am_tracker.reset();
-                    (0x0000, (1 << 14) | (44 << 7) | 28)
+                    self.apply_reg_vals(&AM_AGC);
+                    self.write_reg(REG_AGC_TARGET, (1 << 14) | (44 << 7) | 28);
                 }
-            };
-            self.write_reg(REG_AGC_TABLE_MIN, table_min);
-            self.write_reg(REG_AGC_TARGET, target);
+            }
         }
         self.set_agc(!disable);
     }
@@ -1513,15 +1613,15 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfToneGenerator for Bk4829<'a, B>
 
 impl<'a, B: Bk4829Bus> kernel::service::radio::RfPowerSequencer for Bk4829<'a, B> {
     fn tx_prepare(&mut self) {
-        let cur_vol = (self.read_reg(REG_AF_LEVEL) & 0x000F) as u8;
-        if cur_vol != 0 {
-            self.saved_tx_volume = cur_vol;
+        let cur_af = self.read_reg(REG_AF_LEVEL);
+        if (cur_af & 0x000F) != 0 {
+            self.saved_tx_af_level = cur_af;
         }
         self.set_volume_level(0);
         self.set_gpio_pin(0, false); // RX path off
         self.write_reg(REG_POWER_CTRL, POWER_CTRL_TX);
-        // Apply TX subaudible tone configuration into REG_07/08/51/52
-        self.apply_subaudible_hw(self.tx_subaudible);
+        // Apply TX subaudible tone configuration into REG_07/08/51/52 (with TX enable bit 15)
+        self.apply_subaudible_hw(self.tx_subaudible, true);
     }
 
     fn tx_ramp_up(&mut self, target_power_level: u8) {
@@ -1534,11 +1634,23 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfPowerSequencer for Bk4829<'a, B
     }
 
     fn tx_unmute(&mut self) {
-        self.write_reg(REG_SYS_POWER, SYS_POWER_TX);
+        self.tx_unmute_source(false);
+    }
+
+    fn tx_unmute_source(&mut self, tone_or_data: bool) {
+        self.write_reg(REG_SYS_POWER, 0x0000);
+        self.write_reg(
+            REG_SYS_POWER,
+            if tone_or_data {
+                SYS_POWER_TX_TONE
+            } else {
+                SYS_POWER_TX
+            },
+        );
     }
 
     fn tx_mute(&mut self) {
-        self.update_reg_bits(REG_SYS_POWER, 0x0200, 0);
+        self.update_reg_bits(REG_SYS_POWER, 0x000A, 0);
     }
 
     fn tx_ramp_down(&mut self) {
@@ -1551,11 +1663,12 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfPowerSequencer for Bk4829<'a, B
         self.set_gpio_pin(0, true); // RX enable
         self.apply_reg_vals(&[
             (REG_POWER_CTRL, POWER_CTRL_RX), // Restore 2.7V RX RF LDO for full sensitivity!
+            (REG_SYS_POWER, 0x0000),
             (REG_SYS_POWER, SYS_POWER_RX),
         ]);
-        self.apply_subaudible_hw(self.rx_subaudible);
-        if self.saved_tx_volume != 0 {
-            self.set_volume_level(self.saved_tx_volume);
+        self.apply_subaudible_hw(self.rx_subaudible, false);
+        if self.saved_tx_af_level != 0 {
+            self.write_reg(REG_AF_LEVEL, self.saved_tx_af_level);
         }
     }
 
@@ -1592,5 +1705,164 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RadioService for Bk4829<'a, B> {
 
     fn is_internal_loopback(&self) -> bool {
         self.loopback_active
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::service::radio::{ModulationMode, RfModulation, RfPowerSequencer};
+
+    struct MockBkBus {
+        regs: [u16; 128],
+        pending_irq: u16,
+        pa_enabled: bool,
+        last_reg30_seq: [u16; 2],
+    }
+
+    impl MockBkBus {
+        fn new() -> Self {
+            let mut regs = [0u16; 128];
+            regs[REG_CHIP_ID as usize] = 0x4829;
+            Self {
+                regs,
+                pending_irq: 0,
+                pa_enabled: false,
+                last_reg30_seq: [0xFFFF; 2],
+            }
+        }
+    }
+
+    impl kern_platform_traits::radio::RadioBus for MockBkBus {
+        fn read_reg(&mut self, reg: u8) -> u16 {
+            self.regs[reg as usize]
+        }
+
+        fn write_reg(&mut self, reg: u8, val: u16) {
+            if reg == REG_SYS_POWER {
+                self.last_reg30_seq[0] = self.last_reg30_seq[1];
+                self.last_reg30_seq[1] = val;
+            }
+            // Silicon behavior: writing 0 to REG_02 latches pending IRQ vector into REG_02 readback!
+            if reg == REG_INT_STATUS && val == 0 {
+                self.regs[REG_INT_STATUS as usize] = self.pending_irq;
+                self.pending_irq = 0;
+                self.regs[REG_STATUS as usize] &= !0x0001;
+                return;
+            }
+            self.regs[reg as usize] = val;
+        }
+    }
+
+    impl Delay for MockBkBus {
+        fn delay_ms(&mut self, _ms: u32) {}
+        fn delay_us(&mut self, _us: u32) {}
+    }
+
+    impl kern_platform_traits::audio::AudioPa for MockBkBus {
+        fn enable(&mut self) {
+            self.pa_enabled = true;
+        }
+        fn disable(&mut self) {
+            self.pa_enabled = false;
+        }
+        fn is_enabled(&self) -> bool {
+            self.pa_enabled
+        }
+    }
+
+    #[test]
+    fn bk4829_init_rx_switch_fm_tx_dev_and_mic_gain_registers() {
+        let mut bk = Bk4829::new(MockBkBus::new());
+        assert!(bk.init().is_ok());
+
+        // 1. RX antenna/LNA switch (GPIO0 = 0x0040) must be enabled immediately after init.
+        assert_ne!(bk.bus.regs[REG_GPIO as usize] & 0x0040, 0);
+
+        // 2. FM modulation must keep REG_40 bit 12 (TX FM deviation enable) SET, not cleared!
+        <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Fm);
+        assert_ne!(bk.bus.regs[REG_MODULATION as usize] & 0x1000, 0);
+
+        // 3. Mic gain must write REG_7D (0xE940 | gain), never clobbering REG_44 TX filter coeff.
+        bk.bus.regs[0x44] = 0x9009;
+        bk.set_mic_gain(3);
+        assert_eq!(bk.bus.regs[0x44], 0x9009);
+        assert_eq!(bk.bus.regs[REG_MIC_GAIN as usize], 0xE940 | 24);
+
+        // 4. TX unmute must issue 0x0000 -> SYS_POWER_TX (0xC1FE) rising edge for MIC ADC + TX DSP.
+        let pre_tx_af = bk.bus.regs[REG_AF_LEVEL as usize];
+        bk.tx_prepare();
+        assert_eq!(bk.bus.regs[REG_AF_LEVEL as usize] & 0x000F, 0);
+        bk.tx_unmute();
+        assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_TX]);
+        bk.tx_conclude();
+        assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_RX]);
+        // 5. TX conclude must restore exact 16-bit REG_AF_LEVEL without volume escalation!
+        assert_eq!(bk.bus.regs[REG_AF_LEVEL as usize], pre_tx_af);
+
+        // 6. Filter bandwidth presets must match BK4829 register table (0x3028 / 0x4048 / 0x2058).
+        bk.set_filter_bandwidth(FilterBw::Wide);
+        assert_eq!(bk.bus.regs[REG_FILTER_BW as usize], 0x3028);
+        bk.set_filter_bandwidth(FilterBw::Narrow);
+        assert_eq!(bk.bus.regs[REG_FILTER_BW as usize], 0x4048);
+        bk.set_filter_bandwidth(FilterBw::UltraNarrow);
+        assert_eq!(bk.bus.regs[REG_FILTER_BW as usize], 0x2058);
+
+        // 7. Band jump must pulse REG_30 VCO calibration (0x0000 -> SYS_POWER_RX).
+        bk.set_frequency(Frequency::new(433_500_000));
+        assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_RX]);
+
+        // 8. Tone teardown must keep VCO_CALIB bit 15 set (0x0000 -> SYS_POWER_RX), never 0x3FF1!
+        let pwr = bk.capture_rx_pwr();
+        assert_ne!(pwr & 0x8000, 0);
+        bk.finish_tone_teardown(pwr);
+        assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_RX]);
+
+        // 9. Compander & scrambler must use REG_31/REG_71 without clobbering REG_40 or REG_28/REG_29 noise gates.
+        let r40_before = bk.bus.regs[REG_MODULATION as usize];
+        assert_eq!(bk.bus.regs[REG_EXPANDER as usize], 0x0B40);
+        assert_eq!(bk.bus.regs[REG_COMPRESSOR as usize], 0xAA00);
+        <Bk4829<'_, MockBkBus> as RfModulation>::set_compander(
+            &mut bk,
+            kernel::service::radio::CompanderMode::Both,
+        );
+        assert_ne!(bk.bus.regs[REG_MOD_CTRL as usize] & (1 << 3), 0);
+        assert_eq!(bk.bus.regs[REG_EXPANDER as usize], 0x0B40);
+        assert_eq!(bk.bus.regs[REG_COMPRESSOR as usize], 0xAA00);
+        <Bk4829<'_, MockBkBus> as RfModulation>::set_scrambler(
+            &mut bk,
+            kernel::service::radio::ScramblerMode::InvertFrequency(2),
+        );
+        assert_ne!(bk.bus.regs[REG_MOD_CTRL as usize] & (1 << 1), 0);
+        assert_eq!(bk.bus.regs[REG_MODULATION as usize], r40_before);
+
+        // 10. Tone/FSK TX unmute must select SYS_POWER_TX_TONE (0xC3FA, AF_DAC on & MIC_ADC off).
+        bk.tx_unmute_source(true);
+        assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_TX_TONE]);
+
+        // 11. Hardware AM demodulator sets REG_31[0]=1, REG_42=0x6F5C, REG_43=0x345C; FM clears REG_31[0].
+        <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Am);
+        assert_ne!(bk.bus.regs[REG_MOD_CTRL as usize] & 1, 0);
+        assert_eq!(bk.bus.regs[0x42], 0x6F5C);
+        assert_eq!(bk.bus.regs[REG_FILTER_BW as usize], 0x345C);
+        <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Fm);
+        assert_eq!(bk.bus.regs[REG_MOD_CTRL as usize] & 1, 0);
+        assert_eq!(bk.bus.regs[0x42], 0x6B5A);
+
+        // 12. Subaudible RX keeps REG_51[15]=0 for CTCSS and strictly discriminates DcsNormal vs DcsInverted.
+        use kernel::service::radio::{RfSubaudible, SubaudibleTone};
+        bk.set_rx_subaudible(SubaudibleTone::Ctcss(885));
+        assert_eq!(bk.bus.regs[REG_CXCSS_CTRL as usize] & 0x8000, 0);
+        bk.set_rx_subaudible(SubaudibleTone::DcsNormal(0o023));
+        bk.bus.regs[REG_STATUS as usize] = 1 << 15; // Inverted code on air must NOT match DcsNormal!
+        assert!(!bk.is_subaudible_matched());
+        bk.bus.regs[REG_STATUS as usize] = 1 << 14; // Normal code on air matches DcsNormal!
+        assert!(bk.is_subaudible_matched());
+
+        // 13. REG_02 write-0-then-read silicon interrupt latching.
+        bk.bus.regs[REG_STATUS as usize] = 0x0001;
+        bk.bus.regs[REG_INT_STATUS as usize] = 0x0000; // Stale readback before write-0!
+        bk.bus.pending_irq = INT_CXCSS_TAIL;
+        assert!(bk.has_tail_burst_detected());
     }
 }

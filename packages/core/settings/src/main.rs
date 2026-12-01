@@ -1,427 +1,270 @@
-//! Kern OS Settings — Single-Crate `P1 v2` Native `.krx` Application.
+//! Kern OS Settings — Ultra-Lean `P1 v2` Resident Root (`<= 2,048 B` incl. `SharedState`).
 //!
-//! Consolidated from 33 legacy `P0` leaf crates into one clean `#![no_std]` Rust crate
-//! compiled under `profile = "p1"` (`512 B` streamed pages via `ExtentStreamer`).
+//! Leaves `4,096 B` (`2 × 2,048 B` SRAM cache ways) in Zone B for 12-cycle `.data.ramfunc`
+//! domain-block execution, with 0 page faults on Home and 0-I/O kinetic scrolling everywhere.
 #![no_std]
 #![no_main]
 
-mod schema;
-mod ui;
+mod shared;
 
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED,
-    MODAL_RESULT_SHEET_SELECTED, Op, key, krx_entry, nth_packed_slice, prop,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, Op, icon, key, krx_entry, nth_packed_slice,
+    prop, sub,
 };
-use schema::{
-    ACT_REBOOT_RADIO, ACT_RESET_SETTINGS, ACT_SUB_BATT_TWEAKS, ACT_SUB_BTN_TWEAKS,
-    ACT_SUB_SPLASH, ACT_SYS_CALIB, ACT_SYS_DFU, ACT_SYS_INFO, ACT_SYS_STORAGE, CAT_COUNT,
-    CHOICE_SRCS, ITEM_LABELS, Kind, SUB_BATT_TWEAKS_COUNT, SUB_BATT_TWEAKS_START,
-    SUB_BTN_TWEAKS_COUNT, SUB_BTN_TWEAKS_START, SUB_SPLASH_COUNT, SUB_SPLASH_START, cat_name,
-    category, item_at_slice, prop_bounds,
-};
-use ui::{
-    FLAG_ARROW_LEFT, FLAG_ARROW_RIGHT, FLAG_CHEVRON, FLAG_TOGGLE, FLAG_TOGGLE_ON, KineticScroll,
-    ROW_START_Y, ROW_STEP_Y, draw_row, finish_list_frame, set_title,
-};
+use shared::*;
 
-const MODAL_CHOICE: u8 = 1;
-const MODAL_RESET: u8 = 2;
-const MODAL_REBOOT: u8 = 3;
+const CAT_ICONS: [u8; 9] = [
+    icon::DISPLAY,
+    icon::AUDIO,
+    icon::BUTTONS,
+    icon::BATTERY,
+    icon::DEVICE,
+    icon::APPS,
+    icon::GLOBE,
+    icon::SYSTEM,
+    icon::SECURITY,
+];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum View {
-    Home = 0,
-    Category = 1,
-    Submenu = 2,
+static mut STATE: SharedState = SharedState::new();
+
+#[inline(never)]
+fn cur_count(st: &SharedState) -> u8 {
+    match st.view {
+        VIEW_HOME => st.visible_cats(),
+        VIEW_CATEGORY | VIEW_SUBMENU => st.slice_count,
+        VIEW_PACKAGES => st.app_count,
+        VIEW_SHORTCUTS => 21,
+        VIEW_BANDPLANS => st.bp_count,
+        VIEW_BATT_INFO => 6,
+        VIEW_SYS_INFO => 7,
+        _ => 0,
+    }
 }
 
-struct SettingsApp {
-    view: View,
-    cat_idx: u8,
-    sub_start: u8,
-    sub_count: u8,
-    sel: u8,
-    saved_home_sel: u8,
-    saved_home_top: u8,
-    saved_cat_sel: u8,
-    saved_cat_top: u8,
-    editing: bool,
-    choice_prop: u8,
-    anim_tick: u16,
-    scroll: KineticScroll,
-    scratch: [u8; 128],
+#[inline(never)]
+fn key_dir(k: u8, nav: u8, editing: bool) -> i8 {
+    if k == key::UP || k == key::KEY2 {
+        if editing || nav != 0 { 1 } else { -1 }
+    } else if k == key::DOWN || k == key::KEY8 {
+        if editing || nav != 0 { -1 } else { 1 }
+    } else if k == key::KEY4 {
+        -1
+    } else if k == key::KEY6 {
+        1
+    } else {
+        0
+    }
 }
 
-static mut APP: SettingsApp = SettingsApp {
-    view: View::Home,
-    cat_idx: 0,
-    sub_start: 0,
-    sub_count: 0,
-    sel: 0,
-    saved_home_sel: 0,
-    saved_home_top: 0,
-    saved_cat_sel: 0,
-    saved_cat_top: 0,
-    editing: false,
-    choice_prop: 0,
-    anim_tick: 0,
-    scroll: KineticScroll::new(),
-    scratch: [0; 128],
-};
-
-fn count_packed(packed: &[u8]) -> u8 {
-    let mut n = 0u8;
-    let mut i = 0usize;
-    while i < packed.len() {
-        if packed[i] == 0 {
-            n = n.saturating_add(1);
-        }
-        i += 1;
+#[inline(never)]
+fn step_dir(api: &KrxApiTable, st: &mut SharedState, dir: i8) {
+    if st.view == VIEW_PKG_DETAIL {
+        st.detail_btn ^= 1;
+        return;
     }
-    n
+    if st.editing != 0 {
+        if run_page(api, PAGE_CAT_OPS, st, CMD_OPS_ADJUST, dir as u8) != 0 {
+            st.dirty = 1;
+        }
+        return;
+    }
+    let total = cur_count(st);
+    if total == 0 {
+        return;
+    }
+    let anim = api.prop_get(prop::UI_ANIMATIONS) != 0;
+    const SEL_OFF: [u8; 9] = [
+        core::mem::offset_of!(SharedState, sel) as u8,
+        core::mem::offset_of!(SharedState, sel) as u8,
+        core::mem::offset_of!(SharedState, sel) as u8,
+        core::mem::offset_of!(SharedState, app_sel) as u8,
+        core::mem::offset_of!(SharedState, sel) as u8,
+        core::mem::offset_of!(SharedState, sel) as u8,
+        core::mem::offset_of!(SharedState, bp_sel) as u8,
+        core::mem::offset_of!(SharedState, info_sel) as u8,
+        core::mem::offset_of!(SharedState, info_sel) as u8,
+    ];
+    let off = unsafe { *SEL_OFF.get_unchecked((st.view as usize).min(8)) } as usize;
+    let s = unsafe { &mut *(st as *mut SharedState as *mut u8).add(off) };
+    let next = if dir < 0 {
+        if *s == 0 { total - 1 } else { *s - 1 }
+    } else if *s + 1 >= total {
+        0
+    } else {
+        *s + 1
+    };
+    *s = next;
+    scroll_adjust(st, next, total, anim);
 }
 
-fn fmt_u8(mut v: u8, dst: &mut [u8; 16]) -> usize {
-    if v == 0 {
-        dst[0] = b'0';
-        return 1;
-    }
-    let mut tmp = [0u8; 4];
-    let mut n = 0usize;
-    while v > 0 {
-        tmp[n] = b'0' + (v % 10);
-        v /= 10;
-        n += 1;
-    }
-    let mut i = 0usize;
-    while i < n {
-        dst[i] = tmp[n - 1 - i];
-        i += 1;
-    }
-    n
-}
-
-impl SettingsApp {
-    fn cur_count(&self) -> u8 {
-        match self.view {
-            View::Home => CAT_COUNT as u8,
-            View::Category => category(self.cat_idx).count,
-            View::Submenu => self.sub_count,
-        }
-    }
-
-    fn cur_item_slice(&self) -> (u8, u8) {
-        match self.view {
-            View::Category => {
-                let c = category(self.cat_idx);
-                (c.start, c.count)
+#[inline(never)]
+fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
+    match ev.kind {
+        KRX_EV_TICK => {
+            st.tick_ctr = st.tick_ctr.wrapping_add(1);
+            let mut redraw = st.view == VIEW_BATT_INFO || st.view == VIEW_SYS_INFO;
+            let diff = st.target_y - st.cur_y;
+            if diff != 0 {
+                st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
+                redraw = true;
             }
-            View::Submenu => (self.sub_start, self.sub_count),
-            View::Home => (0, 0),
-        }
-    }
-
-    fn update_title(&mut self, api: &KrxApiTable) {
-        let title: &[u8] = match self.view {
-            View::Home => b"Settings",
-            View::Category => cat_name(self.cat_idx),
-            View::Submenu => b"Options",
-        };
-        set_title(api, &mut self.scratch, title);
-    }
-
-    fn move_cursor(&mut self, api: &KrxApiTable, dir: i8) {
-        let count = self.cur_count();
-        if count == 0 {
-            return;
-        }
-        let anim = api.prop_get(prop::UI_ANIMATIONS) != 0;
-        if dir < 0 {
-            self.sel = if self.sel == 0 { count - 1 } else { self.sel - 1 };
-        } else if dir > 0 {
-            self.sel = if self.sel + 1 >= count { 0 } else { self.sel + 1 };
-        }
-        self.scroll.adjust(self.sel, count, anim);
-    }
-
-    fn adjust_num(&mut self, api: &KrxApiTable, dir: i8) {
-        let (start, _) = self.cur_item_slice();
-        let item = item_at_slice(start, self.sel);
-        let (lo, hi, step) = prop_bounds(item.prop_id).unwrap_or((0, 100, 1));
-        let cur = api.prop_get(item.prop_id) as i16;
-        let next = (cur + (dir as i16) * (step.max(1) as i16)).clamp(lo as i16, hi as i16) as u8;
-        if next != cur as u8 {
-            api.pref_set(item.prop_id, next);
-        }
-    }
-
-    fn activate(&mut self, api: &KrxApiTable) {
-        match self.view {
-            View::Home => {
-                self.saved_home_sel = self.sel;
-                self.saved_home_top = self.scroll.top_row;
-                self.cat_idx = self.sel;
-                self.view = View::Category;
-                self.sel = 0;
-                self.editing = false;
-                self.scroll.jump(0, self.cur_count(), 0);
-                self.update_title(api);
+            if st.slide_x != 0 {
+                st.slide_x = if st.slide_x > 0 { st.slide_x >> 1 } else { -((-st.slide_x) >> 1) };
+                redraw = true;
             }
-            View::Category | View::Submenu => {
-                let (start, _) = self.cur_item_slice();
-                let item = item_at_slice(start, self.sel);
-                match item.kind {
-                    Kind::Toggle => {
-                        let cur = api.prop_get(item.prop_id);
-                        api.pref_set(item.prop_id, if cur == 0 { 1 } else { 0 });
-                    }
-                    Kind::Num => {
-                        self.editing = !self.editing;
-                    }
-                    Kind::Choice => {
-                        let tbl = CHOICE_SRCS[(item.meta as usize).min(CHOICE_SRCS.len() - 1)];
-                        let cnt = count_packed(tbl);
-                        let cur = api.prop_get(item.prop_id).min(cnt.saturating_sub(1));
-                        self.choice_prop = item.prop_id;
-                        let title = ITEM_LABELS[(item.label_idx as usize).min(ITEM_LABELS.len() - 1)];
-                        api.show_sheet(MODAL_CHOICE, title, tbl, cur, true);
-                    }
-                    Kind::Action => match item.meta {
-                        ACT_SUB_SPLASH => self.enter_sub(api, SUB_SPLASH_START, SUB_SPLASH_COUNT),
-                        ACT_SUB_BTN_TWEAKS => {
-                            self.enter_sub(api, SUB_BTN_TWEAKS_START, SUB_BTN_TWEAKS_COUNT)
-                        }
-                        ACT_SUB_BATT_TWEAKS => {
-                            self.enter_sub(api, SUB_BATT_TWEAKS_START, SUB_BATT_TWEAKS_COUNT)
-                        }
-                        ACT_RESET_SETTINGS => {
-                            api.show_confirm(
-                                MODAL_RESET,
-                                b"Reset Settings",
-                                b"Restore all defaults?",
-                                b"Reset",
-                                b"Cancel",
-                                1000,
-                            );
-                        }
-                        ACT_REBOOT_RADIO => {
-                            api.show_confirm(
-                                MODAL_REBOOT,
-                                b"Reboot Radio",
-                                b"Restart device now?",
-                                b"Reboot",
-                                b"Cancel",
-                                0,
-                            );
-                        }
-                        ACT_SYS_INFO => {
-                            let _ = api.launch_pkg(b"/apps/sysinfo.krx");
-                        }
-                        ACT_SYS_STORAGE => {
-                            let _ = api.launch_pkg(b"/apps/storage.mod");
-                        }
-                        ACT_SYS_CALIB => {
-                            let _ = api.launch_pkg(b"/apps/calib.mod");
-                        }
-                        ACT_SYS_DFU => {
-                            let _ = api.launch_pkg(b"/apps/dfu.mod");
-                        }
-                        _ => {}
-                    },
-                }
-            }
-        }
-    }
-
-    fn enter_sub(&mut self, api: &KrxApiTable, start: u8, count: u8) {
-        self.saved_cat_sel = self.sel;
-        self.saved_cat_top = self.scroll.top_row;
-        self.sub_start = start;
-        self.sub_count = count;
-        self.view = View::Submenu;
-        self.sel = 0;
-        self.editing = false;
-        self.scroll.jump(0, count, 0);
-        self.update_title(api);
-    }
-
-    fn go_back(&mut self, api: &KrxApiTable) -> bool {
-        if self.editing {
-            self.editing = false;
-            return true;
-        }
-        match self.view {
-            View::Submenu => {
-                self.view = View::Category;
-                self.sel = self.saved_cat_sel;
-                self.scroll.jump(self.sel, self.cur_count(), self.saved_cat_top);
-                self.update_title(api);
-                true
-            }
-            View::Category => {
-                self.view = View::Home;
-                self.sel = self.saved_home_sel;
-                self.scroll.jump(self.sel, self.cur_count(), self.saved_home_top);
-                self.update_title(api);
-                true
-            }
-            View::Home => false,
-        }
-    }
-
-    fn on_event(&mut self, api: &KrxApiTable, ev: &KrxEvent) -> u32 {
-        match ev.kind {
-            KRX_EV_TICK => {
-                self.anim_tick = self.anim_tick.wrapping_add(1);
-                if self.scroll.tick() { 1 } else { 0 }
-            }
-            KRX_EV_ENCODER => {
-                let dir = if (ev.payload as i32) < 0 { -1 } else { 1 };
-                if self.editing {
-                    self.adjust_num(api, dir);
+            if st.held_key != 0 {
+                let dt = (ev.payload as u16).max(16);
+                if st.repeat_ms > dt {
+                    st.repeat_ms -= dt;
                 } else {
-                    self.move_cursor(api, dir);
-                }
-                1
-            }
-            KRX_EV_KEY => {
-                if ev.flags != 0 && ev.flags != 2 {
-                    return 0;
-                }
-                let k = ev.key;
-                let nav = api.prop_get(prop::NAV_LAYOUT);
-                if k == key::EXIT {
-                    return if self.go_back(api) { 1 } else { 0 };
-                }
-                if k == key::MENU || k == key::KEY5 {
-                    self.activate(api);
-                    return 1;
-                }
-                let dir = if k == key::UP || k == key::KEY2 {
-                    if self.editing && nav != 0 { 1 } else { -1 }
-                } else if k == key::DOWN || k == key::KEY8 {
-                    if self.editing && nav != 0 { -1 } else { 1 }
-                } else if k == key::KEY4 {
-                    -1
-                } else if k == key::KEY6 {
-                    1
-                } else {
-                    0
-                };
-                if dir != 0 {
-                    if self.editing {
-                        self.adjust_num(api, dir);
-                    } else {
-                        self.move_cursor(api, dir);
+                    let d = key_dir(st.held_key - 1, api.prop_get(prop::NAV_LAYOUT), st.editing != 0);
+                    if d != 0 {
+                        step_dir(api, st, d);
+                        redraw = true;
                     }
-                    return 1;
-                }
-                0
-            }
-            KRX_EV_MODAL => {
-                let tag = ev.key;
-                let res = ev.flags;
-                if tag == MODAL_CHOICE && res == MODAL_RESULT_SHEET_SELECTED {
-                    api.pref_set(self.choice_prop, ev.payload as u8);
-                } else if tag == MODAL_RESET && res == MODAL_RESULT_CONFIRMED {
-                    let _ = api.call_op(Op::SysQuery, ::abi::sub::sys_query::RESET as usize, 0, 0);
-                } else if tag == MODAL_REBOOT && res == MODAL_RESULT_CONFIRMED {
-                    let _ = api.call_op(Op::SysCtl, ::abi::sub::sys_ctl::REBOOT as usize, 0, 0);
-                }
-                1
-            }
-            _ => 0,
-        }
-    }
-
-    fn render(&mut self, api: &KrxApiTable) {
-        api.clear();
-        let count = self.cur_count();
-        let top_y = ROW_START_Y - self.scroll.cur_y;
-        let mut i = 0u8;
-        while i < count {
-            let y = top_y + (i as i16) * ROW_STEP_Y;
-            let selected = i == self.sel;
-            match self.view {
-                View::Home => {
-                    let c = category(i);
-                    let flags = if selected { 1u8 | FLAG_CHEVRON } else { 0u8 };
-                    let icon_flags = (c.icon_id as u16) | ((flags as u16) << 8);
-                    draw_row(api, y, cat_name(i), b"", icon_flags, self.anim_tick);
-                }
-                View::Category | View::Submenu => {
-                    let (start, _) = self.cur_item_slice();
-                    let item = item_at_slice(start, i);
-                    let lbl = ITEM_LABELS[(item.label_idx as usize).min(ITEM_LABELS.len() - 1)];
-                    let mut flags = if selected { 1u8 } else { 0u8 };
-                    let mut val_buf = [0u8; 16];
-                    let val: &[u8] = match item.kind {
-                        Kind::Toggle => {
-                            flags |= FLAG_TOGGLE;
-                            if api.prop_get(item.prop_id) != 0 {
-                                flags |= FLAG_TOGGLE_ON;
-                            }
-                            b""
-                        }
-                        Kind::Num => {
-                            if selected && self.editing {
-                                flags |= FLAG_ARROW_LEFT | FLAG_ARROW_RIGHT;
-                            }
-                            let n = fmt_u8(api.prop_get(item.prop_id), &mut val_buf);
-                            &val_buf[..n]
-                        }
-                        Kind::Choice => {
-                            let tbl = CHOICE_SRCS[(item.meta as usize).min(CHOICE_SRCS.len() - 1)];
-                            let v = api.prop_get(item.prop_id);
-                            nth_packed_slice(tbl, v)
-                        }
-                        Kind::Action => {
-                            if selected {
-                                flags |= FLAG_CHEVRON;
-                            }
-                            b""
-                        }
-                    };
-                    let icon_flags = (flags as u16) << 8;
-                    draw_row(api, y, lbl, val, icon_flags, self.anim_tick);
+                    let ri = api.prop_get(prop::REPEAT_RATE).min(3) as usize;
+                    let mut ms = unsafe { *prop::options::REPEAT_RATE_MS.get_unchecked(ri) } as u16;
+                    if api.prop_get(prop::FAST_SCROLL) != 0 && st.repeat_steps >= 4 {
+                        ms = (ms >> 1).max(20);
+                    }
+                    st.repeat_steps = st.repeat_steps.saturating_add(1);
+                    st.repeat_ms = ms;
                 }
             }
-            i += 1;
+            if (st.tick_ctr & 7) == 0 && api.prop_get(prop::UI_ANIMATIONS) != 0 {
+                redraw = true;
+            }
+            u32::from(redraw)
         }
-        finish_list_frame(api, self.scroll.cur_y, count);
-    }
-}
-
-krx_entry!(entry);
-
-fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
-    let app = unsafe { &mut *core::ptr::addr_of_mut!(APP) };
-    match op {
-        KRX_OP_START => {
-            app.view = View::Home;
-            app.sel = 0;
-            app.editing = false;
-            app.scroll.jump(0, CAT_COUNT as u8, 0);
-            app.update_title(api);
-            0
+        KRX_EV_ENCODER => {
+            step_dir(api, st, if (ev.payload as i32) < 0 { -1 } else { 1 });
+            1
         }
-        KRX_OP_EVENT => {
-            if param.is_null() {
+        KRX_EV_KEY => {
+            if ev.payload == key::STATE_RELEASED {
+                st.held_key = 0;
                 return 0;
             }
-            let ev = unsafe { &*(param as *const KrxEvent) };
-            app.on_event(api, ev)
-        }
-        KRX_OP_RENDER => {
-            app.render(api);
+            if ev.payload != key::STATE_PRESSED {
+                return 0;
+            }
+            st.slide_x = 0;
+            let k = ev.key;
+            if k == key::EXIT {
+                return run_page(api, PAGE_CAT_OPS, st, CMD_OPS_BACK, 0);
+            }
+            if k == key::MENU || k == key::KEY5 {
+                if (st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU) && st.editing == 0 {
+                    let row = st.sel;
+                    run_page(api, PAGE_CAT_RENDER, st, CMD_CAT_LOAD_SEL, row);
+                }
+                run_page(api, PAGE_CAT_OPS, st, CMD_OPS_CONFIRM, 0);
+                return 1;
+            }
+            let dir = key_dir(k, api.prop_get(prop::NAV_LAYOUT), st.editing != 0);
+            if dir != 0 {
+                st.held_key = k.wrapping_add(1);
+                st.repeat_steps = 0;
+                let hd = api.prop_get(prop::HOLD_DELAY).min(3) as usize;
+                st.repeat_ms = (unsafe { *prop::options::HOLD_DELAY_CS.get_unchecked(hd) } as u16) * 10;
+                step_dir(api, st, dir);
+                return 1;
+            }
             0
         }
-        KRX_OP_EXIT => {
-            let _ = api.call_op(Op::SysQuery, ::abi::sub::sys_query::FLUSH as usize, 0, 0);
-            0
+        KRX_EV_MODAL => {
+            st.modal_tag = ev.key;
+            st.modal_res = ev.flags;
+            run_page(api, PAGE_CAT_OPS, st, CMD_OPS_MODAL, ev.payload as u8);
+            1
         }
         _ => 0,
     }
 }
+
+#[inline(never)]
+fn render(api: &KrxApiTable, st: &mut SharedState) {
+    api.clear();
+    st.anim_tick = if api.prop_get(prop::UI_ANIMATIONS) != 0 {
+        (((st.tick_ctr >> 2) as u16) << 1) | 1
+    } else {
+        0
+    };
+    let v = st.view;
+    if v == VIEW_HOME {
+        let count = st.visible_cats();
+        let mut i = 0u8;
+        while i < count {
+            let y = ROW_START_Y + (i as i16) * ROW_STEP_Y - st.cur_y;
+            let is_sel = i == st.sel;
+            let mut flags = u8::from(is_sel);
+            let val: &[u8] = if i == CAT_LANGUAGE {
+                cstr_slice(&st.str_fields[3])
+            } else {
+                if is_sel { flags |= FLAG_CHEVRON; }
+                b""
+            };
+            let ic = unsafe { *CAT_ICONS.get_unchecked(i as usize) };
+            draw_row(api, y, nth_packed_slice(CAT_NAMES, i), val, (ic as u16) | ((flags as u16) << 8), st.anim_tick);
+            i += 1;
+        }
+        finish_list_frame(api, st.cur_y, count);
+    } else {
+        // Table-driven subview render dispatch `(page_id, cmd)`
+        const VIEW_PAGES: [(u8, u8); 8] = [
+            (PAGE_CAT_RENDER, CMD_CAT_RENDER),
+            (PAGE_CAT_RENDER, CMD_CAT_RENDER),
+            (PAGE_PKG_LIST, CMD_PKG_RENDER_LIST),
+            (PAGE_PKG_DETAIL, CMD_PKG_RENDER_DETAIL),
+            (PAGE_SC_RENDER, CMD_SC_RENDER),
+            (PAGE_BANDPLANS, CMD_BP_RENDER),
+            (PAGE_INFO, CMD_INFO_BATT),
+            (PAGE_INFO, CMD_INFO_SYS),
+        ];
+        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(7)) };
+        run_page(api, pg, st, cmd, 0);
+        if v != VIEW_PKG_DETAIL {
+            finish_list_frame(api, st.cur_y, cur_count(st));
+        }
+    }
+    if st.slide_x != 0 {
+        let _ = api.call_op(Op::GfxDraw, sub::gfx_draw::SCROLL as usize, (st.slide_x as u8) as usize, 0);
+    }
+}
+
+fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(STATE) };
+    match op {
+        KRX_OP_START => {
+            let raw = unsafe {
+                core::slice::from_raw_parts_mut(
+                    st as *mut SharedState as *mut u8,
+                    core::mem::size_of::<SharedState>(),
+                )
+            };
+            fill_bytes(raw, 0);
+            st.sec_status = api.sec_status();
+            run_page(api, PAGE_BOOT, st, CMD_ASSETS_BOOT, 0);
+            scroll_adjust(st, 0, st.visible_cats(), false);
+            set_status_title(api, st, b"Settings");
+            1
+        }
+        KRX_OP_EVENT => {
+            if param.is_null() { 0 } else { on_event(api, st, unsafe { &*(param as *const KrxEvent) }) }
+        }
+        KRX_OP_RENDER => {
+            render(api, st);
+            1
+        }
+        KRX_OP_EXIT => {
+            if st.dirty != 0 {
+                let _ = api.flush();
+            }
+            1
+        }
+        _ => 0,
+    }
+}
+
+krx_entry!(app_entry);

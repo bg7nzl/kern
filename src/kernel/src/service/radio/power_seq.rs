@@ -28,8 +28,13 @@ pub trait RfPowerSequencer {
     /// Soft-start S-curve PA power ramping up to desired bias level.
     fn tx_ramp_up(&mut self, target_power_level: u8);
 
-    /// Unmutes TX modulation path and begins active RF transmission.
+    /// Unmutes TX modulation path and begins active RF transmission (voice mic by default).
     fn tx_unmute(&mut self);
+
+    /// Unmutes TX modulation path selecting voice mic (`false`) or internal DDS/FSK (`true`).
+    fn tx_unmute_source(&mut self, _tone_or_data: bool) {
+        self.tx_unmute();
+    }
 
     /// Mutes TX modulation path while maintaining carrier tail.
     fn tx_mute(&mut self);

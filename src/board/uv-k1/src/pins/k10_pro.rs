@@ -44,13 +44,17 @@ pub const KB_ROW5: Option<Pin> = Some(Pin::new(gpio::GPIOA_BASE, 8));
 
 // ── Misc I/O ────────────────────────────────────────────────────────────────
 pub const PTT: Pin = Pin::new(gpio::GPIOC_BASE, 13);
+/// Rotary power-switch sense input (`PB7`, active-high with pull-down).
+/// Must remain configured as pull-down input so foreground loops can detect power-off
+/// and reset into the resident bootloader (`8.01.10`) for PTT DFU recovery.
+pub const POWER_SENSE: Pin = Pin::new(gpio::GPIOB_BASE, 7);
 pub const AUDIO_PA: Pin = Pin::new(gpio::GPIOA_BASE, 6);
 pub const VOICE_DAC: Pin = Pin::new(gpio::GPIOA_BASE, 4);
 pub const FLASH_CS: Pin = Pin::new(gpio::GPIOA_BASE, 3);
 pub const FLASHLIGHT: Pin = Pin::none();
 
 // ── RGB LCD & Keypad Backlight ──────────────────────────────────────────────
-// LCD_RLED = PB6 (TIM1_CH3), LCD_GLED = PA15 (TIM1_CH1), LCD_BLED = PB5 (TIM3_CH2)
+// LCD_RLED = PB6 (AF11 TIM1_CH3), LCD_GLED = PA15 (AF2 TIM2_CH1), LCD_BLED = PB5 (AF1 TIM3_CH2)
 pub const LCD_RLED: Pin = Pin::new(gpio::GPIOB_BASE, 6);
 pub const LCD_GLED: Pin = Pin::new(gpio::GPIOA_BASE, 15);
 pub const LCD_BLED: Pin = Pin::new(gpio::GPIOB_BASE, 5);
@@ -85,6 +89,7 @@ pub fn init() {
     for &pin in &[KB_ROWS[0], KB_ROWS[1], KB_ROWS[2], KB_ROWS[3], PTT] {
         pin.configure_input(pac::gpio::PULL_UP);
     }
+    POWER_SENSE.configure_input(pac::gpio::PULL_DOWN);
     if let Some(row5) = KB_ROW5 {
         row5.configure_input(pac::gpio::PULL_UP);
     }
@@ -128,10 +133,7 @@ pub fn init() {
         pac::gpio::GPIOA_BASE,
         pac::gpio::PIN_0 | pac::gpio::PIN_1 | pac::gpio::PIN_2 | pac::gpio::PIN_4,
     );
-    py32_hal::gpio::set_pins_analog(
-        pac::gpio::GPIOB_BASE,
-        pac::gpio::PIN_0 | pac::gpio::PIN_1 | pac::gpio::PIN_7,
-    );
+    py32_hal::gpio::set_pins_analog(pac::gpio::GPIOB_BASE, pac::gpio::PIN_0 | pac::gpio::PIN_1);
     // Park unused GPIOC (all except PC13 PTT) and GPIOF pins to analog to minimize leakage/EMI.
     py32_hal::gpio::set_pins_analog(
         pac::gpio::GPIOC_BASE,

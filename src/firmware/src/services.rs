@@ -66,11 +66,15 @@ pub fn storage_mut()
 }
 
 #[inline(always)]
-pub fn state_and_radio() -> (
-    &'static mut RadioState,
-    &'static mut drivers::bk4829::Bk4829<'static, bsp::RadioBus>,
-) {
-    (crate::radio_state(), &mut crate::kern_hw().radio)
+pub fn radio_mut()
+-> &'static mut kernel::service::radio::Radio<drivers::bk4829::Bk4829<'static, bsp::RadioBus>> {
+    &mut crate::kern_hw().radio
+}
+
+#[inline(always)]
+pub fn radio_ref()
+-> &'static kernel::service::radio::Radio<drivers::bk4829::Bk4829<'static, bsp::RadioBus>> {
+    &crate::kern_hw().radio
 }
 
 #[inline(always)]
@@ -111,28 +115,27 @@ pub fn wake_display() {
 
 /// Play single keypress or system feedback beep (non-blocking via `ToneSequencer`).
 pub fn play_beep(beep: BeepType) {
-    let (state, radio) = state_and_radio();
-    state
-        .tone_seq
-        .enqueue(radio, melody::MelodyEngine::beep_notes(beep));
+    crate::radio_state().tone_seq.enqueue(
+        radio_mut().chip_mut(),
+        melody::MelodyEngine::beep_notes(beep),
+    );
 }
 
 /// Play a system dialog / notification sound (non-blocking via `ToneSequencer`).
 pub fn play_dialog_sound(sound: melody::DialogSoundType) {
     if config().audio.volume > 0 {
-        let (state, radio) = state_and_radio();
-        state
-            .tone_seq
-            .enqueue(radio, melody::MelodyEngine::dialog_notes(sound));
+        crate::radio_state().tone_seq.enqueue(
+            radio_mut().chip_mut(),
+            melody::MelodyEngine::dialog_notes(sound),
+        );
     }
 }
 
 /// Play roger beep melody from file path with automatic fallback (non-blocking).
 pub fn play_roger_path(path: &str) {
-    let (state, radio) = state_and_radio();
-    state
+    crate::radio_state()
         .tone_seq
-        .enqueue_roger_file(radio, storage_mut(), path);
+        .enqueue_roger_file(radio_mut().chip_mut(), storage_mut(), path);
 }
 
 /// Play currently configured active roger beep (non-blocking).
@@ -151,16 +154,16 @@ pub fn play_active_roger() {
 /// Play customized frequency tone note (non-blocking via `ToneSequencer`).
 pub fn play_tone(freq_hz: u16, duration_ms: u16) {
     let note = [melody::ToneNote::new(freq_hz, duration_ms)];
-    let (state, radio) = state_and_radio();
-    state.tone_seq.enqueue(radio, &note);
+    crate::radio_state()
+        .tone_seq
+        .enqueue(radio_mut().chip_mut(), &note);
 }
 
 /// System-wide PTT key event handler (`Momentary`, `Toggle`, `DoublePressLatch`),
 /// including acoustic BCLO/TOT/battery refusal warnings and post-TX roger beep playback.
 pub fn handle_system_ptt(state: kernel::event::KeyState) {
-    use crate::services::radio::{PttEventOutcome, PttMode};
     use kernel::event::KeyState;
-    use kernel::service::radio::{ClientId, ClientToken, LockTier, TxPermission};
+    use kernel::service::radio::{Actor, PttMode, PttOutcome, TxRefusal};
 
     let pressed = match state {
         KeyState::Pressed => true,
@@ -172,29 +175,32 @@ pub fn handle_system_ptt(state: kernel::event::KeyState) {
     let key_beep = cfg.audio.key_beep;
     let roger_beep = cfg.audio.roger_beep;
     let now_ms = py32_hal::delay::millis();
-    let client = ClientToken::new(ClientId::VFO_UI, LockTier::FOREGROUND);
+    let env = radio::radio_env();
     let outcome = {
-        let (st, radio) = state_and_radio();
+        let r = radio_mut();
         if pressed {
-            st.tone_seq.abort(radio);
+            crate::radio_state().tone_seq.abort(r.chip_mut());
         }
-        st.coord
-            .handle_ptt_key(radio, mode, pressed, now_ms, client)
+        let out = r.handle_ptt(mode, pressed, now_ms, Actor::INPUT, &env);
+        crate::TX_ACTIVE_IRQ.store(r.is_tx(), core::sync::atomic::Ordering::Release);
+        out
     };
     match outcome {
-        PttEventOutcome::Started(perm) if !perm.is_granted() => {
+        PttOutcome::Started(refusal) if !refusal.is_granted() => {
             if matches!(
-                perm,
-                TxPermission::BlockedBusyChannel
-                    | TxPermission::BlockedTotPenalty
-                    | TxPermission::BlockedBatteryCritical
-                    | TxPermission::BlockedTxInhibited
+                refusal,
+                TxRefusal::BusyChannel
+                    | TxRefusal::TotPenalty
+                    | TxRefusal::BatteryCritical
+                    | TxRefusal::TxInhibited
+                    | TxRefusal::ThermalCutoff
+                    | TxRefusal::ModeRxOnly
             ) && key_beep != 0
             {
                 play_dialog_sound(melody::DialogSoundType::Warning);
             }
         }
-        PttEventOutcome::Stopped => {
+        PttOutcome::Stopped => {
             if roger_beep != 0 {
                 play_active_roger();
             }

@@ -64,7 +64,7 @@ fn suspend_peripherals(hw: &mut SystemHardware, turn_off_lcd: bool) {
         bsp::Board::set_bk_gpio(&mut bus, bsp::pins::BK_GPIO_GPS_EN, false);
     }
     hw.radio.sleep();
-    hw.radio.set_status_led(bsp::StatusLed::Off);
+    hw.radio.chip_mut().set_status_led(bsp::StatusLed::Off);
     bsp::pins::FLASHLIGHT.set_low();
     #[cfg(feature = "filesystem")]
     hw.filesystem.dev.deep_power_down();
@@ -73,7 +73,7 @@ fn suspend_peripherals(hw: &mut SystemHardware, turn_off_lcd: bool) {
 }
 
 fn resume_peripherals(hw: &mut SystemHardware) {
-    hw.radio.set_status_led(bsp::StatusLed::Off);
+    hw.radio.chip_mut().set_status_led(bsp::StatusLed::Off);
     #[cfg(feature = "filesystem")]
     hw.filesystem.dev.release_power_down();
     crate::master_config().hw_dirty = 0x1F;
@@ -86,12 +86,6 @@ fn resume_peripherals(hw: &mut SystemHardware) {
 
 fn finish_wake_radio(hw: &mut SystemHardware) {
     hw.radio.wake();
-    #[cfg(feature = "radio")]
-    {
-        use kernel::service::radio::RfChannel;
-        hw.radio
-            .configure_channel(crate::radio_state().coord.listening_channel());
-    }
 }
 
 #[inline(never)]
@@ -110,10 +104,10 @@ pub(super) fn handle_deep_sleep_mode(hw: &mut SystemHardware) {
     // 1. Play gentle descending power-down cue and drain before clock shutdown
     let tone_seq = &mut crate::radio_state().tone_seq;
     tone_seq.enqueue(
-        &mut hw.radio,
+        hw.radio.chip_mut(),
         MelodyEngine::dialog_notes(DialogSoundType::Lock),
     );
-    tone_seq.drain_blocking(&mut hw.radio);
+    tone_seq.drain_blocking(hw.radio.chip_mut());
 
     // 2. Shut down power-hungry subsystems and enter chip standby states
     suspend_peripherals(hw, false);
@@ -154,7 +148,7 @@ pub(super) fn handle_deep_sleep_mode(hw: &mut SystemHardware) {
 
     // Sound unlock confirmation chime non-blockingly with display already active and responsive
     crate::radio_state().tone_seq.enqueue(
-        &mut hw.radio,
+        hw.radio.chip_mut(),
         MelodyEngine::dialog_notes(DialogSoundType::Unlock),
     );
 
@@ -255,12 +249,12 @@ pub(super) fn handle_critical_battery_cutoff(hw: &mut SystemHardware, adc: &Adc)
     // Immediately quench RF TX, sleep transceiver/flash/USB, and drop to 16 MHz HSI
     // so a critically depleted 2S Li-ion pack is not over-discharged while waiting for charge.
     #[cfg(feature = "radio")]
-    if crate::radio_state_ref().coord.is_transmitting {
-        crate::radio_state().coord.stop_tx(&mut hw.radio);
+    if hw.radio.is_tx() {
+        hw.radio.stop_tx_now();
     }
     suspend_peripherals(hw, true);
     py32_hal::rcc::set_sysclk_16mhz();
-    hw.radio.set_status_led(bsp::StatusLed::Red);
+    hw.radio.chip_mut().set_status_led(bsp::StatusLed::Red);
 
     let mut check_ms = py32_hal::delay::millis();
     while {
@@ -275,7 +269,7 @@ pub(super) fn handle_critical_battery_cutoff(hw: &mut SystemHardware, adc: &Adc)
         } else {
             bsp::StatusLed::Off
         };
-        hw.radio.set_status_led(led);
+        hw.radio.chip_mut().set_status_led(led);
 
         if cur.wrapping_sub(check_ms) >= 500 {
             check_ms = cur;
@@ -326,7 +320,7 @@ pub(super) fn handle_one_second_tick(hw: &mut SystemHardware, low_batt_warning_t
             *low_batt_warning_timer = 0;
             if crate::master_config_ref().audio.key_beep != 0 {
                 crate::radio_state().tone_seq.enqueue(
-                    &mut hw.radio,
+                    hw.radio.chip_mut(),
                     MelodyEngine::dialog_notes(DialogSoundType::Warning),
                 );
             }
