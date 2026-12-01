@@ -194,6 +194,10 @@ pub struct LauncherApp {
     tick_counter: u8,
     selected_idx: u8,
     scroll_top: u8,
+    sheet_open: bool,
+    sheet_btn: u8,
+    menu_hold_ticks: u8,
+    del_hold_ticks: u8,
     items: &'static [LauncherEntry],
     scroller: gfx::views::KineticScroller,
     repeater: gfx::views::KeyRepeater,
@@ -397,6 +401,26 @@ impl LauncherApp {
         match *event {
             Event::Tick => {
                 self.tick_counter = self.tick_counter.wrapping_add(1);
+                if self.sheet_open {
+                    if self.del_hold_ticks > 0 {
+                        self.del_hold_ticks = self.del_hold_ticks.saturating_add(1);
+                        if self.del_hold_ticks >= 20 {
+                            self.del_hold_ticks = 0;
+                            self.remove_selected_package();
+                        }
+                        return EventResult::Consumed;
+                    }
+                    return EventResult::Ignored;
+                }
+                if self.is_pressed && self.menu_hold_ticks > 0 {
+                    self.menu_hold_ticks = self.menu_hold_ticks.saturating_add(1);
+                    if self.menu_hold_ticks >= 12 {
+                        self.is_pressed = false;
+                        self.menu_hold_ticks = 0;
+                        self.open_action_sheet();
+                        return EventResult::Consumed;
+                    }
+                }
                 let animating = self.is_list_mode && self.scroller.tick();
                 if let Some(code) = self.repeater.tick()
                     && let Some(delta) = self.nav_delta(code)
@@ -412,10 +436,17 @@ impl LauncherApp {
                 };
             }
             Event::Encoder(delta) if delta != 0 => {
+                if self.sheet_open {
+                    self.step_sheet_btn(if delta > 0 { 1 } else { -1 });
+                    return EventResult::Consumed;
+                }
                 self.step_by(if delta > 0 { 1 } else { -1 }, false, true);
                 return EventResult::Consumed;
             }
             Event::Key { code, state } => {
+                if self.sheet_open {
+                    return self.on_sheet_key(code, state);
+                }
                 self.repeater.handle_key(code, state);
                 let digit_opt = code.to_digit();
                 let max_direct = if self.is_list_mode { 9 } else { 6 };
@@ -438,6 +469,7 @@ impl LauncherApp {
                         }
                         if code == KeyCode::Menu {
                             self.is_pressed = true;
+                            self.menu_hold_ticks = 1;
                             return EventResult::Consumed;
                         }
                         if let Some(d) = digit_opt {
@@ -458,9 +490,15 @@ impl LauncherApp {
                         }
                     }
                     KeyState::Held if self.is_pressed && is_direct => {
+                        if code == KeyCode::Menu {
+                            self.is_pressed = false;
+                            self.menu_hold_ticks = 0;
+                            self.open_action_sheet();
+                        }
                         return EventResult::Consumed;
                     }
                     KeyState::Released => {
+                        self.menu_hold_ticks = 0;
                         if self.is_pressed && is_direct {
                             self.is_pressed = false;
                             if let Some(entry) = self.items.get(self.selected_idx as usize) {
@@ -667,11 +705,171 @@ impl LauncherApp {
         }
     }
 
+    fn selected_is_user_pkg(&self) -> Option<u8> {
+        match self.items.get(self.selected_idx as usize)?.target {
+            LauncherTarget::Package(idx) => Some(idx),
+            _ => None,
+        }
+    }
+
+    fn open_action_sheet(&mut self) {
+        self.sheet_open = true;
+        self.del_hold_ticks = 0;
+        // Default focus to [Open] (1) so accidental MENU press never hits Trash (0)
+        self.sheet_btn = 1;
+        if crate::services::config().audio.key_beep != 0 {
+            crate::services::play_beep(crate::services::melody::BeepType::Click);
+        }
+    }
+
+    fn step_sheet_btn(&mut self, delta: i8) {
+        let min_btn: u8 = if self.selected_is_user_pkg().is_some() { 0 } else { 1 };
+        let max_btn: u8 = 2; // 0=Trash, 1=Open, 2=Info
+        if delta > 0 {
+            self.sheet_btn = if self.sheet_btn >= max_btn { min_btn } else { self.sheet_btn + 1 };
+        } else {
+            self.sheet_btn = if self.sheet_btn <= min_btn { max_btn } else { self.sheet_btn - 1 };
+        }
+        self.del_hold_ticks = 0;
+    }
+
+    fn remove_selected_package(&mut self) {
+        #[cfg(feature = "filesystem")]
+        if let Some(pkg_idx) = self.selected_is_user_pkg() {
+            let mut path_buf = utils::format::InlineStr::<24>::new();
+            if let Some(pkg) = catalog::get_catalog().entries.get(pkg_idx as usize) {
+                path_buf.set(pkg.path.as_str());
+            }
+            if !path_buf.is_empty() {
+                let _ = crate::services::storage_mut().remove(path_buf.as_str());
+                let entries = load_entries(Some(crate::services::storage_mut()));
+                self.set_entries(entries);
+            }
+        }
+        self.sheet_open = false;
+        self.del_hold_ticks = 0;
+    }
+
+    fn on_sheet_key(&mut self, code: KeyCode, state: KeyState) -> EventResult {
+        match state {
+            KeyState::Pressed => {
+                if code == KeyCode::Exit {
+                    self.sheet_open = false;
+                    self.del_hold_ticks = 0;
+                    return EventResult::Consumed;
+                }
+                if code == KeyCode::Up || code == KeyCode::Key4 || code == KeyCode::Key2 {
+                    self.step_sheet_btn(-1);
+                    return EventResult::Consumed;
+                }
+                if code == KeyCode::Down || code == KeyCode::Key6 || code == KeyCode::Key8 {
+                    self.step_sheet_btn(1);
+                    return EventResult::Consumed;
+                }
+                if code == KeyCode::Menu {
+                    match self.sheet_btn {
+                        0 if self.selected_is_user_pkg().is_some() => {
+                            self.del_hold_ticks = 1;
+                        }
+                        1 => {
+                            self.sheet_open = false;
+                            if let Some(entry) = self.items.get(self.selected_idx as usize) {
+                                self.execute_target(entry.target);
+                            }
+                        }
+                        _ => {
+                            self.sheet_open = false;
+                            if let Some(pkg_idx) = self.selected_is_user_pkg() {
+                                if !crate::orchestrator::launch_krx_shortcut_arg(
+                                    "/apps/pkgman.mod",
+                                    pkg_idx as u32,
+                                ) {
+                                    if let Some(pkg) =
+                                        catalog::get_catalog().entries.get(pkg_idx as usize)
+                                    {
+                                        crate::services::show_popup(
+                                            0,
+                                            pkg.title.as_str(),
+                                            pkg.path.as_str(),
+                                        );
+                                    }
+                                }
+                            } else if let Some(entry) = self.items.get(self.selected_idx as usize) {
+                                crate::services::show_popup(0, entry.title(), "Built-in OS App");
+                            }
+                        }
+                    }
+                    return EventResult::Consumed;
+                }
+            }
+            KeyState::Released => {
+                if code == KeyCode::Menu {
+                    self.del_hold_ticks = 0;
+                }
+                return EventResult::Consumed;
+            }
+            _ => {}
+        }
+        EventResult::Consumed
+    }
+
+    fn render_action_sheet(&self, canvas: &mut Canvas) {
+        use gfx::fonts::tomthumb::FONT as TOMTHUMB;
+        let Some(entry) = self.items.get(self.selected_idx as usize) else {
+            return;
+        };
+        canvas.dim_backdrop(8);
+        canvas.fill_rect(4, 13, 120, 45, Color::Clear);
+        canvas.draw_rect(4, 13, 120, 45, Color::Fill);
+        gfx::icons::draw_icon_16(canvas, 8, 17, entry.icon_16(), Color::Fill);
+        gfx::text::draw_str_ellipsis(canvas, 28, 23, entry.title(), &TOMTHUMB, Color::Fill, 92);
+        let is_pkg = self.selected_is_user_pkg().is_some();
+        let sub = if self.del_hold_ticks > 0 {
+            "Hold to remove..."
+        } else if is_pkg {
+            "Package - Ready"
+        } else {
+            "Built-in OS App"
+        };
+        gfx::text::draw_str_ellipsis(canvas, 28, 32, sub, &TOMTHUMB, Color::Fill, 92);
+        canvas.draw_horizontal_line(8, 37, 112, Color::DarkGray);
+
+        // Far-left [Trash] (user packages only)
+        if is_pkg {
+            let fg = if self.sheet_btn == 0 {
+                draw_selection_capsule(canvas, [8, 41, 14, 13], CAPSULE_FILL_ROUND)
+            } else {
+                canvas.draw_rect(8, 41, 14, 13, Color::Fill);
+                Color::Fill
+            };
+            if let Some(trash) = gfx::icons::system_icon(::abi::icon::TRASH) {
+                gfx::icons::draw_icon_8(canvas, 11, 43, trash, fg);
+            }
+        }
+
+        // [Open] & [Info]
+        let btns: [(&str, u8, u8, u8); 2] = [("Open", 34, 40, 1), ("Info", 78, 40, 2)];
+        for (lbl, bx, bw, idx) in btns {
+            let fg = if self.sheet_btn == idx {
+                draw_selection_capsule(canvas, [bx, 41, bw, 13], CAPSULE_FILL_ROUND)
+            } else {
+                canvas.draw_rect(bx, 41, bw, 13, Color::Fill);
+                Color::Fill
+            };
+            let w = gfx::text::str_width(lbl, &TOMTHUMB);
+            let tx = bx as i16 + ((bw as i16 - w) >> 1);
+            gfx::text::draw_str(canvas, tx, 49, lbl, &TOMTHUMB, fg);
+        }
+    }
+
     pub fn render(&self, canvas: &mut Canvas) {
         if self.is_list_mode {
             self.render_list(canvas);
         } else {
             self.render_grid(canvas);
+        }
+        if self.sheet_open {
+            self.render_action_sheet(canvas);
         }
     }
 
@@ -851,5 +1049,40 @@ mod tests {
         });
         assert_eq!(rel_res, EventResult::Ignored);
         assert!(crate::system::dequeue_event().is_none());
+    }
+
+    #[test]
+    fn long_press_menu_opens_action_sheet_and_exit_preserves_selection() {
+        let mut slot = core::mem::MaybeUninit::<LauncherApp>::zeroed();
+        unsafe { LauncherApp::init_at(slot.as_mut_ptr()) };
+        let app = unsafe { slot.assume_init_mut() };
+        app.selected_idx = 1;
+
+        assert_eq!(
+            app.on_event(&Event::Key {
+                code: KeyCode::Menu,
+                state: KeyState::Pressed,
+            }),
+            EventResult::Consumed
+        );
+        assert_eq!(
+            app.on_event(&Event::Key {
+                code: KeyCode::Menu,
+                state: KeyState::Held,
+            }),
+            EventResult::Consumed
+        );
+        assert!(app.sheet_open);
+        assert_eq!(app.sheet_btn, 1);
+
+        assert_eq!(
+            app.on_event(&Event::Key {
+                code: KeyCode::Exit,
+                state: KeyState::Pressed,
+            }),
+            EventResult::Consumed
+        );
+        assert!(!app.sheet_open);
+        assert_eq!(app.selected_idx, 1);
     }
 }
