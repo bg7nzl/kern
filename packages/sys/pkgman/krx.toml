@@ -1,0 +1,27 @@
+name = "Packages"
+output = "pkgman.mod"
+author = "KERN-SYS"
+type = "module"
+profile = "n1"
+icon = "APPS"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+    "TASK_CONTROL",
+]
+root = "main.rs"
+
+[[action]]
+scope = ["SYSTEM_PAGE"]
+label = "Packages"
+
+icon_8 = """
+.######.
+.#.##.#.
+.######.
+.#.##.#.
+.######.
+........
+"""

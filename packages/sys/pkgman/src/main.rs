@@ -1,0 +1,562 @@
+//! KERN Standalone Package Manager (`/apps/pkgman.mod`, Clean-Slate, 0-Reloc N1).
+//!
+//! Replaces Settings' legacy package views with a dedicated, zero-redundancy module:
+//! - `LIST` mode: filterable (`*`: All / Apps / Modules) list of `/apps/*` packages.
+//! - `INFO` 3-tab sheet (`4/6` or `*` switches tabs): `Info` · `Caps` · `Manage`
+//!   with `[Launch]` and `[Remove]` (hold-confirmed).
+#![no_std]
+#![no_main]
+
+use kern_sdk::{
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KRX_EV_ENCODER, KRX_EV_KEY,
+    KRX_EV_MODAL, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KRX_STATUS_CUSTOM_TITLE,
+    KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxDirEntry,
+    KrxEvent, KrxStatusBar, KrxWidget, MODAL_RESULT_CONFIRMED, Op, div_rem_10_u16, icon, key,
+    krx_entry, nth_packed_slice,
+};
+
+const MAX_PKGS: usize = 16;
+const MODAL_CONFIRM_DEL: u8 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PkgItem {
+    name: [u8; 12],
+    file: [u8; 16],
+    author: [u8; 12],
+    size: u32,
+    caps: u32,
+    ver: [u8; 3],
+    exec_type: u8,
+    profile: u8,
+    icon_id: u8,
+    _pad: [u8; 2],
+}
+
+#[repr(C, align(4))]
+struct State {
+    items: [PkgItem; MAX_PKGS],
+    sb_buf: [u8; 64],
+    count: u8,
+    sel: u8,
+    top: u8,
+    filter: u8, // 0=All, 1=Apps, 2=Modules
+    view: u8,   // 0=List, 1=InfoSheet
+    tab: u8,    // 0=Info, 1=Caps, 2=Manage
+    btn: u8,    // 0=Launch, 1=Remove
+    _pad: u8,
+}
+
+static mut STATE: State = unsafe { core::mem::zeroed() };
+
+#[inline(always)]
+fn byte_at(b: &[u8], i: usize) -> u8 {
+    unsafe { *b.as_ptr().add(i) }
+}
+
+#[inline(always)]
+fn set_byte(b: &mut [u8], i: usize, v: u8) {
+    unsafe {
+        *b.as_mut_ptr().add(i) = v;
+    }
+}
+
+#[inline(always)]
+fn rd16(b: &[u8], off: usize) -> u16 {
+    (byte_at(b, off) as u16) | ((byte_at(b, off + 1) as u16) << 8)
+}
+
+#[inline(always)]
+fn rd32(b: &[u8], off: usize) -> u32 {
+    (byte_at(b, off) as u32)
+        | ((byte_at(b, off + 1) as u32) << 8)
+        | ((byte_at(b, off + 2) as u32) << 16)
+        | ((byte_at(b, off + 3) as u32) << 24)
+}
+
+#[inline(always)]
+fn subslice(b: &[u8], start: usize, end: usize) -> &[u8] {
+    let s = if start <= b.len() { start } else { b.len() };
+    let e = if end <= b.len() && end >= s { end } else { s };
+    unsafe { core::slice::from_raw_parts(b.as_ptr().add(s), e - s) }
+}
+
+#[inline(always)]
+fn subslice_mut(b: &mut [u8], start: usize, end: usize) -> &mut [u8] {
+    let s = if start <= b.len() { start } else { b.len() };
+    let e = if end <= b.len() && end >= s { end } else { s };
+    unsafe { core::slice::from_raw_parts_mut(b.as_mut_ptr().add(s), e - s) }
+}
+
+fn fill_bytes(dst: &mut [u8], v: u8) {
+    let mut i = 0;
+    while i < dst.len() {
+        set_byte(dst, i, v);
+        i += 1;
+    }
+}
+
+fn cstr(b: &[u8]) -> &[u8] {
+    let mut i = 0;
+    while i < b.len() && byte_at(b, i) != 0 {
+        i += 1;
+    }
+    subslice(b, 0, i)
+}
+
+fn copy_bytes(dst: &mut [u8], off: usize, src: &[u8]) -> usize {
+    let mut i = 0;
+    while i < src.len() && off + i < dst.len() {
+        set_byte(dst, off + i, byte_at(src, i));
+        i += 1;
+    }
+    off + i
+}
+
+fn push_u16(dst: &mut [u8], off: usize, mut v: u16) -> usize {
+    let mut tmp = [0u8; 5];
+    let mut n = 0usize;
+    if v == 0 {
+        set_byte(&mut tmp, 0, b'0');
+        n = 1;
+    } else {
+        while v > 0 && n < 5 {
+            let (q, r) = div_rem_10_u16(v);
+            set_byte(&mut tmp, n, b'0' + r);
+            v = q;
+            n += 1;
+        }
+    }
+    let mut p = off;
+    while n > 0 && p < dst.len() {
+        n -= 1;
+        set_byte(dst, p, byte_at(&tmp, n));
+        p += 1;
+    }
+    p
+}
+
+#[inline(never)]
+fn set_title(api: &KrxApiTable, st: &mut State, s: &[u8]) {
+    fill_bytes(&mut st.sb_buf, 0);
+    set_byte(
+        &mut st.sb_buf,
+        0,
+        KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE,
+    );
+    let _ = copy_bytes(&mut st.sb_buf, 12, subslice(s, 0, 16));
+    unsafe {
+        api.set_status_bar(&*(st.sb_buf.as_ptr() as *const KrxStatusBar));
+    }
+}
+
+#[inline(never)]
+fn scan_packages(api: &KrxApiTable, st: &mut State) {
+    let mut ent = KrxDirEntry {
+        name: [0; 24],
+        size: 0,
+        is_dir: 0,
+        reserved: [0; 3],
+    };
+    let mut path = [0u8; 32];
+    let _ = copy_bytes(&mut path, 0, b"/apps/");
+    let mut hdr = [0u8; 32];
+
+    st.count = 0;
+    let mut off = 0u32;
+    while (st.count as usize) < MAX_PKGS
+        && api.list_dir_page(b"/apps", off, core::slice::from_mut(&mut ent)) > 0
+    {
+        off += 1;
+        if ent.is_dir != 0 {
+            continue;
+        }
+        let raw = cstr(&ent.name);
+        let is_prefixed = raw.len() > 6
+            && byte_at(raw, 0) == b'/'
+            && byte_at(raw, 1) == b'a'
+            && byte_at(raw, 2) == b'p'
+            && byte_at(raw, 3) == b'p'
+            && byte_at(raw, 4) == b's'
+            && byte_at(raw, 5) == b'/';
+        let short = if is_prefixed {
+            subslice(raw, 6, raw.len())
+        } else {
+            raw
+        };
+        let plen = copy_bytes(&mut path, 6, short);
+        let full = subslice(&path, 0, plen);
+
+        let dst = unsafe { st.items.get_unchecked_mut(st.count as usize) };
+        fill_bytes(
+            unsafe {
+                core::slice::from_raw_parts_mut(
+                    dst as *mut PkgItem as *mut u8,
+                    core::mem::size_of::<PkgItem>(),
+                )
+            },
+            0,
+        );
+        dst.size = ent.size;
+        dst.ver = [1, 0, 0];
+        dst.exec_type = 1;
+        dst.profile = 0x12;
+        dst.icon_id = icon::APPS;
+        let _ = copy_bytes(&mut dst.file, 0, short);
+        let _ = copy_bytes(&mut dst.name, 0, short);
+
+        if api.read_file_at(full, 0, subslice_mut(&mut hdr, 0, 24)) >= 10 && rd16(&hdr, 0) == 0xDEC0
+        {
+            let mut secs = rd16(&hdr, 6);
+            let mut soff = 24u32;
+            let mut name_off = 0u32;
+            while secs > 0 && soff < 768 {
+                secs -= 1;
+                if api.read_file_at(full, soff, subslice_mut(&mut hdr, 0, 4)) < 4 {
+                    break;
+                }
+                let sid = rd16(&hdr, 0);
+                let slen = rd16(&hdr, 2) as usize;
+                if slen < 4 {
+                    break;
+                }
+                let blen = (slen - 4).min(32);
+                let n = api.read_file_at(full, soff + 4, subslice_mut(&mut hdr, 0, blen));
+                if sid == 1 && n >= 25 {
+                    name_off = rd16(&hdr, 0) as u32;
+                    dst.ver = [byte_at(&hdr, 2), byte_at(&hdr, 3), byte_at(&hdr, 4)];
+                    let _ = copy_bytes(&mut dst.author, 0, cstr(subslice(&hdr, 7, 19)));
+                    let ic = rd16(&hdr, 23);
+                    if ic < 255 {
+                        dst.icon_id = ic as u8;
+                    }
+                } else if sid == 2 && n >= 4 {
+                    dst.caps = rd32(&hdr, 0);
+                } else if sid == 3 && n >= 1 {
+                    dst.profile = byte_at(&hdr, 0);
+                } else if sid == 9 && n >= 1 {
+                    dst.exec_type = byte_at(&hdr, 0);
+                }
+                soff += ((slen + 3) & !3) as u32;
+            }
+            if name_off >= 24 {
+                let nn = api.read_file_at(full, name_off, subslice_mut(&mut hdr, 0, 12));
+                let nm = cstr(subslice(&hdr, 0, nn));
+                if !nm.is_empty() {
+                    fill_bytes(&mut dst.name, 0);
+                    let _ = copy_bytes(&mut dst.name, 0, nm);
+                }
+            }
+        }
+
+        let is_mod = dst.exec_type >= 2;
+        if (st.filter == 1 && is_mod) || (st.filter == 2 && !is_mod) {
+            continue;
+        }
+        st.count += 1;
+    }
+    if st.sel >= st.count {
+        st.sel = st.count.saturating_sub(1);
+    }
+    if st.top > st.sel {
+        st.top = st.sel;
+    }
+}
+
+fn selected_path<'a>(st: &State, buf: &'a mut [u8; 32]) -> &'a [u8] {
+    let p = copy_bytes(buf, 0, b"/apps/");
+    let idx = (st.sel as usize).min(MAX_PKGS - 1);
+    let it = unsafe { st.items.get_unchecked(idx) };
+    let end = copy_bytes(buf, p, cstr(&it.file));
+    subslice(buf, 0, end)
+}
+
+fn step(st: &mut State, dir: i8) {
+    if st.view == 1 {
+        st.tab = if dir < 0 {
+            if st.tab == 0 { 2 } else { st.tab - 1 }
+        } else if st.tab >= 2 {
+            0
+        } else {
+            st.tab + 1
+        };
+        return;
+    }
+    if st.count == 0 {
+        return;
+    }
+    st.sel = if dir < 0 {
+        if st.sel == 0 { st.count - 1 } else { st.sel - 1 }
+    } else if st.sel + 1 >= st.count {
+        0
+    } else {
+        st.sel + 1
+    };
+    if st.sel < st.top {
+        st.top = st.sel;
+    } else if st.sel >= st.top + 5 {
+        st.top = st.sel - 4;
+    }
+}
+
+#[inline(never)]
+fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
+    match ev.kind {
+        KRX_EV_ENCODER => {
+            step(st, if (ev.payload as i32) < 0 { -1 } else { 1 });
+            1
+        }
+        KRX_EV_KEY => {
+            if ev.payload != key::STATE_PRESSED {
+                return 0;
+            }
+            let k = ev.key;
+            if k == key::EXIT {
+                if st.view == 1 {
+                    st.view = 0;
+                    set_title(
+                        api,
+                        st,
+                        nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter),
+                    );
+                    return 1;
+                }
+                return 0;
+            }
+            if st.view == 0 {
+                if k == key::STAR {
+                    st.filter = if st.filter >= 2 { 0 } else { st.filter + 1 };
+                    st.sel = 0;
+                    st.top = 0;
+                    scan_packages(api, st);
+                    set_title(
+                        api,
+                        st,
+                        nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter),
+                    );
+                    return 1;
+                }
+                if k == key::UP || k == key::KEY2 {
+                    step(st, -1);
+                    return 1;
+                }
+                if k == key::DOWN || k == key::KEY8 {
+                    step(st, 1);
+                    return 1;
+                }
+                if (k == key::MENU || k == key::KEY5) && st.count > 0 {
+                    st.view = 1;
+                    st.tab = 0;
+                    st.btn = 0;
+                    set_title(api, st, b"Pkg Info");
+                    return 1;
+                }
+            } else {
+                if k == key::KEY4 || k == key::UP {
+                    if st.tab == 2 {
+                        st.btn ^= 1;
+                    } else {
+                        step(st, -1);
+                    }
+                    return 1;
+                }
+                if k == key::KEY6 || k == key::DOWN {
+                    if st.tab == 2 {
+                        st.btn ^= 1;
+                    } else {
+                        step(st, 1);
+                    }
+                    return 1;
+                }
+                if k == key::STAR {
+                    step(st, 1);
+                    return 1;
+                }
+                if k == key::MENU || k == key::KEY5 {
+                    if st.tab < 2 {
+                        st.tab = 2;
+                        st.btn = 0;
+                        return 1;
+                    }
+                    let mut pbuf = [0u8; 32];
+                    let path = selected_path(st, &mut pbuf);
+                    if st.btn == 0 {
+                        if !api.launch_pkg(path) {
+                            api.show_toast(b"Launch failed", 1000);
+                        }
+                    } else {
+                        let it = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_PKGS - 1)) };
+                        api.show_confirm(
+                            MODAL_CONFIRM_DEL,
+                            b"Uninstall?",
+                            cstr(&it.name),
+                            b"Hold",
+                            b"Cancel",
+                            1000,
+                        );
+                    }
+                    return 1;
+                }
+            }
+            0
+        }
+        KRX_EV_MODAL => {
+            if ev.key == MODAL_CONFIRM_DEL && ev.flags == MODAL_RESULT_CONFIRMED && st.count > 0 {
+                let mut pbuf = [0u8; 32];
+                let path = selected_path(st, &mut pbuf);
+                let _ = api.remove_file(path);
+                st.view = 0;
+                scan_packages(api, st);
+                set_title(api, st, b"Packages");
+                api.show_toast(b"Removed", 900);
+                return 1;
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
+#[inline(never)]
+fn render(api: &KrxApiTable, st: &State) {
+    api.clear();
+    if st.view == 0 {
+        if st.count == 0 {
+            api.draw_text(64, 34, b"No packages", FONT_TOMTHUMB, COLOR_FILL, 1);
+            return;
+        }
+        let mut row = 0u8;
+        while row < 5 && (st.top + row) < st.count {
+            let idx = ((st.top + row) as usize).min(MAX_PKGS - 1);
+            let it = unsafe { st.items.get_unchecked(idx) };
+            let mut sz = [0u8; 8];
+            let mut p = push_u16(&mut sz, 0, ((it.size + 511) >> 10).max(1) as u16);
+            if p < 8 {
+                set_byte(&mut sz, p, b'K');
+                p += 1;
+            }
+            let lbl = cstr(&it.name);
+            let w = KrxWidget {
+                p0: lbl.as_ptr(),
+                p1: sz.as_ptr(),
+                x: 2,
+                y: 9 + (row as i16) * 11,
+                len0: lbl.len() as u16,
+                len1: p as u16,
+                extra: 0,
+                w: 120,
+                h: 11,
+                a: u8::from((st.top + row) == st.sel),
+                b: it.icon_id,
+                _pad: [0; 2],
+            };
+            let _ = api.call_op(
+                Op::UiWidget,
+                KRX_WIDGET_MENU_ITEM as usize,
+                &raw const w as usize,
+                0,
+            );
+            row += 1;
+        }
+        api.draw_scrollbar(125, 9, 54, st.top as u16, 5, st.count as u16);
+        return;
+    }
+
+    let it = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_PKGS - 1)) };
+    const TABS: &[u8] = b"Info\0Caps\0Manage\0";
+    let mut t = 0u8;
+    while t < 3 {
+        let bx = 2 + (t as i16) * 42;
+        api.draw_capsule_button(bx, 9, 40, 10, nth_packed_slice(TABS, t), st.tab == t);
+        t += 1;
+    }
+
+    let mut line = [0u8; 32];
+    match st.tab {
+        0 => {
+            api.draw_text(4, 28, cstr(&it.name), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            let tb = nth_packed_slice(
+                b"APP\0SVC\0DMN\0DRV\0MOD\0",
+                it.exec_type.saturating_sub(1).min(4),
+            );
+            api.draw_tag_badge(106, 22, tb, true);
+            set_byte(&mut line, 0, b'v');
+            let p = push_u16(&mut line, 1, it.ver[0] as u16);
+            set_byte(&mut line, p, b'.');
+            let p = push_u16(&mut line, p + 1, it.ver[1] as u16);
+            set_byte(&mut line, p, b'.');
+            let p = push_u16(&mut line, p + 1, it.ver[2] as u16);
+            let p = copy_bytes(&mut line, p, b"  ");
+            let p = copy_bytes(&mut line, p, cstr(&it.author));
+            api.draw_text(4, 38, subslice(&line, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            api.draw_text(4, 48, cstr(&it.file), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            let p = push_u16(&mut line, 0, ((it.size + 511) >> 10).max(1) as u16);
+            let p = copy_bytes(&mut line, p, b" KB");
+            api.draw_text(124, 48, subslice(&line, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        }
+        1 => {
+            const CAP_NAMES: &[u8] = b"RF\0TX\0Stor\0Disp\0Key\0Pwr\0Ser\0Pref\0Task\0";
+            const CAP_BITS: [u8; 9] = [0, 1, 2, 5, 18, 10, 6, 25, 19];
+            let mut cp = copy_bytes(&mut line, 0, b"Caps: ");
+            let start = cp;
+            let mut ci = 0usize;
+            while ci < 9 {
+                let bit = unsafe { *CAP_BITS.get_unchecked(ci) };
+                if (it.caps & (1u32 << bit)) != 0 {
+                    if cp > start && cp + 1 < 30 {
+                        set_byte(&mut line, cp, b',');
+                        cp += 1;
+                    }
+                    cp = copy_bytes(&mut line, cp, nth_packed_slice(CAP_NAMES, ci as u8));
+                }
+                ci += 1;
+            }
+            if cp == start {
+                cp = copy_bytes(&mut line, start, b"Sandboxed");
+            }
+            api.draw_text(4, 30, subslice(&line, 0, cp), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            api.draw_text(4, 42, b"* Switch tab | EXIT Back", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        }
+        _ => {
+            api.draw_text(4, 28, cstr(&it.name), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            api.draw_capsule_button(4, 42, 58, 13, b"Launch", st.btn == 0);
+            api.draw_capsule_button(66, 42, 58, 13, b"Remove", st.btn == 1);
+        }
+    }
+    api.fill_rect(0, 0, 128, 7, COLOR_CLEAR);
+}
+
+fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
+    let st = unsafe { &mut *core::ptr::addr_of_mut!(STATE) };
+    match op {
+        KRX_OP_START => {
+            fill_bytes(
+                unsafe {
+                    core::slice::from_raw_parts_mut(
+                        st as *mut State as *mut u8,
+                        core::mem::size_of::<State>(),
+                    )
+                },
+                0,
+            );
+            scan_packages(api, st);
+            set_title(api, st, b"Packages");
+            1
+        }
+        KRX_OP_EVENT => {
+            if param.is_null() {
+                0
+            } else {
+                on_event(api, st, unsafe { &*(param as *const KrxEvent) })
+            }
+        }
+        KRX_OP_RENDER => {
+            render(api, st);
+            1
+        }
+        KRX_OP_EXIT => 1,
+        _ => 0,
+    }
+}
+
+krx_entry!(app_entry);
