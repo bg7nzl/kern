@@ -672,11 +672,10 @@ impl<R: RadioService> Radio<R> {
                 payload,
             };
         } else {
-            if payload == TxPayload::Tone1750 || payload == TxPayload::Fsk {
-                self.chip.mute_mic(true);
-            } else {
-                self.chip.mute_mic(false);
-            }
+            // Unmute BK4829 master TX modulator (`REG_50 = 0x3B18`) for ALL active TX payloads
+            // (Voice, Tone1750, Fsk). `REG_50[15]` mutes tones and FSK as well as mic; mic
+            // isolation for non-voice TX is already enforced by `tx_unmute_source(true)` (`REG_30 = 0xC3FA`).
+            self.chip.mute_mic(false);
             self.tx_phase = TxPhase::Active { payload };
         }
     }
@@ -725,7 +724,8 @@ impl<R: RadioService> Radio<R> {
         }
         if matches!(self.tx_phase, TxPhase::Tail { .. }) {
             self.tx_phase = TxPhase::Active { payload };
-            self.chip.mute_mic(payload != TxPayload::Voice);
+            self.chip.tx_unmute_source(payload != TxPayload::Voice);
+            self.chip.mute_mic(false);
             return TxRefusal::Granted;
         }
         let _ = self.claims.acquire(
@@ -839,7 +839,9 @@ impl<R: RadioService> Radio<R> {
         } else {
             self.chip.tx_unmute_source(true);
         }
-        self.chip.mute_mic(true);
+        // Keep master TX modulator unmuted (`REG_50 = 0x3B18`) so Tone1 reaches the FM modulator;
+        // `tx_unmute_source(true)` (`REG_30 = 0xC3FA`) already powers down the MIC ADC.
+        self.chip.mute_mic(false);
         self.chip.set_tone1(1750, 100);
         self.tone_burst_rem_ms = duration_ms.max(10);
         true
@@ -1171,6 +1173,7 @@ mod tests {
         led: RfLedState,
         cfg_count: u32,
         illegal_retune_while_tx: bool,
+        tx_mod_muted: bool,
     }
 
     impl MockChip {
@@ -1185,6 +1188,7 @@ mod tests {
                 led: RfLedState::Off,
                 cfg_count: 0,
                 illegal_retune_while_tx: false,
+                tx_mod_muted: false,
             }
         }
     }
@@ -1301,7 +1305,9 @@ mod tests {
         fn mute_audio(&mut self, muted: bool) {
             self.muted = muted;
         }
-        fn mute_mic(&mut self, _: bool) {}
+        fn mute_mic(&mut self, m: bool) {
+            self.tx_mod_muted = m;
+        }
     }
     impl RfAgc for MockChip {
         fn set_agc_mode(&mut self, _: AgcListeningMode, _: bool) {}
@@ -1391,6 +1397,10 @@ mod tests {
             r.fsk_send(Actor::Proc(4), b"HELLO", &crit),
             Err(TxRefusal::BatteryCritical)
         );
+        // 5. 1750 Hz tone burst must NOT assert REG_50 master TX mute (which would mute Tone1!).
+        assert!(r.trigger_1750hz(Actor::INPUT, 500, &env));
+        assert!(r.is_tx() && !r.chip().tx_mod_muted);
+        r.stop_tx_now();
     }
 
     #[test]

@@ -803,7 +803,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.invalidate_shadow();
 
         // 2. Complete BK4829 silicon DSP, IF, PLL, noise-gate, TX pre-emphasis, ALC, and RX setup
-        static INIT_REG_PATCHES: [(u8, u16); 37] = [
+        static INIT_REG_PATCHES: [(u8, u16); 39] = [
             (REG_POWER_CTRL, POWER_CTRL_RX),
             (REG_PA_CTRL, 0x0022),
             (REG_AGC_TABLE_0, 0x0318),
@@ -817,6 +817,8 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             (0x1D, 0xE555),
             (0x1E, 0x4C58),
             (0x1F, 0xC65A),
+            (0x25, 0xC1BA), // Internal PLL/DSP reference bias
+            (0x3A, 0x9A7C), // Synthesizer divider/lock bias
             (0x3E, 0x94C6), // Synthesizer / PLL loop filter bias
             (REG_AFC, 0x4691),
             (0x77, 0x88EF),
@@ -1007,8 +1009,10 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
         let mod_set = if (p & MP_MOD_S12) != 0 { 0x1000 } else { 0 };
         self.update_reg_bits(REG_MODULATION, 0x1000, mod_set);
         if (p & MP_SKIP_IF) == 0 {
-            let if_coeff = if (p & MP_IF_ZERO) != 0 { 0 } else { 0x2AAB };
-            self.write_reg(REG_IF_COEFF, if_coeff);
+            let is_zero_if = (p & MP_IF_ZERO) != 0;
+            self.write_reg(REG_IF_COEFF, if is_zero_if { 0 } else { 0x2AAB });
+            // Select narrow Zero-IF filter path (`REG_3C[7:6] = 3`) for SSB/DSB/CW vs standard (`2`).
+            self.update_reg_bits(0x3C, 0x00C0, if is_zero_if { 0x00C0 } else { 0x0080 });
         }
         // Configure BK4829 hardware AM envelope demodulator vs FM discriminator (`REG_31[0]`, `REG_42`, `REG_2A`).
         let is_am = idx == 1;
@@ -1840,14 +1844,27 @@ mod tests {
         bk.tx_unmute_source(true);
         assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_TX_TONE]);
 
-        // 11. Hardware AM demodulator sets REG_31[0]=1, REG_42=0x6F5C, REG_43=0x345C; FM clears REG_31[0].
+        // 11. Hardware AM demodulator sets REG_31[0]=1, REG_42=0x6F5C, REG_43=0x345C & 7-reg AM AGC;
+        // FM restores 7-reg FM AGC + REG_3C[7:6]=2; USB/SSB sets Zero-IF REG_3D=0 & REG_3C[7:6]=3.
+        assert_eq!(bk.bus.regs[0x25], 0xC1BA);
+        assert_eq!(bk.bus.regs[0x3A], 0x9A7C);
         <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Am);
         assert_ne!(bk.bus.regs[REG_MOD_CTRL as usize] & 1, 0);
         assert_eq!(bk.bus.regs[0x42], 0x6F5C);
         assert_eq!(bk.bus.regs[REG_FILTER_BW as usize], 0x345C);
+        assert_eq!(bk.bus.regs[REG_AGC_TABLE_0 as usize], 0x007A);
+        assert_eq!(bk.bus.regs[REG_AGC_TARGET as usize], 0x1E28);
+        assert_eq!(bk.bus.regs[0x7B], 0x8420);
+        <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Usb);
+        assert_eq!(bk.bus.regs[REG_IF_COEFF as usize], 0x0000);
+        assert_eq!(bk.bus.regs[0x3C] & 0x00C0, 0x00C0);
         <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Fm);
         assert_eq!(bk.bus.regs[REG_MOD_CTRL as usize] & 1, 0);
         assert_eq!(bk.bus.regs[0x42], 0x6B5A);
+        assert_eq!(bk.bus.regs[0x3C] & 0x00C0, 0x0080);
+        assert_eq!(bk.bus.regs[REG_AGC_TABLE_0 as usize], 0x0318);
+        assert_eq!(bk.bus.regs[REG_AGC_TARGET as usize], 0x2AB2);
+        assert_eq!(bk.bus.regs[0x7B], 0x73DC);
 
         // 12. Subaudible RX keeps REG_51[15]=0 for CTCSS and strictly discriminates DcsNormal vs DcsInverted.
         use kernel::service::radio::{RfSubaudible, SubaudibleTone};
