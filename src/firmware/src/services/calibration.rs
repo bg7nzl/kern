@@ -357,7 +357,37 @@ pub fn refresh_active_band<D: BlockDevice>(
     );
 }
 
+/// Stream-copy a 512-byte protected `/sys/*` file in 64-byte chunks without allocating a 512 B stack copy.
+#[inline(never)]
+fn copy_protected_calib_file<D: BlockDevice>(
+    vfs: &mut KernFS<'_, D>,
+    src: &str,
+    dst: &str,
+    chunk: &mut [u8; 64],
+) -> bool {
+    if vfs.file_size(src) != Ok(512) {
+        return false;
+    }
+    let _ = vfs.set_permission(dst, 0);
+    if vfs.write_file(dst, &[]).is_err() {
+        let _ = vfs.set_permission(dst, ATTR_SYSTEM | ATTR_READ_ONLY);
+        return false;
+    }
+    let mut off = 0usize;
+    let mut ok = true;
+    while off < 512 {
+        if vfs.read_file_at(src, off, chunk) != Ok(64) || vfs.write_at(dst, off, chunk).is_err() {
+            ok = false;
+            break;
+        }
+        off += 64;
+    }
+    let _ = vfs.set_permission(dst, ATTR_SYSTEM | ATTR_READ_ONLY);
+    ok
+}
+
 /// Atomically commit a validated 512-byte calibration slice, update backup & signature, and refresh `ActiveCalib`.
+#[inline(never)]
 pub fn commit_calib_slice<D: BlockDevice>(
     active: &mut ActiveCalib,
     vfs: &mut KernFS<'_, D>,
@@ -368,20 +398,19 @@ pub fn commit_calib_slice<D: BlockDevice>(
     }
     let new_calib: &[u8; 512] = unsafe { &*(data.as_ptr() as *const [u8; 512]) };
     let mcu_uid = bsp::uid::read_mcu_uid();
-    let mut verify = [0u8; 64];
+    let mut chunk = [0u8; 64];
 
-    // Backup existing valid calib if present.
-    let mut prev = [0u8; 512];
-    let backed_up = read_valid_calib(vfs, CALIB_FILE_PATH, &mut prev)
-        && write_protected_sys_file(vfs, CALIB_BAK_PATH, &prev).is_ok();
+    // Stream-backup existing valid calib to `/sys/calib.bak` using the 64 B scratch chunk
+    // instead of holding a 512 B copy on the Cortex-M0+ call stack across KernFS GC.
+    let backed_up = copy_protected_calib_file(vfs, CALIB_FILE_PATH, CALIB_BAK_PATH, &mut chunk);
 
     let write_ok = write_protected_sys_file(vfs, CALIB_FILE_PATH, new_calib).is_ok();
     let mut read_ok = write_ok;
     if read_ok {
         let mut off = 0usize;
         while off < 512 {
-            if vfs.read_file_at(CALIB_FILE_PATH, off, &mut verify) != Ok(64)
-                || verify != new_calib[off..off + 64]
+            if vfs.read_file_at(CALIB_FILE_PATH, off, &mut chunk) != Ok(64)
+                || chunk != new_calib[off..off + 64]
             {
                 read_ok = false;
                 break;
@@ -392,7 +421,7 @@ pub fn commit_calib_slice<D: BlockDevice>(
 
     if !read_ok {
         if backed_up {
-            let _ = write_protected_sys_file(vfs, CALIB_FILE_PATH, &prev);
+            let _ = copy_protected_calib_file(vfs, CALIB_BAK_PATH, CALIB_FILE_PATH, &mut chunk);
         }
         return Err(());
     }

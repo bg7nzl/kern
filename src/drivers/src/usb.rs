@@ -631,46 +631,107 @@ impl<B: UsbBus> UsbDriver<B> {
         }
     }
 
+    /// Stream an ASCII string directly into the EP0 FIFO as a UTF-16LE USB String Descriptor
+    /// without allocating a 64 B buffer on the USB IRQ stack.
+    #[inline(never)]
     fn ep0_start_string_transfer(&mut self, ascii: &[u8], max_len: u16) {
         let len = ascii.len().min(31);
-        let mut desc = core::mem::MaybeUninit::<[u8; 64]>::uninit();
-        let p = desc.as_mut_ptr() as *mut u8;
         let total_bytes = 2 + len * 2;
-        unsafe {
-            *p = total_bytes as u8;
-            *p.add(1) = DESC_TYPE_STRING;
-            for i in 0..len {
-                *p.add(2 + i * 2) = *ascii.get_unchecked(i);
-                *p.add(3 + i * 2) = 0;
-            }
-            self.ep0_start_transfer(core::slice::from_raw_parts(p, total_bytes), max_len);
+        let total = total_bytes.min(max_len as usize);
+        self.ep0_rem = 0;
+        self.ep0_need_zlp = needs_ep0_zlp(total, max_len);
+        if total == 0 {
+            self.ep0_send_zlp();
+            return;
         }
+        self.ep0_write_csr(EP0_SVRXPKTRDY);
+        if total >= 1 {
+            self.bus.fifo_write_byte(0, total_bytes as u8);
+        }
+        if total >= 2 {
+            self.bus.fifo_write_byte(0, DESC_TYPE_STRING);
+        }
+        let mut emitted = 2usize;
+        for &ch in &ascii[..len] {
+            if emitted >= total {
+                break;
+            }
+            self.bus.fifo_write_byte(0, ch);
+            emitted += 1;
+            if emitted >= total {
+                break;
+            }
+            self.bus.fifo_write_byte(0, 0);
+            emitted += 1;
+        }
+        self.wr(
+            0x10,
+            if self.ep0_need_zlp {
+                EP0_TXPKTRDY
+            } else {
+                EP0_TXPKTRDY | EP0_DATAEND
+            },
+        );
     }
 
+    #[inline(never)]
     fn ep0_start_product_transfer(&mut self, max_len: u16) {
         let len = (self.product_len as usize).min(31);
-        // SAFETY: `ep0_start_string_transfer` copies the bytes into its stack
-        // descriptor buffer before mutating `self.ep0_transfer`; `product_name`
-        // is untouched during the call.
+        // SAFETY: `ep0_start_string_transfer` streams bytes directly into the EP0 FIFO
+        // without mutating `self.product_name`.
         let s = unsafe { core::slice::from_raw_parts(self.product_name.as_ptr(), len) };
         self.ep0_start_string_transfer(s, max_len);
     }
 
+    #[inline(never)]
     fn ep0_start_telemetry_transfer(&mut self, max_len: u16) {
-        let mut uninit = core::mem::MaybeUninit::<[u8; 31]>::uninit();
-        let buf = unsafe { &mut *uninit.as_mut_ptr() };
-        let c_volts = ((self.battery_voltage_mv as u32 * 52429) >> 19) as i32;
-        let suffix = if self.is_charging { "v [CHG]" } else { "v (" };
-        let s = utils::format::format_int_fixed(c_volts, 2, "Supply: ", suffix, buf);
-        let mut pos = s.len();
-        if !self.is_charging {
-            let pct = self.battery_pct.min(100) as i32;
-            let p_str = utils::format::format_int_fixed(pct, 0, "", "%)", &mut buf[pos..]);
-            pos += p_str.len();
+        let mut buf = [0u8; 31];
+        let prefix = b"Supply: ";
+        let mut pos = prefix.len();
+        buf[..pos].copy_from_slice(prefix);
+
+        let cv = (((self.battery_voltage_mv as u32 * 52429) >> 19) as u16).min(9999);
+        let whole = cv / 100;
+        let frac = cv % 100;
+        if whole >= 10 {
+            buf[pos] = b'0' + (whole / 10) as u8;
+            pos += 1;
+        }
+        buf[pos] = b'0' + (whole % 10) as u8;
+        buf[pos + 1] = b'.';
+        buf[pos + 2] = b'0' + (frac / 10) as u8;
+        buf[pos + 3] = b'0' + (frac % 10) as u8;
+        pos += 4;
+
+        if self.is_charging {
+            let sfx = b"v [CHG]";
+            buf[pos..pos + sfx.len()].copy_from_slice(sfx);
+            pos += sfx.len();
+        } else {
+            buf[pos..pos + 3].copy_from_slice(b"v (");
+            pos += 3;
+            let pct = self.battery_pct.min(100);
+            if pct >= 100 {
+                buf[pos] = b'1';
+                buf[pos + 1] = b'0';
+                buf[pos + 2] = b'0';
+                pos += 3;
+            } else {
+                if pct >= 10 {
+                    buf[pos] = b'0' + (pct / 10);
+                    pos += 1;
+                }
+                buf[pos] = b'0' + (pct % 10);
+                pos += 1;
+            }
+            buf[pos] = b'%';
+            buf[pos + 1] = b')';
+            pos += 2;
         }
         self.ep0_start_string_transfer(&buf[..pos], max_len);
     }
 
+    #[inline(never)]
     fn ep0_start_identity_transfer(&mut self, is_mac: bool, max_len: u16) {
         let mut mac = [0u8; 6];
         let mut crock = [0u8; 15];

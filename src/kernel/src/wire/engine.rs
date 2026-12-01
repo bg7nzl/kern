@@ -125,6 +125,43 @@ impl<S: SerialPort> WireEngine<S> {
         &self.rx_buf[HEADER_LEN..covered]
     }
 
+    /// Mutable pointer to the in-place wire response payload window (`rx_buf[WIRE_PAYLOAD_OFFSET..]`),
+    /// allowing request dispatchers to reuse `rx_buf` without allocating a 296 B stack buffer.
+    #[inline(always)]
+    pub fn rx_payload_out_ptr(&mut self) -> *mut u8 {
+        unsafe { self.rx_buf.as_mut_ptr().add(WIRE_PAYLOAD_OFFSET) }
+    }
+
+    /// Seal and transmit a response whose payload was written directly into `self.rx_buf[12..12+plen]`.
+    pub fn send_response_from_rx(
+        &mut self,
+        header: &WireHeader,
+        status: Status,
+        plen: usize,
+    ) -> Result<usize, Status> {
+        let sec_flags = if self.session.is_authenticated {
+            header.flags & (FLAG_AUTH | FLAG_ENC)
+        } else {
+            0
+        };
+        let (flags, body_len) = if status.is_ok() {
+            (FLAG_RESP | sec_flags, plen)
+        } else {
+            self.rx_buf[WIRE_PAYLOAD_OFFSET] = status.code();
+            (FLAG_RESP | FLAG_ERR | (sec_flags & FLAG_AUTH), 1)
+        };
+        let frame_len = self.session.seal_wire_buf_in_place(
+            header.channel,
+            header.op,
+            flags,
+            header.seq,
+            body_len,
+            &mut self.rx_buf,
+        )?;
+        self.port.write(&self.rx_buf[..frame_len]);
+        Ok(frame_len)
+    }
+
     /// Seal and transmit a response whose payload was written directly into `wire_buf[12..12+plen]`.
     pub fn send_response_in_place(
         &mut self,

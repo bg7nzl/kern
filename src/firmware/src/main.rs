@@ -346,9 +346,11 @@ static mut KERN_FS: core::mem::MaybeUninit<
 static mut KERN_HW: core::mem::MaybeUninit<SystemHardware<'static>> =
     core::mem::MaybeUninit::uninit();
 
+/// One-time static hardware and subsystem initialization isolated in its own stack frame
+/// so temporary constructors are popped before `boot::run` and `run_system_loop` execute.
 #[cfg(not(test))]
-#[entry]
-fn main() -> ! {
+#[inline(never)]
+fn init_subsystems() -> (&'static mut SystemHardware<'static>, u32) {
     let _board = unsafe {
         let p = core::ptr::addr_of_mut!(KERN_BOARD) as *mut Board;
         core::ptr::write(p, early_init());
@@ -409,6 +411,13 @@ fn main() -> ! {
     #[cfg(feature = "usb")]
     crate::hardware::register_active_usb_driver(&mut hw.usb as *mut _);
 
+    (hw, boot_start_ms)
+}
+
+#[cfg(not(test))]
+#[entry]
+fn main() -> ! {
+    let (hw, boot_start_ms) = init_subsystems();
     let adc = boot::run(hw);
     handoff(hw);
 

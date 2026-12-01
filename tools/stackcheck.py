@@ -27,11 +27,11 @@ CM0_EXC_FRAME = 36
 
 
 def find_latest_elf():
+    fresh = "target/thumbv6m-none-eabi/release/firmware"
+    if os.path.exists(fresh):
+        return fresh
     cands = sorted(glob.glob("target/dist/*.elf"), key=os.path.getmtime, reverse=True)
-    if cands:
-        return cands[0]
-    fallback = "target/thumbv6m-none-eabi/release/firmware"
-    return fallback if os.path.exists(fallback) else None
+    return cands[0] if cands else None
 
 
 def count_reg_list(args):

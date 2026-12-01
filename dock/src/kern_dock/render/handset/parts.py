@@ -72,226 +72,325 @@ def draw_pango_text(
     return float(ext.width), float(ext.height)
 
 
-def draw_quansheng_logo(cr: Any, cx: float, cy: float, scale: float = 1.0, *, dark: bool = False) -> None:
-    """Exact Quansheng dual-RF-arc + heavy italic geometric wordmark."""
+def _trace_quansheng_rf_waves(cr: Any, ox: float = 0.0, oy: float = 0.0) -> None:
+    """
+    Trace the two authentic Quansheng tapered crescent RF signal waves as closed Bezier ribbons
+    (narrowing toward bottom-left, crisp angled caps, hugging the upper-left shoulder of 'Q').
+    Coordinate space: wordmark cap-height = 10.0 units, baseline at y = 10.0, Q starts at x = 0.0.
+    """
+    # Inner RF wave (tucked close to upper-left of Q)
+    cr.new_sub_path()
+    cr.move_to(ox - 5.2, oy + 5.6)
+    cr.curve_to(ox - 4.4, oy + 2.3, ox - 1.7, oy - 0.1, ox + 1.8, oy - 1.1)
+    cr.line_to(ox + 2.2, oy + 1.0)
+    cr.curve_to(ox - 0.5, oy + 1.8, ox - 2.3, oy + 3.6, ox - 3.0, oy + 5.8)
+    cr.close_path()
+
+    # Outer RF wave (extends higher & further left, rising cleanly above cap-height)
+    cr.new_sub_path()
+    cr.move_to(ox - 9.8, oy + 4.9)
+    cr.curve_to(ox - 8.6, oy + 0.2, ox - 4.4, oy - 3.3, ox + 0.9, oy - 4.8)
+    cr.line_to(ox + 1.4, oy - 2.4)
+    cr.curve_to(ox - 3.0, oy - 1.1, ox - 6.3, oy + 1.6, ox - 7.3, oy + 5.2)
+    cr.close_path()
+
+
+def _paint_quansheng_wordmark(
+    cr: Any,
+    rgba: tuple[float, float, float, float],
+    *,
+    include_waves: bool = True,
+    k10_style: bool = False,
+) -> None:
+    """
+    Authentic Quansheng corporate vector wordmark (custom-traced from hardware macro photos):
+      • Wide extended geometric italic (~20° shear) with thick uniform strokes
+      • Distinctive Quansheng 'Q' with angled lower-right slash tail dipping below baseline
+      • Open-hook geometric 'G', low-bar 'A', crisp tapered dual RF wave crescents
+    Draws in normalized units: total width ~106 (x in [-10 .. +96]), cap height 10 (y in [0 .. 10]).
+    """
     import cairo
 
+    cr.set_source_rgba(*rgba)
+    if include_waves:
+        _trace_quansheng_rf_waves(cr, 0.0, 0.0)
+        cr.fill()
+
+    # Apply authentic ~20° italic forward shear around the vertical midpoint of cap-height
+    cr.save()
+    shear = -0.34
+    mat = cairo.Matrix(1.0, 0.0, shear, 1.0, -shear * 5.0, 0.0)
+    cr.transform(mat)
+
+    def _draw_Q(x: float, h_sc: float = 1.0) -> float:
+        cr.save()
+        cr.translate(x, 10.0 * (1.0 - h_sc) * 0.65)
+        cr.scale(h_sc, h_sc)
+        # Wide squared-oval outer bowl with even-odd inner counter
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.new_path()
+        round_rect(cr, 0.0, 0.0, 12.2, 10.0, 4.4)
+        round_rect(cr, 2.7, 2.3, 6.8, 5.4, 2.2)
+        cr.fill()
+        # Signature Quansheng underside diagonal tail kicking down-right below baseline
+        cr.set_fill_rule(cairo.FILL_RULE_WINDING)
+        cr.new_path()
+        cr.move_to(4.6, 8.2)
+        cr.line_to(7.5, 8.2)
+        cr.line_to(10.6, 11.7)
+        cr.line_to(7.7, 11.7)
+        cr.close_path()
+        cr.fill()
+        cr.restore()
+        return x + 12.2 * h_sc + (1.3 if not k10_style else 1.1)
+
+    def _draw_U(x: float) -> float:
+        cr.new_path()
+        cr.move_to(x, 0.0)
+        cr.line_to(x + 2.6, 0.0)
+        cr.line_to(x + 2.6, 6.2)
+        cr.curve_to(x + 2.6, 7.6, x + 3.4, 7.9, x + 5.1, 7.9)
+        cr.curve_to(x + 6.8, 7.9, x + 7.6, 7.6, x + 7.6, 6.2)
+        cr.line_to(x + 7.6, 0.0)
+        cr.line_to(x + 10.2, 0.0)
+        cr.line_to(x + 10.2, 6.4)
+        cr.curve_to(x + 10.2, 9.2, x + 8.3, 10.1, x + 5.1, 10.1)
+        cr.curve_to(x + 1.9, 10.1, x, 9.2, x, 6.4)
+        cr.close_path()
+        cr.fill()
+        return x + 11.4
+
+    def _draw_A(x: float) -> float:
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.new_path()
+        cr.move_to(x + 4.3, 0.0)
+        cr.line_to(x + 7.2, 0.0)
+        cr.line_to(x + 11.3, 10.0)
+        cr.line_to(x + 8.5, 10.0)
+        cr.line_to(x + 7.6, 7.7)
+        cr.line_to(x + 3.7, 7.7)
+        cr.line_to(x + 2.8, 10.0)
+        cr.line_to(x + 0.0, 10.0)
+        cr.close_path()
+        # Triangular counter
+        cr.new_sub_path()
+        cr.move_to(x + 5.7, 2.5)
+        cr.line_to(x + 7.0, 5.7)
+        cr.line_to(x + 4.4, 5.7)
+        cr.close_path()
+        cr.fill()
+        cr.set_fill_rule(cairo.FILL_RULE_WINDING)
+        return x + 12.1
+
+    def _draw_N(x: float) -> float:
+        cr.new_path()
+        cr.move_to(x, 10.0)
+        cr.line_to(x, 0.0)
+        cr.line_to(x + 2.9, 0.0)
+        cr.line_to(x + 7.8, 6.4)
+        cr.line_to(x + 7.8, 0.0)
+        cr.line_to(x + 10.3, 0.0)
+        cr.line_to(x + 10.3, 10.0)
+        cr.line_to(x + 7.5, 10.0)
+        cr.line_to(x + 2.5, 3.5)
+        cr.line_to(x + 2.5, 10.0)
+        cr.close_path()
+        cr.fill()
+        return x + 11.6
+
+    def _draw_S(x: float) -> float:
+        # Sleek wide geometric S matching Quansheng hardware bezel macro
+        cr.new_path()
+        cr.move_to(x + 9.9, 2.2)
+        cr.line_to(x + 3.8, 2.2)
+        cr.curve_to(x + 2.9, 2.2, x + 2.7, 2.6, x + 2.7, 3.1)
+        cr.curve_to(x + 2.7, 3.6, x + 3.0, 3.9, x + 4.1, 3.9)
+        cr.line_to(x + 6.9, 3.9)
+        cr.curve_to(x + 9.5, 3.9, x + 10.4, 5.0, x + 10.4, 6.9)
+        cr.curve_to(x + 10.4, 9.0, x + 9.1, 10.0, x + 6.5, 10.0)
+        cr.line_to(x + 0.2, 10.0)
+        cr.line_to(x + 0.6, 7.8)
+        cr.line_to(x + 6.5, 7.8)
+        cr.curve_to(x + 7.5, 7.8, x + 7.8, 7.4, x + 7.8, 6.9)
+        cr.curve_to(x + 7.8, 6.4, x + 7.4, 6.1, x + 6.4, 6.1)
+        cr.line_to(x + 3.5, 6.1)
+        cr.curve_to(x + 1.0, 6.1, x + 0.1, 5.0, x + 0.1, 3.1)
+        cr.curve_to(x + 0.1, 1.1, x + 1.4, 0.0, x + 4.0, 0.0)
+        cr.line_to(x + 10.2, 0.0)
+        cr.close_path()
+        cr.fill()
+        return x + 11.4
+
+    def _draw_H(x: float) -> float:
+        cr.new_path()
+        cr.rectangle(x, 0.0, 2.6, 10.0)
+        cr.rectangle(x + 7.8, 0.0, 2.6, 10.0)
+        cr.rectangle(x + 2.4, 3.8, 5.6, 2.3)
+        cr.fill()
+        return x + 11.7
+
+    def _draw_E(x: float) -> float:
+        cr.new_path()
+        cr.rectangle(x, 0.0, 2.6, 10.0)
+        cr.rectangle(x + 2.4, 0.0, 7.2, 2.2)
+        cr.rectangle(x + 2.4, 3.9, 6.2, 2.1)
+        cr.rectangle(x + 2.4, 7.8, 7.4, 2.2)
+        cr.fill()
+        return x + 10.9
+
+    def _draw_G(x: float) -> float:
+        # Authentic open-hook geometric 'G' (rounded left bowl, flat horizontal bar, no bottom spur)
+        cr.new_path()
+        cr.move_to(x + 10.5, 2.2)
+        cr.line_to(x + 4.4, 2.2)
+        cr.curve_to(x + 3.0, 2.2, x + 2.6, 3.1, x + 2.6, 5.0)
+        cr.curve_to(x + 2.6, 6.9, x + 3.0, 7.8, x + 4.4, 7.8)
+        cr.line_to(x + 8.1, 7.8)
+        cr.line_to(x + 8.1, 6.1)
+        cr.line_to(x + 5.1, 6.1)
+        cr.line_to(x + 5.1, 4.1)
+        cr.line_to(x + 10.6, 4.1)
+        cr.line_to(x + 10.6, 10.0)
+        cr.line_to(x + 4.2, 10.0)
+        cr.curve_to(x + 1.1, 10.0, x + 0.0, 8.2, x + 0.0, 5.0)
+        cr.curve_to(x + 0.0, 1.8, x + 1.1, 0.0, x + 4.2, 0.0)
+        cr.line_to(x + 10.5, 0.0)
+        cr.close_path()
+        cr.fill()
+        return x + 11.2
+
+    cx = 0.0
+    cx = _draw_Q(cx, h_sc=1.18 if k10_style else 1.04)
+    cx = _draw_U(cx)
+    cx = _draw_A(cx)
+    cx = _draw_N(cx)
+    if k10_style:
+        cx += 1.6
+    cx = _draw_S(cx)
+    cx = _draw_H(cx)
+    cx = _draw_E(cx)
+    cx = _draw_N(cx)
+    _draw_G(cx)
+    cr.restore()
+
+
+def draw_quansheng_logo(cr: Any, cx: float, cy: float, scale: float = 1.0, *, dark: bool = False) -> None:
+    """Authentic Quansheng dual-RF-wave + geometric extended-italic vector wordmark."""
     cr.save()
     cr.translate(cx, cy)
-    cr.scale(scale, scale)
-    rgba = (0.08, 0.09, 0.11, 0.96) if dark else (0.95, 0.96, 0.98, 0.98)
-
-    font_str = "Adwaita Sans Heavy Italic 12.0"
-    if _ensure_pango():
-        layout = _PANGOCAIRO_MOD.create_layout(cr)
-        layout.set_font_description(_PANGO_MOD.FontDescription.from_string(font_str))
-        layout.set_text("QUANSHENG", -1)
-        tw, th = layout.get_pixel_size()
-        w_scale = 1.08
-        icon_w = 18.5
-        total_w = icon_w + tw * w_scale
-        x0 = -total_w * 0.5
-        tx = x0 + icon_w
-
-        cr.set_source_rgba(*rgba)
-        cr.set_line_cap(cairo.LINE_CAP_BUTT)
-        ox, oy = tx + 4.8, 5.2
-        cr.new_path()
-        cr.set_line_width(3.0)
-        cr.arc(ox, oy, 11.0, math.pi * 1.07, math.pi * 1.43)
-        cr.stroke()
-        cr.new_path()
-        cr.set_line_width(3.5)
-        cr.arc(ox, oy, 16.2, math.pi * 1.02, math.pi * 1.46)
-        cr.stroke()
-
-        cr.save()
-        cr.translate(tx, -th * 0.47)
-        cr.scale(w_scale, 1.0)
-        cr.set_source_rgba(*rgba)
-        _PANGOCAIRO_MOD.show_layout(cr, layout)
-        cr.restore()
-    else:
-        cr.set_source_rgba(*rgba)
-        cr.select_font_face("Sans", cairo.FONT_SLANT_ITALIC, cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(14.0)
-        ext = cr.text_extents("QUANSHENG")
-        tx = -(ext.width + 18.0) * 0.5 + 18.0
-        cr.set_line_cap(cairo.LINE_CAP_BUTT)
-        cr.new_path()
-        cr.set_line_width(2.9)
-        cr.arc(tx + 5.0, 5.0, 10.8, math.pi * 1.07, math.pi * 1.43)
-        cr.stroke()
-        cr.new_path()
-        cr.set_line_width(3.4)
-        cr.arc(tx + 5.0, 5.0, 15.8, math.pi * 1.02, math.pi * 1.46)
-        cr.stroke()
-        cr.move_to(tx, ext.height * 0.36)
-        cr.show_text("QUANSHENG")
+    sc = scale * 1.18
+    cr.scale(sc, sc)
+    # Center the [-10 .. +104] x [0 .. 10] vector coordinate box on (0, 0)
+    cr.translate(-48.0, -5.0)
+    rgba = (0.08, 0.09, 0.11, 0.96) if dark else (0.94, 0.95, 0.97, 0.98)
+    _paint_quansheng_wordmark(cr, rgba, include_waves=True, k10_style=False)
     cr.restore()
 
 
 def draw_k10_logo_badge(cr: Any, cx: float, cy: float, scale: float = 1.0) -> tuple[float, float, float]:
     """
-    Authentic UV-K10 Pro contoured glossy-black QUANSHENG brow emblem:
-      • Custom raised left lobe hugging the dual RF arcs (breaking upward into the navy brow)
-        merged seamlessly with the italicized QUANSHENG wordmark pill with a crisp silver rim.
-      • Oversized italic 'Q' followed by bold condensed italic 'UANSHENG' matching real photos.
-      • Returns (arc_ox, arc_oy, scale) so live RX/TX LED arcs paint directly inside it.
+    Authentic UV-K10 Pro contoured glossy-black QUANSHENG brow emblem using the exact vector wordmark:
+      • Custom raised left lobe hugging the tapered dual RF crescent waves (breaking upward into brow)
+      • Glossy jet-black plaque with crisp metallic silver outline rim
+      • Returns (arc_ox, arc_oy, vec_scale) so live RX/TX LED waves paint directly inside it.
     """
     import cairo
 
+    sc = scale * 1.16
+    ox_local = -49.5
+    oy_local = -4.6
+
     cr.save()
     cr.translate(cx, cy)
-    cr.scale(scale, scale)
-
-    q_font = "Adwaita Sans Heavy Italic 16.5"
-    rest_font = "Adwaita Sans Heavy Italic 11.4"
-    w_scale = 1.04
-    icon_w = 21.0
-    if _ensure_pango():
-        q_lay = _PANGOCAIRO_MOD.create_layout(cr)
-        q_lay.set_font_description(_PANGO_MOD.FontDescription.from_string(q_font))
-        q_lay.set_text("Q", -1)
-        qw, qh = q_lay.get_pixel_size()
-
-        r_lay = _PANGOCAIRO_MOD.create_layout(cr)
-        r_lay.set_font_description(_PANGO_MOD.FontDescription.from_string(rest_font))
-        r_lay.set_text("UAN SHENG", -1)
-        rw, rh = r_lay.get_pixel_size()
-
-        text_w = (qw * 0.92 + rw) * w_scale
-        th = max(rh, qh * 0.74)
-    else:
-        cr.select_font_face("Sans", cairo.FONT_SLANT_ITALIC, cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(13.5)
-        ext = cr.text_extents("QUAN SHENG")
-        text_w, th = float(ext.width), float(ext.height)
-        qw, qh, rw, rh = 16.0, 18.0, text_w - 16.0, th
-        q_lay = r_lay = None
-
-    total_w = icon_w + text_w
-    x0 = -total_w * 0.5
-    tx = x0 + icon_w
-    arc_ox = tx + 4.0
-    arc_oy = 3.2
+    cr.scale(sc, sc)
+    cr.translate(ox_local, oy_local)
 
     def _badge_outline(pad: float = 0.0) -> None:
-        # Left bulbous arc lobe breaking upward into the brow + sleek right wordmark pill
-        pill_x = tx - 4.0 - pad
-        pill_y = -th * 0.50 - 2.6 - pad
-        pill_w = text_w + 11.5 + pad * 2.0
-        pill_h = th + 5.2 + pad * 2.0
-        round_rect(cr, pill_x, pill_y, pill_w, pill_h, 6.8 + pad * 0.5)
+        # Sleek contoured pill wrapping the wordmark + raised curved lobe hugging the dual RF waves
+        round_rect(cr, -3.5 - pad, -2.5 - pad, 113.5 + pad * 2.0, 15.6 + pad * 2.0, 6.2 + pad * 0.4)
         cr.new_sub_path()
-        cr.arc(arc_ox - 9.8, arc_oy - 9.5, 13.6 + pad, 0, 2 * math.pi)
+        cr.arc(-4.6, 0.6, 8.8 + pad, 0, 2 * math.pi)
         cr.new_sub_path()
-        cr.arc(arc_ox - 4.0, arc_oy - 4.2, 9.4 + pad, 0, 2 * math.pi)
+        cr.arc(0.4, 3.8, 7.6 + pad, 0, 2 * math.pi)
 
-    # Crisp subtle metallic rim framing the contoured black plaque (visible in real photos)
+    # Crisp bright metallic rim catchlight along lower/outer edge
     cr.save()
-    cr.translate(0.0, 1.1)
-    _badge_outline(pad=1.0)
-    cr.set_source_rgba(1.0, 0.99, 0.95, 0.34)
+    cr.translate(0.0, 0.85)
+    _badge_outline(pad=0.85)
+    cr.set_source_rgba(1.0, 0.99, 0.95, 0.36)
     cr.fill()
     cr.restore()
 
-    # Recessed shadow around badge
-    _badge_outline(pad=1.1)
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.65)
+    # Recessed seam shadow
+    _badge_outline(pad=0.9)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.68)
     cr.fill()
 
-    # Glossy jet-black badge body
+    # Glossy jet-black plaque fill
     _badge_outline(pad=0.0)
-    pat_bg = cairo.LinearGradient(0, -18.0, 0, 12.0)
+    pat_bg = cairo.LinearGradient(0, -10.0, 0, 14.0)
     pat_bg.add_color_stop_rgb(0.0, 0.16, 0.17, 0.19)
     pat_bg.add_color_stop_rgb(0.45, 0.055, 0.06, 0.07)
     pat_bg.add_color_stop_rgb(1.0, 0.025, 0.028, 0.035)
     cr.set_source(pat_bg)
     cr.fill()
 
-    # Crisp metallic silver-white QUANSHENG italic lettering (oversized Q + UAN SHENG)
-    if q_lay is not None and r_lay is not None:
-        cr.save()
-        cr.translate(tx - 1.5, -qh * 0.50 + 0.6)
-        cr.scale(w_scale, 1.0)
-        cr.set_source_rgba(0.91, 0.93, 0.96, 0.98)
-        _PANGOCAIRO_MOD.show_layout(cr, q_lay)
-        cr.restore()
-
-        cr.save()
-        cr.translate(tx - 1.5 + qw * 0.92 * w_scale, -rh * 0.44 + 1.0)
-        cr.scale(w_scale, 1.0)
-        cr.set_source_rgba(0.88, 0.90, 0.94, 0.96)
-        _PANGOCAIRO_MOD.show_layout(cr, r_lay)
-        cr.restore()
-    else:
-        cr.set_source_rgba(0.91, 0.93, 0.96, 0.98)
-        cr.move_to(tx, th * 0.36)
-        cr.show_text("QUAN SHENG")
-
+    # Authentic metallic silver-white Quansheng vector wordmark (waves painted dynamically by draw_k10_logo_led)
+    _paint_quansheng_wordmark(cr, (0.91, 0.93, 0.96, 0.98), include_waves=False, k10_style=True)
     cr.restore()
-    return cx + arc_ox * scale, cy + arc_oy * scale, scale
+    return cx + ox_local * sc, cy + oy_local * sc, sc
 
 
 def draw_k10_logo_led(cr: Any, arc_ox: float, arc_oy: float, scale: float, state: str) -> None:
     """
-    Dynamic illuminated dual RF signal arcs integrated directly into the UV-K10 Pro QUANSHENG badge:
-      • Idle/off: subtle dark-frosted silver/pewter arcs (faithful to unlit hardware photos)
-      • RX (green): glowing emerald-green arcs + soft bloom
-      • TX (red): glowing red-orange arcs + soft bloom
-      • DFU (orange): glowing amber arcs + soft bloom
+    Dynamic illuminated dual RF crescent waves integrated directly into the UV-K10 Pro QUANSHENG badge:
+      • Idle/off: subtle dark-frosted silver/pewter crescent waves (faithful to unlit photos)
+      • RX (green): glowing emerald-green waves + soft bloom
+      • TX (red): glowing red-orange waves + soft bloom
+      • DFU (orange): glowing amber waves + soft bloom
     """
     import cairo
 
     if state in ("rx", "green"):
         col = (0.18, 0.96, 0.38)
-        core = (0.82, 1.0, 0.86)
+        core = (0.86, 1.0, 0.88)
         lit = True
     elif state in ("tx", "red"):
         col = (0.98, 0.24, 0.14)
-        core = (1.0, 0.84, 0.78)
+        core = (1.0, 0.86, 0.80)
         lit = True
     elif state in ("dfu", "orange"):
         col = (0.98, 0.64, 0.10)
-        core = (1.0, 0.94, 0.76)
+        core = (1.0, 0.95, 0.78)
         lit = True
     else:
-        col = (0.50, 0.53, 0.58)
-        core = (0.72, 0.75, 0.80)
+        col = (0.56, 0.59, 0.64)
+        core = (0.76, 0.79, 0.84)
         lit = False
 
     cr.save()
     cr.translate(arc_ox, arc_oy)
     cr.scale(scale, scale)
-    cr.set_line_cap(cairo.LINE_CAP_ROUND)
 
     if lit:
-        bloom = cairo.RadialGradient(-10.5, -9.5, 1.5, -10.5, -9.5, 22.0)
-        bloom.add_color_stop_rgba(0.0, col[0], col[1], col[2], 0.56)
-        bloom.add_color_stop_rgba(0.45, col[0], col[1], col[2], 0.18)
+        bloom = cairo.RadialGradient(-4.5, 0.5, 1.0, -4.5, 0.5, 15.0)
+        bloom.add_color_stop_rgba(0.0, col[0], col[1], col[2], 0.58)
+        bloom.add_color_stop_rgba(0.45, col[0], col[1], col[2], 0.20)
         bloom.add_color_stop_rgba(1.0, col[0], col[1], col[2], 0.0)
         cr.set_source(bloom)
         cr.new_path()
-        cr.arc(-10.5, -9.5, 22.0, 0, 2 * math.pi)
+        cr.arc(-4.5, 0.5, 15.0, 0, 2 * math.pi)
         cr.fill()
 
-    # Outer & inner RF arcs
-    for r, lw_out, lw_in, a0, a1 in (
-        (11.4, 3.0, 1.35, math.pi * 1.08, math.pi * 1.44),
-        (16.8, 3.4, 1.55, math.pi * 1.04, math.pi * 1.47),
-    ):
-        cr.set_source_rgba(col[0], col[1], col[2], 0.96 if lit else 0.78)
-        cr.set_line_width(lw_out)
-        cr.new_path()
-        cr.arc(0.0, 0.0, r, a0, a1)
+    _trace_quansheng_rf_waves(cr, 0.0, 0.0)
+    cr.set_source_rgba(col[0], col[1], col[2], 0.98 if lit else 0.82)
+    cr.fill_preserve()
+    if lit:
+        cr.set_source_rgba(core[0], core[1], core[2], 0.55)
+        cr.set_line_width(0.65)
         cr.stroke()
-
-        cr.set_source_rgba(core[0], core[1], core[2], 0.86 if lit else 0.45)
-        cr.set_line_width(lw_in)
+    else:
         cr.new_path()
-        cr.arc(0.0, 0.0, r, a0 + 0.03, a1 - 0.03)
-        cr.stroke()
 
     cr.restore()
 

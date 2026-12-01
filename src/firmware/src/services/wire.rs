@@ -210,24 +210,36 @@ fn handle_core_service(
 }
 
 /// Main entry point for all RigWire v2 records routed from `WireEngine`.
+///
+/// Reuses `hw.wire.rx_buf` for whichever side (request or response) exceeds 48 bytes,
+/// saving 248 bytes of Cortex-M0+ call stack across `KernFS` / calibration commits.
 #[inline(never)]
 pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u32) -> bool {
+    const SPLIT_SCRATCH: usize = 48;
     let raw = hw.wire.current_payload(header);
     let plen = raw.len().min(MAX_PAYLOAD_LEN);
     let max_out = (hw.wire.session.negotiated_max_payload as usize).clamp(32, MAX_PAYLOAD_LEN);
-    let inp = unsafe { core::slice::from_raw_parts(raw.as_ptr(), plen) };
-    let mut wire_uninit = core::mem::MaybeUninit::<[u8; MAX_WIRE_BUF_LEN]>::uninit();
-    let wire_buf = unsafe { &mut *wire_uninit.as_mut_ptr() };
-    let out = unsafe {
-        core::slice::from_raw_parts_mut(
-            wire_buf.as_mut_ptr().add(WIRE_PAYLOAD_OFFSET),
-            MAX_PAYLOAD_LEN,
+    let small_req = plen <= SPLIT_SCRATCH;
+    let mut scratch = [0u8; SPLIT_SCRATCH];
+    let (inp, out, out_cap) = if small_req {
+        scratch[..plen].copy_from_slice(&raw[..plen]);
+        let out_ptr = hw.wire.rx_payload_out_ptr();
+        (
+            &scratch[..plen],
+            unsafe { core::slice::from_raw_parts_mut(out_ptr, MAX_PAYLOAD_LEN) },
+            max_out,
+        )
+    } else {
+        (
+            unsafe { core::slice::from_raw_parts(raw.as_ptr(), plen) },
+            &mut scratch[..],
+            max_out.min(SPLIT_SCRATCH),
         )
     };
     let mut reboot_mode = 0xFFu8;
 
     let res = {
-        let mut c = WireCursor::new(inp, out, max_out);
+        let mut c = WireCursor::new(inp, out, out_cap);
         let status_opt = match header.channel {
             CH_CORE => Some(
                 handle_core_service(header.op, &mut c, hw, now, &mut reboot_mode)
@@ -284,9 +296,13 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
     let Some((status, resp_len)) = res else {
         return false;
     };
-    let _ = hw
-        .wire
-        .send_response_in_place(header, status, resp_len, wire_buf);
+    if !small_req && status.is_ok() {
+        let n = resp_len.min(SPLIT_SCRATCH);
+        unsafe {
+            core::ptr::copy_nonoverlapping(scratch.as_ptr(), hw.wire.rx_payload_out_ptr(), n);
+        }
+    }
+    let _ = hw.wire.send_response_from_rx(header, status, resp_len);
     if reboot_mode != 0xFF {
         hw.wire.port.flush();
         kernel::power::PowerControl::reboot_with(kernel::power::RebootMode::from_u8(reboot_mode));
