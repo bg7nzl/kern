@@ -95,14 +95,20 @@ impl CdcEngine {
     }
 
     pub fn pop_rx(&mut self, buf: &mut [u8]) -> usize {
-        let mut count = 0;
-        while self.rx_count > 0 && count < buf.len() {
-            buf[count] = self.rx_buf[self.rx_tail as usize];
-            self.rx_tail = self.rx_tail.wrapping_add(1) & ((CDC_RX_BUF_SIZE - 1) as u8);
-            self.rx_count -= 1;
-            count += 1;
+        let total = (self.rx_count as usize).min(buf.len());
+        if total == 0 {
+            return 0;
         }
-        count
+        let tail = self.rx_tail as usize;
+        let first = total.min(CDC_RX_BUF_SIZE - tail);
+        buf[..first].copy_from_slice(&self.rx_buf[tail..tail + first]);
+        let rem = total - first;
+        if rem > 0 {
+            buf[first..total].copy_from_slice(&self.rx_buf[..rem]);
+        }
+        self.rx_tail = ((tail + total) & (CDC_RX_BUF_SIZE - 1)) as u8;
+        self.rx_count -= total as u8;
+        total
     }
 
     pub fn rx_available(&self) -> usize {

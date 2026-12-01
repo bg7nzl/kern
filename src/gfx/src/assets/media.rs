@@ -476,6 +476,9 @@ where
 }
 
 /// Draw a 1-bit MSB-first bitmap (`bit_packed`: continuous `w*h` bits; else row-padded) clipped to `[min_x, max_x)`.
+///
+/// Pre-clips `x`/`y` bounds once, marks dirty spans once per touched LCD page, and blits directly
+/// into `canvas.buffer[page]` per row with zero per-pixel bounds checks or `mark_span` overhead.
 pub fn draw_bitmap_clipped_mode(
     canvas: &mut Canvas,
     x: i16,
@@ -488,30 +491,77 @@ pub fn draw_bitmap_clipped_mode(
     max_x: i16,
     color: Color,
 ) {
-    if x + (w as i16) <= min_x || x >= max_x || w == 0 || h == 0 {
+    if w == 0 || h == 0 || bitmap.is_empty() {
         return;
     }
-    let w_usize = w as usize;
+    let clip_x0 = x.max(min_x).max(0);
+    let clip_x1 = (x + w as i16).min(max_x).min(crate::LCD_WIDTH as i16);
+    if clip_x0 >= clip_x1 {
+        return;
+    }
+    let clip_y0 = y.max(0);
+    let clip_y1 = (y + h as i16).min(crate::LCD_HEIGHT as i16);
+    if clip_y0 >= clip_y1 {
+        return;
+    }
+
+    let gx_start = (clip_x0 - x) as usize;
+    let gx_end = (clip_x1 - x) as usize;
+    let gy_start = (clip_y0 - y) as usize;
+    let gy_end = (clip_y1 - y) as usize;
     let row_bits = if bit_packed {
-        w_usize
+        w as usize
     } else {
-        (w_usize + 7) & !7
+        (w as usize + 7) & !7
     };
-    for gy in 0..h as usize {
-        let py = y + gy as i16;
-        if (py as u16) >= 64 {
+
+    #[cfg(not(feature = "grayscale"))]
+    let fast_mono = matches!(color, Color::Fill | Color::Clear | Color::Invert);
+    #[cfg(feature = "grayscale")]
+    let fast_mono = false;
+
+    if fast_mono {
+        let p0 = (clip_y0 as usize) >> 3;
+        let p1 = ((clip_y1 - 1) as usize) >> 3;
+        for p in p0..=p1 {
+            canvas.mark_span(p, clip_x0 as u8, (clip_x1 - 1) as u8);
+        }
+    }
+
+    let bmp_len = bitmap.len();
+    for gy in gy_start..gy_end {
+        let py = (y + gy as i16) as usize;
+        let base_bit = gy * row_bits;
+        #[cfg(not(feature = "grayscale"))]
+        if fast_mono {
+            let page = py >> 3;
+            let mask = 1u8 << (py & 7);
+            let not_mask = !mask;
+            let row = unsafe { canvas.buffer.get_unchecked_mut(page) };
+            for gx in gx_start..gx_end {
+                let bit = base_bit + gx;
+                let b_idx = bit >> 3;
+                if b_idx < bmp_len
+                    && ((unsafe { *bitmap.get_unchecked(b_idx) } >> (7 - (bit & 7))) & 1) != 0
+                {
+                    let px = (x + gx as i16) as usize;
+                    let cell = unsafe { row.get_unchecked_mut(px) };
+                    match color {
+                        Color::Fill => *cell |= mask,
+                        Color::Clear => *cell &= not_mask,
+                        _ => *cell ^= mask,
+                    }
+                }
+            }
             continue;
         }
-        let base_bit = gy * row_bits;
-        for gx in 0..w_usize {
-            let px = x + gx as i16;
-            if px < min_x || px >= max_x || (px as u16) >= 128 {
-                continue;
-            }
+        for gx in gx_start..gx_end {
             let bit = base_bit + gx;
             let b_idx = bit >> 3;
-            if b_idx < bitmap.len() && ((bitmap[b_idx] >> (7 - (bit & 7))) & 1) != 0 {
-                canvas.draw_pixel(px as u8, py as u8, color);
+            if b_idx < bmp_len
+                && ((unsafe { *bitmap.get_unchecked(b_idx) } >> (7 - (bit & 7))) & 1) != 0
+            {
+                canvas.draw_pixel((x + gx as i16) as u8, py as u8, color);
             }
         }
     }

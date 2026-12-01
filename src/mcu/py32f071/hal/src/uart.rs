@@ -396,17 +396,42 @@ pub fn read_byte() -> Result<u8, UartError> {
 /// Try to read a byte from the hardware circular `DMA1_Ch6` RX ring without blocking.
 #[inline]
 pub fn try_read_byte() -> Option<u8> {
-    let tail = RX_DMA_TAIL.load(Ordering::Relaxed);
-    if tail != dma_rx_head() {
-        let b = unsafe { (*core::ptr::addr_of!(RX_DMA_RING)).0[tail as usize] };
-        RX_DMA_TAIL.store(tail.wrapping_add(1), Ordering::Release);
-        mark_activity();
-        return Some(b);
-    }
-    if hw_is_readable() {
-        mark_activity();
-        Some(unsafe { usart::USART_DR.read_volatile() as u8 })
+    let mut b = [0u8; 1];
+    if read_bytes(&mut b) == 1 {
+        Some(b[0])
     } else {
         None
+    }
+}
+
+/// Drain up to `dst.len()` bytes from the circular `DMA1_Ch6` RX ring in 1-2 slice copies
+/// with a single `CNDTR` read, single `RX_DMA_TAIL` store, and single activity timestamp update.
+pub fn read_bytes(dst: &mut [u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let tail = RX_DMA_TAIL.load(Ordering::Relaxed);
+    let head = dma_rx_head();
+    let avail = head.wrapping_sub(tail) as usize;
+    if avail > 0 {
+        let total = avail.min(dst.len());
+        let ring = unsafe { &(*core::ptr::addr_of!(RX_DMA_RING)).0 };
+        let t = tail as usize;
+        let first = total.min(RX_DMA_CAP - t);
+        dst[..first].copy_from_slice(&ring[t..t + first]);
+        let rem = total - first;
+        if rem > 0 {
+            dst[first..total].copy_from_slice(&ring[..rem]);
+        }
+        RX_DMA_TAIL.store(tail.wrapping_add(total as u8), Ordering::Release);
+        mark_activity();
+        return total;
+    }
+    if hw_is_readable() {
+        dst[0] = unsafe { usart::USART_DR.read_volatile() as u8 };
+        mark_activity();
+        1
+    } else {
+        0
     }
 }

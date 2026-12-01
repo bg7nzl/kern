@@ -146,15 +146,7 @@ impl kernel::service::SerialPort for SystemSerialPort {
         if router.ports[kernel::service::PortId::Uart0 as usize].mode
             == kernel::service::PortMode::RigWire
         {
-            let mut count = 0;
-            for byte in _buf.iter_mut() {
-                if let Some(b) = bsp::Board::uart_try_read_byte() {
-                    *byte = b;
-                    count += 1;
-                } else {
-                    break;
-                }
-            }
+            let count = bsp::Board::uart_read_bytes(_buf);
             if count > 0 {
                 self.active_interface = 2;
                 return count;

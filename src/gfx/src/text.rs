@@ -128,36 +128,21 @@ pub fn draw_char_clipped(
 
     let glyph = unsafe { font.glyphs.get_unchecked(glyph_idx) };
     let adv = glyph.x_advance() as i16;
-    let width = glyph.width() as usize;
-    let x_base = x + glyph.x_offset() as i16;
-    if x_base + (width as i16) <= min_x || x_base >= max_x {
-        return adv;
+    let off = glyph.bitmap_offset as usize;
+    if off < font.bitmap.len() {
+        crate::media::draw_bitmap_clipped_mode(
+            canvas,
+            x + glyph.x_offset() as i16,
+            y + glyph.y_offset() as i16,
+            glyph.width(),
+            glyph.height(),
+            &font.bitmap[off..],
+            true,
+            min_x,
+            max_x,
+            color,
+        );
     }
-
-    let bitmap = font.bitmap;
-    let height = glyph.height() as usize;
-    let y_base = y + glyph.y_offset() as i16;
-    let mut bit_idx = (glyph.bitmap_offset as usize) * 8;
-
-    for gy in 0..height {
-        let py = y_base + gy as i16;
-        for gx in 0..width {
-            let byte_idx = bit_idx >> 3;
-            let bit_shift = 7 - (bit_idx & 7);
-
-            if byte_idx < bitmap.len()
-                && ((unsafe { *bitmap.get_unchecked(byte_idx) } >> bit_shift) & 1) != 0
-            {
-                let px = x_base + gx as i16;
-                if px >= min_x && px < max_x && (px as u16) < 128 && (py as u16) < 64 {
-                    canvas.draw_pixel(px as u8, py as u8, color);
-                }
-            }
-
-            bit_idx += 1;
-        }
-    }
-
     adv
 }
 

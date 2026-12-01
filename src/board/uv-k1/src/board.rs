@@ -499,6 +499,10 @@ impl Board {
         hal::uart::try_read_byte()
     }
 
+    pub fn uart_read_bytes(buf: &mut [u8]) -> usize {
+        hal::uart::read_bytes(buf)
+    }
+
     pub fn uart_set_baud(baud: u32) {
         hal::uart::set_baud(baud);
     }
