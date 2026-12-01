@@ -242,4 +242,108 @@ mod tests {
         // Exit 3: at Root, pop returns false -> signals exit to Launcher
         assert_eq!(stack_top, 0);
     }
+
+    #[test]
+    fn frame_stack_preserves_caller_view_selection_and_scroll() {
+        let mut fs = FrameStack::<4>::new();
+        assert!(fs.is_empty());
+        let f1 = abi::NavFrame {
+            caller_pid: 1,
+            view_id: 2,
+            sel_idx: 5,
+            flags: 0,
+            scroll_px: 32,
+            context_arg: 0x0010,
+        };
+        let f2 = abi::NavFrame {
+            caller_pid: 2,
+            view_id: 0,
+            sel_idx: 3,
+            flags: 1,
+            scroll_px: 12,
+            context_arg: 0x0020,
+        };
+        fs.push(f1);
+        fs.push(f2);
+        assert_eq!(fs.len(), 2);
+        assert_eq!(fs.pop(), Some(f2));
+        assert_eq!(fs.pop(), Some(f1));
+        assert_eq!(fs.pop(), None);
+    }
+}
+
+/// Bounded 8-byte `NavFrame` handoff stack (`4 × 8 B = 32 B` total SRAM).
+/// Preserves exact caller view, selection, and scroll across zero-spill intent handoffs.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameStack<const N: usize = 4> {
+    frames: [abi::NavFrame; N],
+    len: u8,
+}
+
+impl<const N: usize> Default for FrameStack<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> FrameStack<N> {
+    pub const fn new() -> Self {
+        Self {
+            frames: [abi::NavFrame {
+                caller_pid: 0,
+                view_id: 0,
+                sel_idx: 0,
+                flags: 0,
+                scroll_px: 0,
+                context_arg: 0,
+            }; N],
+            len: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[inline(always)]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline(always)]
+    pub fn peek(&self) -> Option<abi::NavFrame> {
+        if self.len > 0 {
+            Some(self.frames[self.len as usize - 1])
+        } else {
+            None
+        }
+    }
+
+    pub fn push(&mut self, frame: abi::NavFrame) {
+        if (self.len as usize) < N {
+            self.frames[self.len as usize] = frame;
+            self.len += 1;
+        } else if N > 0 {
+            let mut i = 0;
+            while i + 1 < N {
+                self.frames[i] = self.frames[i + 1];
+                i += 1;
+            }
+            self.frames[N - 1] = frame;
+        }
+    }
+
+    pub fn pop(&mut self) -> Option<abi::NavFrame> {
+        if self.len > 0 {
+            self.len -= 1;
+            Some(self.frames[self.len as usize])
+        } else {
+            None
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
 }

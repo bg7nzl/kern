@@ -186,6 +186,10 @@ fn load_krx_into_slot(
     const SUMMARY_RESERVE: usize =
         (core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7;
     let (hdr_buf, summary) = super::read_krx_summary_in_scratch(storage, path)?;
+    // Capture inode + L1 extents right after summary read (0 extra path walks on flash).
+    let mut cached_l1 = [0u16; kernfs::format::MAX_L1_ROOTS];
+    let cached_extents = storage.cur_inode_extents(&mut cached_l1);
+    let cached_ino = cached_extents.map_or(0, |e| e.0);
     let header_len = summary.preamble.header_len as usize;
     let is_bg = spawn && summary.exec_type.is_service_or_daemon();
     let zone_a_off = crate::data::arena::zone_a_used_bytes();
@@ -257,9 +261,16 @@ fn load_krx_into_slot(
         dst_cap
     };
     let arena_buf = super::native_runner::transient_arena_bytes_mut();
-    let Ok(payload_read) =
+    let payload_res = if cached_ino >= 2 {
+        storage.read_ino_at(
+            cached_ino,
+            header_len,
+            &mut arena_buf[dst_off..dst_off + to_read],
+        )
+    } else {
         storage.read_file_at(path, header_len, &mut arena_buf[dst_off..dst_off + to_read])
-    else {
+    };
+    let Ok(payload_read) = payload_res else {
         return Err(reap_err(pid, KrxLaunchError::ReadFailed));
     };
     if !is_bg {
@@ -308,13 +319,15 @@ fn load_krx_into_slot(
     slot.got_base = got_base;
     slot.caps = required_caps;
     slot.set_pkg_path(path);
-    slot.pkg_ino = storage.lookup_ino(path).unwrap_or(0);
     slot.cached_l1_slot = 0xFF;
     slot.inline_bmap_len = 0;
-    if let Ok((depth, fsz)) = storage.file_extents(path, &mut slot.l1_pages) {
+    if let Some((ino, depth, fsz)) = cached_extents {
+        slot.pkg_ino = ino;
         slot.l1_depth = depth;
         slot.file_size = fsz;
+        slot.l1_pages = cached_l1;
     } else {
+        slot.pkg_ino = 0;
         slot.l1_depth = 0;
         slot.file_size = 0;
     }

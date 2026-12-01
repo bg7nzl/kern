@@ -15,11 +15,16 @@ fn range_within_flash(address: u32, len: usize) -> bool {
 
 pub struct Py25q16FlashDriver<B> {
     bus: B,
+    /// Tracks whether an erase/program may be in progress (`true` at boot until first WIP=0 check).
+    write_in_progress: bool,
 }
 
 impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
     pub const fn new(bus: B) -> Self {
-        Self { bus }
+        Self {
+            bus,
+            write_in_progress: true,
+        }
     }
 
     pub fn init(&mut self) {
@@ -78,6 +83,9 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
 
     /// Wait until WIP (bit 0) clears; returns `false` if the flash stays busy past the poll budget.
     pub fn wait_while_busy(&mut self) -> bool {
+        if !self.write_in_progress {
+            return true;
+        }
         let mut polls = 0u32;
         while (self.read_status_reg() & 1) == 1 {
             if polls >= 2_000_000 {
@@ -86,6 +94,7 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
             self.bus.feed();
             polls += 1;
         }
+        self.write_in_progress = false;
         true
     }
 
@@ -114,6 +123,7 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
 
         self.begin_addr_cmd(0x20, addr);
         self.cs_release();
+        self.write_in_progress = true;
 
         if self.wait_while_busy() {
             Ok(())
@@ -133,6 +143,7 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
         self.begin_addr_cmd(0x02, address);
         self.bus.write_bytes(data);
         self.cs_release();
+        self.write_in_progress = true;
 
         if self.wait_while_busy() {
             Ok(())

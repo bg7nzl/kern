@@ -613,3 +613,33 @@ fn test_read_ino_at_and_page_cache_coherence() {
     fs.remove("/user/ja.lng").unwrap();
     assert_eq!(fs.read_ino_at(ino, 0, &mut probe), Err(FsError::NotFound));
 }
+
+#[test]
+fn test_coalesced_direct_dma_reads_and_cur_inode_extents() {
+    let mut sflash = SmallFlash::new();
+    let mut fs = KernFS::new(&mut sflash);
+    fs.format(None).unwrap();
+
+    let mut payload = [0u8; 5120];
+    for (i, b) in payload.iter_mut().enumerate() {
+        *b = ((i * 29) ^ (i >> 3) ^ 0x5A) as u8;
+    }
+    fs.write_file("/user/big.krx", &payload).unwrap();
+    fs.lookup_inode("/user/big.krx").unwrap();
+
+    let mut l1 = [0u16; crate::format::MAX_L1_ROOTS];
+    let (ino, depth, size) = fs.cur_inode_extents(&mut l1).expect("extents");
+    assert!(ino >= 2);
+    assert_eq!(depth, crate::format::DEPTH_SINGLE_INDIRECT);
+    assert_eq!(size, 5120);
+    assert_ne!(l1[0], 0);
+
+    // Full multi-page read + unaligned cross-page reads
+    let mut full = [0u8; 5120];
+    assert_eq!(fs.read_ino_at(ino, 0, &mut full).unwrap(), 5120);
+    assert_eq!(full, payload);
+
+    let mut unaligned = [0u8; 2777];
+    assert_eq!(fs.read_ino_at(ino, 137, &mut unaligned).unwrap(), 2777);
+    assert_eq!(&unaligned[..], &payload[137..137 + 2777]);
+}

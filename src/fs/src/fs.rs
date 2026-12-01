@@ -631,19 +631,30 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         self.resolve_inode_page(&inode, lpage_idx as usize)
     }
 
-    /// Return `(depth, size)` and up to `MAX_L1_ROOTS` (`12`) L1 physical page IDs (`<= 384 KiB`).
-    /// Used by Stage-2 `kboot` and `FsRead::EXTENTS` to stream verified firmware images over DMA.
-    pub fn file_extents(&mut self, path: &str, out_l1: &mut [u16]) -> Result<(u8, u32), FsError> {
-        self.lookup_inode(path)?;
-        if self.cur_inode.is_dir() || self.cur_inode.is_inline() {
-            return Err(FsError::InvalidPath);
+    /// Return `(ino, depth, size)` and up to `MAX_L1_ROOTS` (`12`) L1 physical page IDs for the
+    /// already-loaded `cur_inode` with zero additional flash I/O.
+    pub fn cur_inode_extents(&self, out_l1: &mut [u16]) -> Option<(u16, u8, u32)> {
+        if self.cur_inode.ino == 0 || self.cur_inode.is_dir() || self.cur_inode.is_inline() {
+            return None;
         }
         out_l1.fill(0);
         let n = out_l1.len().min(MAX_L1_ROOTS);
         for i in 0..n {
             out_l1[i] = self.cur_inode.l1_page(i);
         }
-        Ok((self.cur_inode.depth, self.cur_inode.size))
+        Some((
+            self.cur_inode.ino,
+            self.cur_inode.depth,
+            self.cur_inode.size,
+        ))
+    }
+
+    /// Return `(depth, size)` and up to `MAX_L1_ROOTS` (`12`) L1 physical page IDs (`<= 384 KiB`).
+    /// Used by Stage-2 `kboot` and `FsRead::EXTENTS` to stream verified firmware images over DMA.
+    pub fn file_extents(&mut self, path: &str, out_l1: &mut [u16]) -> Result<(u8, u32), FsError> {
+        self.lookup_inode(path)?;
+        let (_, depth, size) = self.cur_inode_extents(out_l1).ok_or(FsError::InvalidPath)?;
+        Ok((depth, size))
     }
 
     /// Open a file and return an 8-byte descriptor for zero-path-walk positional I/O.
@@ -814,30 +825,77 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
             return Ok(n);
         }
         let ino = self.cur_inode.ino;
+        let depth = self.cur_inode.depth;
         let mut copied = 0usize;
         while copied < to_read {
             let pos = offset + copied;
-            let lpage = (pos >> 8) as u16;
+            let start_lpage = pos >> 8;
             let in_page = pos & 0xFF;
-            let take = (to_read - copied).min(PAGE_SIZE - in_page);
-            let phys = if self.data_ino == ino && self.data_lpage == lpage {
-                self.data_phys
-            } else {
-                let p = self.resolve_data_page(lpage)?;
-                self.data_ino = ino;
-                self.data_lpage = lpage;
-                self.data_phys = p;
-                p
-            };
-            self.load_page_or_zero(phys)?;
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    self.page_buf.as_ptr().add(in_page),
-                    buf.as_mut_ptr().add(copied),
-                    take,
-                );
+            let rem_bytes = to_read - copied;
+            let end_lpage = (pos + rem_bytes - 1) >> 8;
+            let mut batch_pages = (end_lpage - start_lpage + 1).min(8);
+
+            let mut phys_buf = [0u16; 8];
+            if depth == DEPTH_DIRECT {
+                let mut i = 0usize;
+                while i < batch_pages {
+                    let lp = start_lpage + i;
+                    if lp < MAX_L1_ROOTS {
+                        phys_buf[i] = self.cur_inode.l1_page(lp);
+                    }
+                    i += 1;
+                }
+            } else if depth == DEPTH_SINGLE_INDIRECT {
+                let s = start_lpage >> 7;
+                let off_in_l1 = start_lpage & 0x7F;
+                batch_pages = batch_pages.min(128 - off_in_l1);
+                if s < MAX_L1_ROOTS {
+                    let l1_phys = self.cur_inode.l1_page(s);
+                    if l1_phys != 0 {
+                        // Load L1 index page into `self.page_buf` once; direct-DMA data reads below
+                        // bypass `self.page_buf` so this L1 page stays cached across all 128 pages (32 KiB).
+                        self.load_page(l1_phys)?;
+                        let mut i = 0usize;
+                        while i < batch_pages {
+                            phys_buf[i] = read_idx_u16(&self.page_buf, off_in_l1 + i);
+                            i += 1;
+                        }
+                    }
+                }
             }
-            copied += take;
+
+            let mut p_idx = 0usize;
+            while p_idx < batch_pages && copied < to_read {
+                let first_phys = phys_buf[p_idx];
+                let mut run_pages = 1usize;
+                while p_idx + run_pages < batch_pages {
+                    let next = if first_phys == 0 {
+                        0
+                    } else {
+                        first_phys.wrapping_add(run_pages as u16)
+                    };
+                    if phys_buf[p_idx + run_pages] != next {
+                        break;
+                    }
+                    run_pages += 1;
+                }
+                let cur_in_page = if p_idx == 0 { in_page } else { 0 };
+                let run_bytes = ((run_pages << 8) - cur_in_page).min(to_read - copied);
+                let dst = &mut buf[copied..copied + run_bytes];
+                if first_phys == 0 {
+                    dst.fill(0);
+                } else if run_pages == 1 && self.cur_page == first_phys {
+                    dst.copy_from_slice(&self.page_buf[cur_in_page..cur_in_page + run_bytes]);
+                } else {
+                    let addr = ((first_phys as usize) << 8) + cur_in_page;
+                    self.dev.read(addr, dst)?;
+                }
+                self.data_ino = ino;
+                self.data_lpage = (start_lpage + p_idx) as u16;
+                self.data_phys = first_phys;
+                copied += run_bytes;
+                p_idx += run_pages;
+            }
         }
         Ok(copied)
     }
