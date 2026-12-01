@@ -866,35 +866,52 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
 
             let mut p_idx = 0usize;
             while p_idx < batch_pages && copied < to_read {
-                let first_phys = phys_buf[p_idx];
-                let mut run_pages = 1usize;
-                while p_idx + run_pages < batch_pages {
-                    let next = if first_phys == 0 {
-                        0
-                    } else {
-                        first_phys.wrapping_add(run_pages as u16)
-                    };
-                    if phys_buf[p_idx + run_pages] != next {
-                        break;
-                    }
-                    run_pages += 1;
-                }
                 let cur_in_page = if p_idx == 0 { in_page } else { 0 };
-                let run_bytes = ((run_pages << 8) - cur_in_page).min(to_read - copied);
-                let dst = &mut buf[copied..copied + run_bytes];
-                if first_phys == 0 {
-                    dst.fill(0);
-                } else if run_pages == 1 && self.cur_page == first_phys {
-                    dst.copy_from_slice(&self.page_buf[cur_in_page..cur_in_page + run_bytes]);
+                let rem = to_read - copied;
+                let first_phys = phys_buf[p_idx];
+
+                // Fast zero-copy coalesced DMA burst for aligned full 256-byte pages:
+                // streams directly into `buf` (preserving L1 index in `self.page_buf`)
+                // and verifies each page's `PageTag` CRC-32 in-place.
+                if cur_in_page == 0 && rem >= PAGE_SIZE && first_phys != 0 {
+                    let max_full = (rem >> 8).min(batch_pages - p_idx);
+                    let mut run_pages = 1usize;
+                    while run_pages < max_full
+                        && phys_buf[p_idx + run_pages] == first_phys.wrapping_add(run_pages as u16)
+                    {
+                        run_pages += 1;
+                    }
+                    let run_bytes = run_pages << 8;
+                    let dst = &mut buf[copied..copied + run_bytes];
+                    self.dev.read(page_flash_offset(first_phys), dst)?;
+                    let mut k = 0usize;
+                    while k < run_pages {
+                        self.read_tag(first_phys.wrapping_add(k as u16))?;
+                        if CrcEngine::crc32(&dst[(k << 8)..((k + 1) << 8)]) != self.cur_tag.crc32 {
+                            return Err(FsError::CorruptedData);
+                        }
+                        k += 1;
+                    }
+                    self.data_ino = ino;
+                    self.data_lpage = (start_lpage + p_idx + run_pages - 1) as u16;
+                    self.data_phys = first_phys.wrapping_add((run_pages - 1) as u16);
+                    copied += run_bytes;
+                    p_idx += run_pages;
                 } else {
-                    let addr = ((first_phys as usize) << 8) + cur_in_page;
-                    self.dev.read(addr, dst)?;
+                    let take = rem.min(PAGE_SIZE - cur_in_page);
+                    if first_phys == 0 {
+                        buf[copied..copied + take].fill(0);
+                    } else {
+                        self.load_page(first_phys)?;
+                        buf[copied..copied + take]
+                            .copy_from_slice(&self.page_buf[cur_in_page..cur_in_page + take]);
+                    }
+                    self.data_ino = ino;
+                    self.data_lpage = (start_lpage + p_idx) as u16;
+                    self.data_phys = first_phys;
+                    copied += take;
+                    p_idx += 1;
                 }
-                self.data_ino = ino;
-                self.data_lpage = (start_lpage + p_idx) as u16;
-                self.data_phys = first_phys;
-                copied += run_bytes;
-                p_idx += run_pages;
             }
         }
         Ok(copied)
