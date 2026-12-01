@@ -319,24 +319,41 @@ impl Canvas {
             }
             #[cfg(not(feature = "grayscale"))]
             {
-                let row = unsafe { self.buffer.get_unchecked_mut(page) };
-                for abs_col in (x as usize)..end_x {
-                    let byte = unsafe { row.get_unchecked_mut(abs_col) };
-                    let cur = *byte;
-                    *byte = match color {
-                        Color::Fill => cur | mask,
-                        Color::Clear => cur & not_mask,
-                        Color::Invert => cur ^ mask,
-                        Color::DarkGray | Color::LightGray => {
-                            let dither = match (color, abs_col & 1) {
-                                (Color::DarkGray, 0) => 0b1010_1010,
-                                (Color::DarkGray, _) => 0b0101_0101,
-                                (_, 0) => 0b1000_1000,
-                                _ => 0b0010_0010,
-                            };
-                            (cur & not_mask) | (dither & mask)
+                let span = unsafe {
+                    self.buffer
+                        .get_unchecked_mut(page)
+                        .get_unchecked_mut(x as usize..end_x)
+                };
+                match color {
+                    Color::Fill if mask == 0xFF => span.fill(0xFF),
+                    Color::Clear if mask == 0xFF => span.fill(0x00),
+                    Color::Fill => {
+                        for b in span {
+                            *b |= mask;
                         }
-                    };
+                    }
+                    Color::Clear => {
+                        for b in span {
+                            *b &= not_mask;
+                        }
+                    }
+                    Color::Invert => {
+                        for b in span {
+                            *b ^= mask;
+                        }
+                    }
+                    Color::DarkGray | Color::LightGray => {
+                        let (even, odd) = if color == Color::DarkGray {
+                            (0b1010_1010u8 & mask, 0b0101_0101u8 & mask)
+                        } else {
+                            (0b1000_1000u8 & mask, 0b0010_0010u8 & mask)
+                        };
+                        let mut col = x as usize;
+                        for b in span {
+                            *b = (*b & not_mask) | if (col & 1) == 0 { even } else { odd };
+                            col += 1;
+                        }
+                    }
                 }
             }
             self.mark_span(page, x, (end_x - 1) as u8);
@@ -453,12 +470,14 @@ impl Canvas {
                 (LCD_WIDTH * 8) / 4,
             )
         };
-        for word in words {
-            *word = if invert {
-                *word ^ mask_word
-            } else {
-                *word & mask_word
-            };
+        if invert {
+            for word in words {
+                *word ^= mask_word;
+            }
+        } else {
+            for word in words {
+                *word &= mask_word;
+            }
         }
     }
 
