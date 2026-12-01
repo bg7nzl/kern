@@ -15,12 +15,21 @@ mod ops;
 mod pkg;
 pub mod prop;
 pub mod status;
+pub mod tables;
 pub mod types;
 
 pub use cap::{Cap, CapIter, CapabilitySet};
 pub use ops::{ArgKind, OP_TABLE, Op, OpDesc, Sig, domain, idx, missing_caps, op_flags, sub};
 pub use pkg::{hash_app_action, icon, scope};
 pub use status::Status;
+pub use tables::{
+    AddressScheme, BandPlanRecord, CodeplugManifest, ContactKind, ContactRecord, FILE_ID_APP_BUNDLE,
+    FILE_ID_APP_LEGACY, FILE_ID_BMP, FILE_ID_KRX, FILE_ID_RLE_BITMAP, FILE_ID_VFO, FileType,
+    FmStationRecord, ScanHitRecord, TABLE_ID_BANDPLAN, TABLE_ID_CAPABILITIES, TABLE_ID_CHANNELS,
+    TABLE_ID_CODEPLUG_MANIFEST, TABLE_ID_CONTACTS, TABLE_ID_FM_STATION, TABLE_ID_HITS,
+    TABLE_ID_ZONE, TableFileHeader, TransportClass, VfoFileHeader, VfoOperatingMode, ZoneRecord,
+    crc16_ccitt, fnv1a_hash64,
+};
 pub use types::*;
 
 #[cfg(feature = "describe")]

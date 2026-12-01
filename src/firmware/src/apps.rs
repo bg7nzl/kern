@@ -5,7 +5,7 @@ pub mod shortcut;
 
 pub mod registry;
 
-pub use crate::data::file_header::{FILE_ID_APP_BUNDLE, FILE_ID_KRX};
+pub use crate::data::{FILE_ID_APP_BUNDLE, FILE_ID_KRX};
 pub use launcher::LauncherApp;
 pub use registry::*;
 pub use shortcut::Shortcut;
