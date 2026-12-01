@@ -1,0 +1,64 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "flashcore.h"
+
+static void wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+int main(void) {
+    /* 1. Format detection across all 6 formats */
+    uint8_t kfw[16] = { 'K','F','W','1', 1, 1, 0, 0 };
+    uint8_t uf2[16] = { 0x55,0x46,0x32,0x0A, 0x57,0x51,0x5D,0x9E };
+    uint8_t ihex[20] = ":1028000000400020";
+    uint8_t srec[20] = "S315080028000040";
+    uint8_t raw[32];
+    uint8_t qs[16] = { 0x47,0x22,0xC0,0x52, 0x5D,0x57,0x48,0x94 };
+
+    memset(raw, 0, sizeof(raw));
+    wr32(raw + 0, 0x20004000u);
+    wr32(raw + 4, 0x08002841u);
+
+    assert(fc_detect_format(kfw, sizeof(kfw)) == FC_FMT_KFW);
+    assert(fc_detect_format(uf2, sizeof(uf2)) == FC_FMT_UF2);
+    assert(fc_detect_format(ihex, sizeof(ihex)) == FC_FMT_IHEX);
+    assert(fc_detect_format(srec, sizeof(srec)) == FC_FMT_SREC);
+    assert(fc_detect_format(raw, sizeof(raw)) == FC_FMT_RAW_BIN);
+    assert(fc_detect_format(qs, sizeof(qs)) == FC_FMT_QS_PACK);
+
+    /* 2. Target-parameterized bounds: UV-K1 (0x2800, 112KB guest) vs UV-K10Pro (0x2000, 114KB guest) */
+    {
+        FcTargetBounds k1 = { 0x08002800u, 0x08020000u, 0x0801E800u, 0x20000000u, 16384u, 0x0101u, 6800u };
+        FcTargetBounds k10 = { 0x08002000u, 0x08020000u, 0x0801E800u, 0x20000000u, 16384u, 0x0110u, 6800u };
+        uint8_t k10_raw[32];
+        memset(k10_raw, 0, sizeof(k10_raw));
+        wr32(k10_raw + 0, 0x20003E20u);
+        wr32(k10_raw + 4, 0x080020D5u);
+
+        assert(fc_validate_arm_image(raw, sizeof(raw), 114688u, 1, &k1) == FC_OK);
+        assert(fc_validate_arm_image(raw, sizeof(raw), 114689u, 1, &k1) == FC_ERR_SIZE_OVERFLOW);
+        /* K10Pro image (reset=0x080020D5) rejected on K1, accepted on K10Pro up to 114 KB! */
+        assert(fc_validate_arm_image(k10_raw, sizeof(k10_raw), 116736u, 1, &k1) == FC_ERR_SIZE_OVERFLOW);
+        assert(fc_validate_arm_image(k10_raw, sizeof(k10_raw), 116736u, 1, &k10) == FC_OK);
+
+        /* Option-byte write hazard detection */
+        wr32(raw + 16, 0x08192A3Bu);
+        assert(fc_validate_arm_image(raw, sizeof(raw), 4096u, 0, &k1) == FC_ERR_OPTBYTE_HAZARD);
+
+        /* Power brownout gate */
+        assert(fc_check_power_gate(6500u, 0, &k1) == FC_ERR_LOW_BATTERY);
+        assert(fc_check_power_gate(6500u, 1, &k1) == FC_OK);
+        assert(fc_check_power_gate(7400u, 0, &k1) == FC_OK);
+    }
+
+    /* 3. Standard CRC vectors */
+    assert(fc_crc32_ieee((const uint8_t *)"123456789", 9u) == 0xCBF43926u);
+    assert(fc_crc16_xmodem((const uint8_t *)"123456789", 9u) == 0x31C3u);
+
+    puts("flashcore tests: PASS");
+    return 0;
+}
