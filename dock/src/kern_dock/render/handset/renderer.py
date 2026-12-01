@@ -1228,7 +1228,7 @@ class HandsetRenderer:
         spec = self._spec
         accent = spec.accent
         bx = self._body_bx
-        is_k1_collar = spec.chassis in ("k1-metal", "k1-clear", "k10-pro")
+        is_k1_collar = spec.chassis in ("k1-metal", "k1-clear")
         is_k5_side = spec.chassis in ("k5v3", "k5-black", "k5-99", "uv5r-plus")
 
         cr.set_source_surface(self._back_surf, 0, 0)

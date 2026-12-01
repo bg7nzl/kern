@@ -14,28 +14,23 @@ use kern_sdk::{
 pub const PAGE_CAT_RENDER: u8 = 0;
 pub const PAGE_CHOICES: u8 = 1;
 pub const PAGE_CAT_OPS: u8 = 2;
-pub const PAGE_PKG_LIST: u8 = 3;
-pub const PAGE_PKG_LOAD: u8 = 4;
-pub const PAGE_PKG_DETAIL: u8 = 5;
-pub const PAGE_SC_RENDER: u8 = 6;
-pub const PAGE_SC_OPS: u8 = 7;
-pub const PAGE_BANDPLANS: u8 = 8;
-pub const PAGE_BOOT: u8 = 9;
-pub const PAGE_ASSETS: u8 = 10;
-pub const PAGE_DEVICE: u8 = 11;
-pub const PAGE_INFO: u8 = 12;
-pub const PAGE_SYSTEM: u8 = 13;
+pub const PAGE_SC_RENDER: u8 = 3;
+pub const PAGE_SC_OPS: u8 = 4;
+pub const PAGE_BANDPLANS: u8 = 5;
+pub const PAGE_BOOT: u8 = 6;
+pub const PAGE_ASSETS: u8 = 7;
+pub const PAGE_DEVICE: u8 = 8;
+pub const PAGE_INFO: u8 = 9;
+pub const PAGE_SYSTEM: u8 = 10;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
 pub const VIEW_CATEGORY: u8 = 1;
 pub const VIEW_SUBMENU: u8 = 2;
-pub const VIEW_PACKAGES: u8 = 3;
-pub const VIEW_PKG_DETAIL: u8 = 4;
-pub const VIEW_SHORTCUTS: u8 = 5;
-pub const VIEW_BANDPLANS: u8 = 6;
-pub const VIEW_BATT_INFO: u8 = 7;
-pub const VIEW_SYS_INFO: u8 = 8;
+pub const VIEW_SHORTCUTS: u8 = 3;
+pub const VIEW_BANDPLANS: u8 = 4;
+pub const VIEW_BATT_INFO: u8 = 5;
+pub const VIEW_SYS_INFO: u8 = 6;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
 pub const CAT_COUNT: u8 = 9;
@@ -230,40 +225,7 @@ pub const FLAG_ARROW_LEFT: u8 = 1 << 5;
 pub const FLAG_ARROW_RIGHT: u8 = 1 << 6;
 pub const FLAG_SHORTCUT: u8 = 1 << 7;
 
-pub const APPS_MAX: usize = 12;
 pub const MAX_BP: usize = 8;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct AppListCache {
-    pub names: [[u8; 10]; APPS_MAX],
-    pub sizes: [u8; APPS_MAX],
-    pub icons: [u8; APPS_MAX],
-    pub types: [u8; APPS_MAX],
-    pub dir_idx: [u8; APPS_MAX],
-    pub apps_n: u8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct AppMeta {
-    pub path: [u8; 32],
-    pub name: [u8; 20],
-    pub author: [u8; 12],
-    pub icon_16: [u8; 32],
-    pub caps: u32,
-    pub size: u32,
-    pub path_len: u8,
-    pub name_len: u8,
-    pub author_len: u8,
-    pub ver_major: u8,
-    pub ver_minor: u8,
-    pub ver_patch: u8,
-    pub exec_type: u8,
-    pub profile: u8,
-    pub has_icon16: u8,
-    pub icon_id: u8,
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -284,11 +246,9 @@ pub struct BandplanCache {
 #[repr(C, align(4))]
 #[derive(Clone, Copy)]
 pub union ViewCache {
-    pub apps: AppListCache,
-    pub meta: AppMeta,
     pub sc: ShortcutCache,
     pub bp: BandplanCache,
-    pub raw: [u8; 280],
+    pub raw: [u8; 164],
 }
 
 /// Resident shared state (`~644 B`, 4-byte aligned, permanently live in Zone B root).
@@ -417,7 +377,7 @@ impl SharedState {
             confirm_cancel: [0; 8],
             fmt_buf: [0; 20],
             pin_buf: [0; 16],
-            cache: ViewCache { raw: [0; 280] },
+            cache: ViewCache { raw: [0; 164] },
         }
     }
 
@@ -444,22 +404,6 @@ impl SharedState {
     }
 
     #[inline(always)]
-    pub fn apps(&self) -> &AppListCache {
-        unsafe { &self.cache.apps }
-    }
-    #[inline(always)]
-    pub fn apps_mut(&mut self) -> &mut AppListCache {
-        unsafe { &mut self.cache.apps }
-    }
-    #[inline(always)]
-    pub fn meta(&self) -> &AppMeta {
-        unsafe { &self.cache.meta }
-    }
-    #[inline(always)]
-    pub fn meta_mut(&mut self) -> &mut AppMeta {
-        unsafe { &mut self.cache.meta }
-    }
-    #[inline(always)]
     pub fn sc(&self) -> &ShortcutCache {
         unsafe { &self.cache.sc }
     }
@@ -476,7 +420,7 @@ impl SharedState {
         unsafe { &mut self.cache.bp }
     }
     #[inline(always)]
-    pub fn raw_mut(&mut self) -> &mut [u8; 280] {
+    pub fn raw_mut(&mut self) -> &mut [u8; 164] {
         unsafe { &mut self.cache.raw }
     }
 }

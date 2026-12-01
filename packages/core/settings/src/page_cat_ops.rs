@@ -14,12 +14,31 @@ use kern_sdk::{
 use shared::*;
 
 #[inline(never)]
+fn launch_mod(api: &KrxApiTable, st: &mut SharedState, idx: u8) -> u32 {
+    const MOD_PATHS: &[u8] =
+        b"/apps/sysinfo.krx\0/apps/storage.mod\0/apps/calib.mod\0/apps/dfu.mod\0/apps/pkgman.mod\0";
+    let p = nth_packed_slice(MOD_PATHS, idx);
+    if !p.is_empty() && api.launch_pkg(p) {
+        return 0;
+    }
+    if idx == 0 {
+        st.info_sel = 0;
+        st.top_row = 0;
+        scroll_adjust(st, 0, 7, false);
+        enter_view(api, st, VIEW_SYS_INFO, b"System Info", 16);
+    } else {
+        api.show_toast(b"Module Missing", 1200);
+    }
+    0
+}
+
+#[inline(never)]
 fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
     match act {
         ACT_INSTALLED_APPS | ACT_SYS_MODULES => {
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
-            chain_page(PAGE_PKG_LIST, CMD_PKG_SCAN, u8::from(act == ACT_SYS_MODULES) | 2)
+            launch_mod(api, st, 4)
         }
         ACT_SHORTCUTS => {
             st.saved_cat_sel = st.sel;
@@ -43,7 +62,7 @@ fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SYS_INFO => {
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
-            chain_page(PAGE_PKG_LOAD, CMD_PKG_LAUNCH_MOD, 0)
+            launch_mod(api, st, 0)
         }
         ACT_SUB_SPLASH..=ACT_SUB_RUNTIME => {
             let idx = (act - ACT_SUB_SPLASH) as usize;
@@ -68,7 +87,7 @@ fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SEC_PASSCODE => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_OPEN, 0),
         ACT_SEC_EXPOSE..=ACT_SEC_DIGITS => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TOGGLE, act - ACT_SEC_PASSCODE),
         ACT_SEC_MAX_TRIES => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TRIES_OPEN, 0),
-        ACT_SYS_STORAGE..=ACT_SYS_DFU => chain_page(PAGE_PKG_LOAD, CMD_PKG_LAUNCH_MOD, 1 + (act - ACT_SYS_STORAGE)),
+        ACT_SYS_STORAGE..=ACT_SYS_DFU => launch_mod(api, st, 1 + (act - ACT_SYS_STORAGE)),
         _ => 0,
     }
 }
@@ -118,17 +137,6 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                 _ => dispatch_action(api, st, st.sel_meta),
             }
         }
-        VIEW_PACKAGES => {
-            if st.app_count == 0 {
-                0
-            } else {
-                chain_page(PAGE_PKG_LOAD, CMD_PKG_LOAD_DETAIL, st.app_sel)
-            }
-        }
-        VIEW_PKG_DETAIL => {
-            let c = if st.detail_btn == 0 { CMD_PKG_LAUNCH } else { CMD_PKG_REQ_DEL };
-            chain_page(PAGE_PKG_LOAD, c, 0)
-        }
         VIEW_SHORTCUTS => {
             if st.sel == 1 {
                 chain_page(PAGE_SC_OPS, CMD_SC_TOGGLE_DRAWER, 0)
@@ -166,7 +174,6 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             enter_view(api, st, VIEW_HOME, b"Settings", -16);
             1
         }
-        VIEW_PKG_DETAIL => chain_page(PAGE_PKG_LIST, CMD_PKG_SCAN, st.mod_only | 4),
         _ => {
             let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(8)) };
             st.slice_start = s;
@@ -208,7 +215,6 @@ fn on_modal(api: &KrxApiTable, st: &mut SharedState, payload: u8) -> u32 {
         }
     } else if res == MODAL_RESULT_CONFIRMED {
         match tag {
-            MODAL_DELETE_APP => chain_page(PAGE_PKG_LOAD, CMD_PKG_DO_DEL, 0),
             MODAL_RESET_SETTINGS => chain_page(PAGE_SYSTEM, CMD_SYS_DO_RESET, 0),
             MODAL_REBOOT_RADIO => {
                 let _ = api.flush();

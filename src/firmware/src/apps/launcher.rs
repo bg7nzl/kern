@@ -723,12 +723,24 @@ impl LauncherApp {
     }
 
     fn step_sheet_btn(&mut self, delta: i8) {
-        let min_btn: u8 = if self.selected_is_user_pkg().is_some() { 0 } else { 1 };
+        let min_btn: u8 = if self.selected_is_user_pkg().is_some() {
+            0
+        } else {
+            1
+        };
         let max_btn: u8 = 2; // 0=Trash, 1=Open, 2=Info
         if delta > 0 {
-            self.sheet_btn = if self.sheet_btn >= max_btn { min_btn } else { self.sheet_btn + 1 };
+            self.sheet_btn = if self.sheet_btn >= max_btn {
+                min_btn
+            } else {
+                self.sheet_btn + 1
+            };
         } else {
-            self.sheet_btn = if self.sheet_btn <= min_btn { max_btn } else { self.sheet_btn - 1 };
+            self.sheet_btn = if self.sheet_btn <= min_btn {
+                max_btn
+            } else {
+                self.sheet_btn - 1
+            };
         }
         self.del_hold_ticks = 0;
     }

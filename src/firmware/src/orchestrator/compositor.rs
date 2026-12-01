@@ -539,13 +539,15 @@ impl OsCompositor {
                 &mut native_center_icons,
             );
         }
-        if !sb_cfg.partial && sb_cfg.context == ::abi::StatusBarContext::TitledApp && sb_cfg.title.is_none() {
+        if !sb_cfg.partial
+            && sb_cfg.context == ::abi::StatusBarContext::TitledApp
+            && sb_cfg.title.is_none()
+        {
             if let Some(meta) = crate::AppRegistry::descriptor(active_app_id) {
                 sb_cfg.title = Some(meta.name);
             }
         }
-        let mut ctx_left_icons =
-            [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 8];
+        let mut ctx_left_icons = [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 8];
         let mut ctx_left_len = 0usize;
         for &g in sb_cfg.left_icons {
             if ctx_left_len < ctx_left_icons.len() {
@@ -568,10 +570,8 @@ impl OsCompositor {
             }
             if (rv.flags & kernel::service::radio::RADIO_FLAG_RX_OPEN) != 0 {
                 ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_RX_OPEN;
-                ind.rssi_bars = kernel::shell::status_bar::RssiBarFilter::dbm_to_bars(
-                    rv.rssi_dbm,
-                    true,
-                );
+                ind.rssi_bars =
+                    kernel::shell::status_bar::RssiBarFilter::dbm_to_bars(rv.rssi_dbm, true);
             }
             if (rv.flags & kernel::service::radio::RADIO_FLAG_DUAL_WATCH) != 0 {
                 ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_DUAL_WATCH;
@@ -585,9 +585,7 @@ impl OsCompositor {
             sb_cfg.signal_level = plan.signal_level;
         }
         for &g in plan.glyphs() {
-            if ctx_left_len < ctx_left_icons.len()
-                && !ctx_left_icons[..ctx_left_len].contains(&g)
-            {
+            if ctx_left_len < ctx_left_icons.len() && !ctx_left_icons[..ctx_left_len].contains(&g) {
                 ctx_left_icons[ctx_left_len] = g;
                 ctx_left_len += 1;
             }

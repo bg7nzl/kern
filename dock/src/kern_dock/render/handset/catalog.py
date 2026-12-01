@@ -167,11 +167,11 @@ MODELS: dict[str, HandsetSpec] = {
         label="UV-K10 Pro",
         chassis="k10-pro",
         palette="K10 Warm",
-        accent=(0.12, 0.70, 0.95),
-        armor_stops=((0.0, (0.58, 0.56, 0.51)), (0.5, (0.44, 0.42, 0.39)), (1.0, (0.31, 0.30, 0.28))),
-        body_tone=(0.21, 0.27, 0.36),
-        size=(348, 584),
-        description="Slate blue · Warm LCD",
+        accent=(0.17, 0.64, 0.96),
+        armor_stops=((0.0, (0.78, 0.76, 0.70)), (0.5, (0.52, 0.50, 0.46)), (1.0, (0.28, 0.27, 0.25))),
+        body_tone=(0.17, 0.20, 0.27),
+        size=(316, 594),
+        description="Slate navy · Amber LCD",
     ),
     # --- Developer Bench Hardware Views ---
     "k1-naked": HandsetSpec(

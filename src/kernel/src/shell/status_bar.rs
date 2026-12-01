@@ -6,8 +6,8 @@
 //! - `MinimalOverlay`: critical safety indicators only (`TX`, `Torch`, `Lock`, `LowBatt`).
 //! - `BareFullscreen`: status bar hidden so module owns full display canvas.
 
-use abi::StatusBarContext;
 use crate::ui::{Icon, StatusGlyph};
+use abi::StatusBarContext;
 
 /// Live kernel-fed hardware & RF indicator state (`16 B`, exact $2^4$).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -203,20 +203,35 @@ mod tests {
         assert!(!home.show_title);
         assert_eq!(home.signal_level, Some(3));
         assert!(home.glyphs().contains(&StatusGlyph::Builtin(Icon::Antenna)));
-        assert!(home.glyphs().contains(&StatusGlyph::Builtin(Icon::Flashlight)));
+        assert!(
+            home.glyphs()
+                .contains(&StatusGlyph::Builtin(Icon::Flashlight))
+        );
 
         // Radio canvas suppresses duplicate RSSI/Antenna but preserves Torch!
         let radio = ResolvedStatusPlan::resolve(StatusBarContext::IconicRadio, &ind);
         assert!(!radio.show_title);
         assert_eq!(radio.signal_level, None);
-        assert!(!radio.glyphs().contains(&StatusGlyph::Builtin(Icon::Antenna)));
-        assert!(radio.glyphs().contains(&StatusGlyph::Builtin(Icon::Flashlight)));
+        assert!(
+            !radio
+                .glyphs()
+                .contains(&StatusGlyph::Builtin(Icon::Antenna))
+        );
+        assert!(
+            radio
+                .glyphs()
+                .contains(&StatusGlyph::Builtin(Icon::Flashlight))
+        );
 
         // TitledApp shows title AND live background RF/RSSI + Torch
         let settings = ResolvedStatusPlan::resolve(StatusBarContext::TitledApp, &ind);
         assert!(settings.show_title);
         assert_eq!(settings.signal_level, Some(3));
-        assert!(settings.glyphs().contains(&StatusGlyph::Builtin(Icon::Flashlight)));
+        assert!(
+            settings
+                .glyphs()
+                .contains(&StatusGlyph::Builtin(Icon::Flashlight))
+        );
     }
 
     #[test]
