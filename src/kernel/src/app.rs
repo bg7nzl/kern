@@ -22,6 +22,7 @@ pub enum EventResult {
 pub struct StatusBarConfig<'a> {
     pub visible: bool,
     pub partial: bool,
+    pub context: abi::StatusBarContext,
     pub title: Option<&'a str>,
     pub center_text: Option<&'a str>,
     pub signal_level: Option<u8>,
@@ -36,6 +37,7 @@ impl<'a> Default for StatusBarConfig<'a> {
         Self {
             visible: true,
             partial: false,
+            context: abi::StatusBarContext::TitledApp,
             title: None,
             center_text: None,
             signal_level: None,
@@ -52,7 +54,38 @@ impl<'a> StatusBarConfig<'a> {
         Self {
             visible: true,
             partial: false,
+            context: abi::StatusBarContext::TitledApp,
             title: Some(title),
+            center_text: None,
+            signal_level: None,
+            left_badge: None,
+            left_icons: &[],
+            center_icons: &[],
+            show_divider: true,
+        }
+    }
+
+    pub const fn iconic_home() -> Self {
+        Self {
+            visible: true,
+            partial: false,
+            context: abi::StatusBarContext::IconicHome,
+            title: None,
+            center_text: None,
+            signal_level: None,
+            left_badge: None,
+            left_icons: &[],
+            center_icons: &[],
+            show_divider: true,
+        }
+    }
+
+    pub const fn iconic_radio() -> Self {
+        Self {
+            visible: true,
+            partial: false,
+            context: abi::StatusBarContext::IconicRadio,
+            title: None,
             center_text: None,
             signal_level: None,
             left_badge: None,
@@ -66,6 +99,7 @@ impl<'a> StatusBarConfig<'a> {
         Self {
             visible: true,
             partial: true,
+            context: abi::StatusBarContext::MinimalOverlay,
             title: None,
             center_text: None,
             signal_level: None,
@@ -80,6 +114,7 @@ impl<'a> StatusBarConfig<'a> {
         Self {
             visible: false,
             partial: false,
+            context: abi::StatusBarContext::BareFullscreen,
             title: None,
             center_text: None,
             signal_level: None,

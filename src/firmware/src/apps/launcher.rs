@@ -678,18 +678,12 @@ impl LauncherApp {
     pub fn render_with_status(&self, canvas: &mut Canvas, sb_cfg: &mut StatusBarConfig<'_>) {
         self.render(canvas);
         sb_cfg.visible = true;
-        let tag = crate::services::config().system.tag_str();
-        sb_cfg.title = Some(if !tag.is_empty() && tag != "KERN" {
-            tag
-        } else {
-            "Home"
-        });
+        sb_cfg.context = ::abi::StatusBarContext::IconicHome;
+        sb_cfg.title = None;
         let total = self.items.len();
         if !self.is_list_mode && total > 6 {
             let page = (utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as usize).min(1);
             sb_cfg.left_badge = Some(PAGE_BADGES[page]);
-        } else if is_torch_on() {
-            sb_cfg.left_badge = Some("TORCH");
         }
     }
 }

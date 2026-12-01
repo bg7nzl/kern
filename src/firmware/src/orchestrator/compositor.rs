@@ -539,11 +539,60 @@ impl OsCompositor {
                 &mut native_center_icons,
             );
         }
-        if !sb_cfg.partial && sb_cfg.title.is_none() {
+        if !sb_cfg.partial && sb_cfg.context == ::abi::StatusBarContext::TitledApp && sb_cfg.title.is_none() {
             if let Some(meta) = crate::AppRegistry::descriptor(active_app_id) {
                 sb_cfg.title = Some(meta.name);
             }
         }
+        let mut ctx_left_icons =
+            [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 8];
+        let mut ctx_left_len = 0usize;
+        for &g in sb_cfg.left_icons {
+            if ctx_left_len < ctx_left_icons.len() {
+                ctx_left_icons[ctx_left_len] = g;
+                ctx_left_len += 1;
+            }
+        }
+        let mut ind = kernel::shell::status_bar::SystemIndicators::default();
+        if crate::hardware::is_torch_on() {
+            ind.hw_flags |= kernel::shell::status_bar::SystemIndicators::HW_TORCH_ON;
+        }
+        #[cfg(feature = "radio")]
+        {
+            let rv = crate::services::radio::radio_view();
+            if rv.active_freq_hz != 0 {
+                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_TUNED;
+            }
+            if (rv.flags & kernel::service::radio::RADIO_FLAG_TX) != 0 {
+                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_TX_ACTIVE;
+            }
+            if (rv.flags & kernel::service::radio::RADIO_FLAG_RX_OPEN) != 0 {
+                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_RX_OPEN;
+                ind.rssi_bars = kernel::shell::status_bar::RssiBarFilter::dbm_to_bars(
+                    rv.rssi_dbm,
+                    true,
+                );
+            }
+            if (rv.flags & kernel::service::radio::RADIO_FLAG_DUAL_WATCH) != 0 {
+                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_DUAL_WATCH;
+            }
+        }
+        let plan = kernel::shell::status_bar::ResolvedStatusPlan::resolve(sb_cfg.context, &ind);
+        if !plan.show_title {
+            sb_cfg.title = None;
+        }
+        if sb_cfg.signal_level.is_none() {
+            sb_cfg.signal_level = plan.signal_level;
+        }
+        for &g in plan.glyphs() {
+            if ctx_left_len < ctx_left_icons.len()
+                && !ctx_left_icons[..ctx_left_len].contains(&g)
+            {
+                ctx_left_icons[ctx_left_len] = g;
+                ctx_left_len += 1;
+            }
+        }
+        sb_cfg.left_icons = &ctx_left_icons[..ctx_left_len];
         crate::services::draw_status_bar_cfg(canvas, &sb_cfg);
     }
 

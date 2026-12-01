@@ -1,7 +1,9 @@
 //! Hardware-Agnostic Microkernel Shell Primitives
 //!
 //! Houses portable shell state machines (`ShellPlatform`, `FilterFlow`, `LockToast`,
-//! `SystemAlert`, `AlertQueue`) decoupled from concrete MCU/HAL/BSP crates (`R-NO-CHIP-IN-KERNEL`).
+//! `SystemAlert`, `AlertQueue`, `status_bar`) decoupled from concrete MCU/HAL/BSP crates (`R-NO-CHIP-IN-KERNEL`).
+
+pub mod status_bar;
 
 use crate::event::Event;
 

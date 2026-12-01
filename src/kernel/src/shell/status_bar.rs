@@ -1,0 +1,230 @@
+//! Zero-Clutter Context-Aware Status Bar Engine (`kernel::shell::status_bar`).
+//!
+//! Enforces strict iconographic priority budgeting across `128 px`+ displays:
+//! - `IconicHome` & `IconicRadio`: zero unsolicited text titles; crisp 5 px live glyphs only.
+//! - `TitledApp`: concise single-token title in remaining left budget with `6 px` quiet gap.
+//! - `MinimalOverlay`: critical safety indicators only (`TX`, `Torch`, `Lock`, `LowBatt`).
+//! - `BareFullscreen`: status bar hidden so module owns full display canvas.
+
+use abi::StatusBarContext;
+use crate::ui::{Icon, StatusGlyph};
+
+/// Live kernel-fed hardware & RF indicator state (`16 B`, exact $2^4$).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(C)]
+pub struct SystemIndicators {
+    pub rf_flags: u8,
+    pub hw_flags: u8,
+    pub rssi_bars: u8,
+    pub batt_pct: u8,
+    pub aux_flags: u8,
+    pub reserved: [u8; 3],
+    pub title_hash: u32,
+    pub extra_hash: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<SystemIndicators>() == 16);
+
+impl SystemIndicators {
+    pub const RF_TUNED: u8 = 1 << 0;
+    pub const RF_RX_OPEN: u8 = 1 << 1;
+    pub const RF_TX_ACTIVE: u8 = 1 << 2;
+    pub const RF_SCANNING: u8 = 1 << 3;
+    pub const RF_DUAL_WATCH: u8 = 1 << 4;
+    pub const RF_FM_BG: u8 = 1 << 5;
+
+    pub const HW_TORCH_ON: u8 = 1 << 0;
+    pub const HW_KEY_LOCKED: u8 = 1 << 1;
+    pub const HW_F_ACTIVE: u8 = 1 << 2;
+    pub const HW_USB_CONN: u8 = 1 << 3;
+    pub const HW_SERIAL_ACT: u8 = 1 << 4;
+    pub const HW_BLE_CONN: u8 = 1 << 5;
+    pub const HW_GNSS_FIX: u8 = 1 << 6;
+    pub const HW_AUTH_ELEVATED: u8 = 1 << 7;
+
+    /// Deterministic 64-bit digest to skip SPI1 Page-0 DMA blit when unchanged.
+    #[inline]
+    pub const fn dirty_digest(&self, ctx: StatusBarContext) -> u64 {
+        let lo = (ctx as u32)
+            | ((self.rf_flags as u32) << 8)
+            | ((self.hw_flags as u32) << 16)
+            | ((self.rssi_bars as u32) << 24);
+        let hi = (self.batt_pct as u32)
+            | ((self.aux_flags as u32) << 8)
+            | (self.title_hash.rotate_left(7) ^ self.extra_hash);
+        ((hi as u64) << 32) | (lo as u64)
+    }
+}
+
+/// Fast-attack, `150 ms` smooth-decay hysteresis filter for the 4-bar RSSI micro-meter.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RssiBarFilter {
+    current_bars: u8,
+    hold_until_ms: u32,
+}
+
+impl RssiBarFilter {
+    pub const DECAY_HOLD_MS: u32 = 150;
+
+    pub const fn new() -> Self {
+        Self {
+            current_bars: 0,
+            hold_until_ms: 0,
+        }
+    }
+
+    /// Map calibrated RSSI in dBm (`-127..=0`) to `0..=4` visual bars.
+    #[inline]
+    pub const fn dbm_to_bars(rssi_dbm: i16, squelch_open: bool) -> u8 {
+        if !squelch_open {
+            return 0;
+        }
+        if rssi_dbm >= -75 {
+            4
+        } else if rssi_dbm >= -90 {
+            3
+        } else if rssi_dbm >= -105 {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Update filtered bar count: instant attack on rising signal, `150 ms` decay on drop.
+    pub fn update(&mut self, rssi_dbm: i16, squelch_open: bool, now_ms: u32) -> u8 {
+        let target = Self::dbm_to_bars(rssi_dbm, squelch_open);
+        if target >= self.current_bars {
+            self.current_bars = target;
+            self.hold_until_ms = now_ms.wrapping_add(Self::DECAY_HOLD_MS);
+        } else if now_ms.wrapping_sub(self.hold_until_ms) < 0x8000_0000 {
+            self.current_bars = self.current_bars.saturating_sub(1).max(target);
+            self.hold_until_ms = now_ms.wrapping_add(Self::DECAY_HOLD_MS);
+        }
+        self.current_bars
+    }
+}
+
+/// Resolved context-aware status bar slots (zero heap, fixed 6-glyph budget).
+#[derive(Debug, Clone, Copy)]
+pub struct ResolvedStatusPlan {
+    pub visible: bool,
+    pub show_title: bool,
+    pub show_divider: bool,
+    pub signal_level: Option<u8>,
+    pub left_glyphs: [StatusGlyph; 6],
+    pub left_count: usize,
+}
+
+impl ResolvedStatusPlan {
+    pub fn resolve(ctx: StatusBarContext, ind: &SystemIndicators) -> Self {
+        let mut plan = Self {
+            visible: ctx != StatusBarContext::BareFullscreen,
+            show_title: ctx == StatusBarContext::TitledApp,
+            show_divider: matches!(
+                ctx,
+                StatusBarContext::IconicHome
+                    | StatusBarContext::IconicRadio
+                    | StatusBarContext::TitledApp
+            ),
+            signal_level: None,
+            left_glyphs: [StatusGlyph::Builtin(Icon::Antenna); 6],
+            left_count: 0,
+        };
+        if !plan.visible {
+            return plan;
+        }
+
+        let push = |p: &mut Self, icon: Icon| {
+            if p.left_count < p.left_glyphs.len() {
+                p.left_glyphs[p.left_count] = StatusGlyph::Builtin(icon);
+                p.left_count += 1;
+            }
+        };
+
+        // P0: Active TX pill is always surfaced across every visible context
+        if (ind.rf_flags & SystemIndicators::RF_TX_ACTIVE) != 0 {
+            push(&mut plan, Icon::Tx);
+        } else if ctx != StatusBarContext::IconicRadio && ctx != StatusBarContext::MinimalOverlay {
+            // Outside VFO/Radio canvas: show live iconic RF state (never text!)
+            if (ind.rf_flags & SystemIndicators::RF_RX_OPEN) != 0 {
+                plan.signal_level = Some(ind.rssi_bars.clamp(1, 4));
+                push(&mut plan, Icon::Antenna);
+            } else if (ind.rf_flags & SystemIndicators::RF_TUNED) != 0 {
+                push(&mut plan, Icon::Antenna);
+            }
+            if (ind.rf_flags & SystemIndicators::RF_SCANNING) != 0 {
+                push(&mut plan, Icon::Scan);
+            } else if (ind.rf_flags & SystemIndicators::RF_DUAL_WATCH) != 0 {
+                push(&mut plan, Icon::DualWatch);
+            }
+            if (ind.rf_flags & SystemIndicators::RF_FM_BG) != 0 {
+                push(&mut plan, Icon::Broadcast);
+            }
+        }
+
+        // P1: Hardware Torch is surfaced across EVERY visible context while LED is on
+        if (ind.hw_flags & SystemIndicators::HW_TORCH_ON) != 0 {
+            push(&mut plan, Icon::Flashlight);
+        }
+        if (ind.hw_flags & SystemIndicators::HW_AUTH_ELEVATED) != 0 {
+            push(&mut plan, Icon::Shield);
+        }
+        if (ind.hw_flags & SystemIndicators::HW_BLE_CONN) != 0 {
+            push(&mut plan, Icon::Bluetooth);
+        }
+        if (ind.hw_flags & SystemIndicators::HW_GNSS_FIX) != 0 {
+            push(&mut plan, Icon::Gps);
+        }
+
+        plan
+    }
+
+    #[inline(always)]
+    pub fn glyphs(&self) -> &[StatusGlyph] {
+        &self.left_glyphs[..self.left_count]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iconic_home_and_radio_never_show_text_titles_and_surface_torch() {
+        let ind = SystemIndicators {
+            rf_flags: SystemIndicators::RF_TUNED | SystemIndicators::RF_RX_OPEN,
+            hw_flags: SystemIndicators::HW_TORCH_ON,
+            rssi_bars: 3,
+            ..Default::default()
+        };
+
+        let home = ResolvedStatusPlan::resolve(StatusBarContext::IconicHome, &ind);
+        assert!(home.visible);
+        assert!(!home.show_title);
+        assert_eq!(home.signal_level, Some(3));
+        assert!(home.glyphs().contains(&StatusGlyph::Builtin(Icon::Antenna)));
+        assert!(home.glyphs().contains(&StatusGlyph::Builtin(Icon::Flashlight)));
+
+        // Radio canvas suppresses duplicate RSSI/Antenna but preserves Torch!
+        let radio = ResolvedStatusPlan::resolve(StatusBarContext::IconicRadio, &ind);
+        assert!(!radio.show_title);
+        assert_eq!(radio.signal_level, None);
+        assert!(!radio.glyphs().contains(&StatusGlyph::Builtin(Icon::Antenna)));
+        assert!(radio.glyphs().contains(&StatusGlyph::Builtin(Icon::Flashlight)));
+
+        // TitledApp shows title AND live background RF/RSSI + Torch
+        let settings = ResolvedStatusPlan::resolve(StatusBarContext::TitledApp, &ind);
+        assert!(settings.show_title);
+        assert_eq!(settings.signal_level, Some(3));
+        assert!(settings.glyphs().contains(&StatusGlyph::Builtin(Icon::Flashlight)));
+    }
+
+    #[test]
+    fn rssi_filter_has_instant_attack_and_150ms_decay() {
+        let mut f = RssiBarFilter::new();
+        assert_eq!(f.update(-70, true, 100), 4);
+        // Immediate drop holds at 4 until 150ms elapses
+        assert_eq!(f.update(-115, true, 200), 4);
+        assert_eq!(f.update(-115, true, 260), 3);
+    }
+}
