@@ -565,7 +565,7 @@ class RigWireClient:
         self.timeout = timeout
         self.session_id = 0x4B45524E  # "KERN"
         self.sequence = 1
-        self.max_payload = 128
+        self.max_payload = 208
         self._ser_rx = bytearray()
         self.last_rtt_ms = 0.0
         self._fb_cache: bytearray | None = None
@@ -706,7 +706,7 @@ class RigWireClient:
 
     def hello(self) -> dict:
         """Perform RigWire HELLO handshake."""
-        req = struct.pack("<BBIH", 1, 1, self.session_id, 128)
+        req = struct.pack("<BBIH", 1, 1, self.session_id, 208)
         self._ser_rx.clear()
         try:
             if hasattr(self.ser, "reset_input_buffer"):
@@ -1357,7 +1357,7 @@ class RigWireClient:
             )
 
         file_crc32 = crc32_ieee(data)
-        chunk_size = 96
+        chunk_size = max(16, min(self.max_payload - 8, 192))
         path_b = remote_path.encode("utf-8")
 
         # 1. TRANSFER_OPEN (Write)
@@ -1367,7 +1367,7 @@ class RigWireClient:
             raise ValueError("Invalid TRANSFER_OPEN response")
         tid, negotiated_chunk, _existing_sz = struct.unpack("<HHI", resp_open[:8])
 
-        chunk_size = max(16, min(negotiated_chunk, 120))
+        chunk_size = max(16, min(negotiated_chunk, 192))
         print(f"  Transfer ID #{tid}: Uploading {total_size} bytes to {remote_path} (chunk: {chunk_size}B)...")
 
         try:
@@ -1468,7 +1468,7 @@ class RigWireClient:
         """Download file bytes via chunked streaming TRANSFER_OPEN/CHUNK/CLOSE."""
         self._validate_remote_path(remote_path)
         path_b = remote_path.encode("utf-8")
-        chunk_size = 96
+        chunk_size = max(16, min(self.max_payload - 8, 192))
 
         # 1. TRANSFER_OPEN (Read)
         req_open = struct.pack("<BIHB", TRANSFER_MODE_READ, 0, chunk_size, len(path_b)) + path_b
@@ -1476,7 +1476,7 @@ class RigWireClient:
         if len(resp_open) < 8:
             raise ValueError("Invalid TRANSFER_OPEN response")
         tid, negotiated_chunk, total_size = struct.unpack("<HHI", resp_open[:8])
-        chunk_size = max(16, min(negotiated_chunk, 120))
+        chunk_size = max(16, min(negotiated_chunk, 192))
 
         if not quiet:
             print(f"  Transfer ID #{tid}: Downloading {remote_path} ({total_size} bytes)...")
