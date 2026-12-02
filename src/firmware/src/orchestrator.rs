@@ -48,12 +48,14 @@ use keypad_lock::KeypadLockManager;
 
 #[repr(C)]
 pub struct Orchestrator {
+    // Hot byte-addressed `lock_mgr` at offset 0 of both `Orchestrator` and `SystemHardware`
+    // so `is_locked`, `is_f_active`, `sleep_requested`, and hold/drawer flags stay in 1-insn ldrb #imm5.
+    lock_mgr: KeypadLockManager,
     side1_held: bool,
     side2_held: bool,
     owned_key: Option<KeyCode>,
     active_app_id: usize,
     previous_app: Option<usize>,
-    lock_mgr: KeypadLockManager,
     nav_stack: NavStack<6>,
 }
 
@@ -61,8 +63,10 @@ pub(crate) fn launch_krx_shortcut_arg(path: &str, action_id: u32) -> bool {
     let mut path_copy = [0u8; 32];
     let pb = path.as_bytes();
     let plen = pb.len().min(path_copy.len());
-    path_copy[..plen].copy_from_slice(&pb[..plen]);
-    let safe_path = unsafe { core::str::from_utf8_unchecked(&path_copy[..plen]) };
+    unsafe {
+        core::ptr::copy_nonoverlapping(pb.as_ptr(), path_copy.as_mut_ptr(), plen);
+    }
+    let safe_path = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(path_copy.as_ptr(), plen)) };
     if let Err(err) = crate::runtime::launch_krx_package(safe_path, action_id) {
         crate::runtime::show_launch_error_dialog(safe_path, err);
         crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Error);
