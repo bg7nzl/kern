@@ -12,6 +12,7 @@
 
 #![no_std]
 
+pub mod audio_dma;
 pub mod ble;
 
 use kern_platform_traits::display::BacklightOutput;
@@ -76,6 +77,33 @@ impl RgbColor {
         g: 128,
         b: 0,
     };
+}
+
+/// `BL1551B` analog/UART mux routing on `USART1` (`PA9`/`PA10`) controlled via `BK4829 GPIO5/6`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PortMuxRoute {
+    /// Route `USART1` to external Kenwood K-plug (RigWire / Stock BL DFU).
+    Kenwood = 0,
+    /// Route `USART1` to internal `ATGM336H-5N31` GNSS receiver (`9600 8N1`).
+    Gnss = 1,
+}
+
+impl PortMuxRoute {
+    /// Required `(bt_en, gps_en)` logic levels for `BK4829` GPIO5/GPIO6.
+    #[inline(always)]
+    pub const fn bk_gpio_levels(self, ble_enabled: bool) -> (bool, bool) {
+        (ble_enabled, matches!(self, Self::Gnss))
+    }
+
+    /// Expected `USART1` baud rate for this route.
+    #[inline(always)]
+    pub const fn baud_rate(self) -> u32 {
+        match self {
+            Self::Kenwood => 38_400,
+            Self::Gnss => 9_600,
+        }
+    }
 }
 
 /// Zero-Sized Board Specification for `Quansheng UV-K10 Pro`.
@@ -146,5 +174,9 @@ mod tests {
         assert_eq!(APP_VTOR_BASE, 0x0800_2000);
         assert!(UvK10ProBoard::HAS_SI4732_SSB);
         assert!(UvK10ProBoard::HAS_BLE_RIGWIRE);
+        assert_eq!(PortMuxRoute::Kenwood.baud_rate(), 38_400);
+        assert_eq!(PortMuxRoute::Gnss.baud_rate(), 9_600);
+        assert_eq!(PortMuxRoute::Gnss.bk_gpio_levels(true), (true, true));
+        assert_eq!(PortMuxRoute::Kenwood.bk_gpio_levels(false), (false, false));
     }
 }
