@@ -565,9 +565,19 @@ class RigWireClient:
             if serial is None:
                 raise RuntimeError("pyserial is required for serial ports: pip install pyserial")
             if "://" in port_name:
-                self.ser = serial.serial_for_url(port_name, baudrate=baudrate, timeout=min(timeout, 0.05))
+                self.ser = serial.serial_for_url(
+                    port_name,
+                    baudrate=baudrate,
+                    timeout=min(timeout, 0.05),
+                    write_timeout=timeout,
+                )
             else:
-                self.ser = serial.Serial(port_name, baudrate=baudrate, timeout=min(timeout, 0.05))
+                self.ser = serial.Serial(
+                    port_name,
+                    baudrate=baudrate,
+                    timeout=min(timeout, 0.05),
+                    write_timeout=timeout,
+                )
             try:
                 self.ser.dtr = True
                 self.ser.rts = True

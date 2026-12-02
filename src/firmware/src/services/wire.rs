@@ -461,9 +461,17 @@ fn on_handle_get(
             c.put(crate::master_config_ref().config_bytes(handle.instance as usize));
         }
         (DOMAIN_STORAGE, FACET_STORAGE_DIAG) => {
-            let jedec = hw.filesystem.dev.read_jedec_id();
-            let is_page = handle.instance == 1;
-            let addr = c.rd_u32().unwrap_or(if is_page { 0x2100 } else { 0x1000 });
+            let mut jedec = hw.filesystem.dev.read_jedec_id();
+            let is_page = handle.instance >= 1;
+            let mut addr = c.rd_u32().unwrap_or(if is_page { 0x2100 } else { 0x1000 });
+            if handle.instance == 2 {
+                let g = (addr as usize).min(31);
+                let mp = unsafe {
+                    *((hw.filesystem as *const _ as *const u8).add(0x90 + g * 2) as *const u16)
+                };
+                jedec = ((g as u32) << 16) | (mp as u32);
+                addr = (mp as u32) << 8;
+            }
             let staging = crate::data::arena::staging_buf();
             let (ok, crc_len, stored_off) = if is_page {
                 let tag_addr = (addr & !0xFFF) | ((addr & 0xF00) >> 4);
