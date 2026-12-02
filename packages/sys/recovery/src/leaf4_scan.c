@@ -37,15 +37,15 @@ u32 leaf4_entry(u32 op, const KrxApiTable* api, void* param) {
     for (u8 d = 0u; d < 4u && sc->file_count < REC_MAX_FILES; d++) {
         if (applets && d == 2u) continue; /* skip /user when scanning applets */
         const char* dir = st->ui.nth_s(DIRS, d);
-        RecDirEntry ents[12];
+        RecDirEntry ent;
         KrxFsReq req;
-        req.path = (const u8*)dir; req.buf = (u8*)ents;
-        req.offset = 0u; req.len = 12u; req.path_len = (u8)krx_strlen(dir); req.extra = 0u;
-        u32 n = krx_call(api, OP_FS_READ, SUB_FS_READ_LIST_DIR, (u32)&req, 0u);
-        if (n > 12u) n = 12u;
-        for (u32 i = 0u; i < n && sc->file_count < REC_MAX_FILES; i++) {
-            if (ents[i].is_dir) continue;
-            const char* nm = (const char*)ents[i].name;
+        req.path = (const u8*)dir; req.buf = (u8*)&ent;
+        req.len = 1u; req.path_len = (u8)krx_strlen(dir); req.extra = 0u;
+        for (u32 off = 0u; sc->file_count < REC_MAX_FILES; off++) {
+            req.offset = off;
+            if (krx_call(api, OP_FS_READ, SUB_FS_READ_LIST_DIR, (u32)&req, 0u) == 0u) break;
+            if (ent.is_dir) continue;
+            const char* nm = (const char*)ent.name;
             u32 nl = krx_strlen(nm);
             u8 ok = applets
                 ? (has_ext(nm, nl, ".krx") || has_ext(nm, nl, ".ram") || has_ext(nm, nl, ".mod"))
@@ -55,7 +55,7 @@ u32 leaf4_entry(u32 op, const KrxApiTable* api, void* param) {
             u32 cl = (nl < 19u) ? nl : 19u;
             rec_copy((u8*)f->name, (const u8*)nm, cl);
             f->name[cl] = 0;
-            f->size    = ents[i].size;
+            f->size    = ent.size;
             f->dir_idx = d;
         }
     }

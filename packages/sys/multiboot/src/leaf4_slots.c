@@ -53,22 +53,22 @@ u32 leaf4_entry(u32 op, const KrxApiTable* api, void* param) {
     MbScratch* sc = st->sc;
 
     static const char BDIR[] = "/boot";
-    MbDirEntry ents[12];
+    MbDirEntry ent;
     KrxFsReq req;
-    req.path = (const u8*)BDIR; req.buf = (u8*)ents;
-    req.offset = 0u; req.len = 12u; req.path_len = sizeof(BDIR) - 1u; req.extra = 0u;
-    u32 n = krx_call(api, OP_FS_READ, SUB_FS_READ_LIST_DIR, (u32)&req, 0u);
-    if (n > 12u) n = 12u;
+    req.path = (const u8*)BDIR; req.buf = (u8*)&ent;
+    req.len = 1u; req.path_len = sizeof(BDIR) - 1u; req.extra = 0u;
     sc->slot_count = 0u;
-    for (u32 i = 0u; i < n && sc->slot_count < MB_MAX_SLOTS; i++) {
-        if (ents[i].is_dir) continue;
-        const char* nm = (const char*)ents[i].name;
+    for (u32 off = 0u; sc->slot_count < MB_MAX_SLOTS; off++) {
+        req.offset = off;
+        if (krx_call(api, OP_FS_READ, SUB_FS_READ_LIST_DIR, (u32)&req, 0u) == 0u) break;
+        if (ent.is_dir) continue;
+        const char* nm = (const char*)ent.name;
         u32 nl = krx_strlen(nm);
         if (is_img(nm, nl)) {
             MbSlot* dst = &sc->slots[sc->slot_count++];
             u32 cl = (nl < 19u) ? nl : 19u;
             mb_copy((u8*)dst->name, (const u8*)nm, cl); dst->name[cl] = 0;
-            dst->size = ents[i].size;
+            dst->size = ent.size;
         }
     }
 

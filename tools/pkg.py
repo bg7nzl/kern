@@ -8,6 +8,7 @@ position-independence guards for every unit of every package.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -88,7 +89,36 @@ def ensure_rust_sdk_rlibs() -> tuple[str, str, str]:
     return sdk_out, abi_rlib, sdk_rlib
 
 
-def build_unit(src_dir: str, out_dir: str, source: str, limit: int | None) -> str:
+DEFAULT_STACK_MAX = 288
+
+
+def measure_max_stack(elf: str) -> tuple[int, str]:
+    """Compute worst-case single-function Cortex-M0+ stack frame (`sub sp` + `push` regs)."""
+    out = run("arm-none-eabi-objdump", "-d", elf)
+    cur_fn = ""
+    fn_sp: dict[str, int] = {}
+    fn_push: dict[str, int] = {}
+    for line in out.splitlines():
+        m = re.match(r"^[0-9a-f]+ <(.+)>:", line)
+        if m:
+            cur_fn = m.group(1)
+            continue
+        m_sub = re.search(r"\bsub\s+sp,\s+#(\d+)", line)
+        if m_sub:
+            fn_sp[cur_fn] = fn_sp.get(cur_fn, 0) + int(m_sub.group(1))
+        m_push = re.search(r"\bpush\s+\{([^}]+)\}", line)
+        if m_push:
+            regs = len([r for r in m_push.group(1).split(",") if r.strip()])
+            fn_push[cur_fn] = max(fn_push.get(cur_fn, 0), regs * 4)
+    best_sz, best_fn = 0, ""
+    for fn in set(fn_sp) | set(fn_push):
+        tot = fn_sp.get(fn, 0) + fn_push.get(fn, 0)
+        if tot > best_sz:
+            best_sz, best_fn = tot, fn
+    return best_sz, best_fn
+
+
+def build_unit(src_dir: str, out_dir: str, source: str, limit: int | None, stack_max: int = DEFAULT_STACK_MAX) -> str:
     """Compile one flat PIC unit (C or Rust) and enforce the loader's invariants on it."""
     stem = os.path.splitext(os.path.basename(source))[0]
     elf = os.path.join(out_dir, stem + ".elf")
@@ -134,13 +164,16 @@ def build_unit(src_dir: str, out_dir: str, source: str, limit: int | None) -> st
     symbols = [line.split() for line in run("arm-none-eabi-nm", elf).splitlines()]
     entry = [s[2] for s in symbols if len(s) == 3 and s[1] in "Tt" and int(s[0], 16) & ~1 == 0]
     got = any(s[2] == "_GLOBAL_OFFSET_TABLE_" for s in symbols if len(s) == 3)
-    print(f"  {stem}: {size} B")
+    max_stk, max_stk_fn = measure_max_stack(elf)
+    print(f"  {stem}: {size} B (stack <= {max_stk} B)")
     if undefs or relocs or got:
         fail(f"{stem}: must have 0 undefined symbols, 0 non-PIC relocations and no GOT (undefs={undefs}, relocs={relocs})")
     if not entry:
         fail(f"{stem}: no function at offset 0; mark the entry `section(\".text.entry\")`")
     if limit is not None and size > limit:
         fail(f"{stem}: {size} B exceeds its {limit} B window")
+    if stack_max > 0 and max_stk > stack_max:
+        fail(f"{stem}: max stack frame {max_stk} B ({max_stk_fn}) exceeds {stack_max} B ceiling (move buffers to SharedState!)")
     return elf[:-4] + ".bin"
 
 
@@ -208,16 +241,17 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
         builder.page_size = page_size
         if "cache_blocks" in m:
             builder.cache_blocks = int(m["cache_blocks"])
+    stack_max = int(m.get("stack_max", DEFAULT_STACK_MAX))
     if "root" in m:
         root_limit = m.get("root_max", None)
-        with open(build_unit(src_dir, out_dir, m["root"], root_limit), "rb") as f:
+        with open(build_unit(src_dir, out_dir, m["root"], root_limit, stack_max), "rb") as f:
             builder.set_payload(f.read())
     else:
         builder.set_payload(b"\x70\x47")  # Thumb `bx lr`: paged images enter through block 0
     blocks = m.get("blocks", [])
     if blocks:
         for block_id, source in enumerate(blocks, start=1 if "root" in m else 0):
-            builder.add_block_file(block_id, build_unit(src_dir, out_dir, source, builder.page_size))
+            builder.add_block_file(block_id, build_unit(src_dir, out_dir, source, builder.page_size, stack_max))
     elif profile == pack_krx.PROFILE_P1_PAGED:
         if len(builder.payload) > builder.page_size:
             fail(

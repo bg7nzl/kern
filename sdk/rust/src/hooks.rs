@@ -151,10 +151,10 @@ pub fn scan_hooks(
         let path = slice_at(pbuf, 0, 6 + short_len);
 
         if api.read_file_at(path, 0, sbuf) < 24
-            || byte_at(sbuf, 0) != b'K'
-            || byte_at(sbuf, 1) != b'R'
-            || byte_at(sbuf, 2) != b'X'
-            || byte_at(sbuf, 3) != b'2'
+            || byte_at(sbuf, 0) != 0xC0
+            || byte_at(sbuf, 1) != 0xDE
+            || byte_at(sbuf, 2) != 0x01
+            || byte_at(sbuf, 3) != 0xFE
         {
             continue;
         }
