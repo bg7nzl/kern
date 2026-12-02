@@ -812,6 +812,16 @@ pub fn active_pkg_matches(path: &str) -> bool {
     slot.is_loaded && slot.pkg_path.as_bytes() == path.as_bytes()
 }
 
+#[inline(always)]
+pub fn active_pkg_path() -> &'static str {
+    let slot = slot_ref();
+    if slot.is_loaded {
+        slot.pkg_path.as_str()
+    } else {
+        ""
+    }
+}
+
 pub fn dispatch_action(action_id: u16) -> EventResult {
     dispatch_krx_event(
         kernel::proc::abi::KRX_EV_IPC,

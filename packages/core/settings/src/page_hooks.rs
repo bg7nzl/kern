@@ -7,7 +7,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, hook_id, krx_entry, scan_hooks};
+use kern_sdk::{KrxApiTable, hook_id, krx_entry, nth_packed_slice, scan_hooks};
 use shared::*;
 
 const CAT_HOOK_IDS: [u16; 9] = [
@@ -22,11 +22,29 @@ const CAT_HOOK_IDS: [u16; 9] = [
     hook_id(b"settings.security"),
 ];
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
+    if cmd == 1 {
+        // Boot finalize: restore 10-byte NavFrame if returning from child, set title, 0 flash scan on cold start!
+        let nav_dst = unsafe { core::slice::from_raw_parts_mut(&mut st.view as *mut u8, 10) };
+        let restored = api.ipc_handoff_take(HANDOFF_NAV, nav_dst) >= 10;
+        let title = if restored && st.view == VIEW_CATEGORY {
+            nth_packed_slice(CAT_NAMES, st.cat_idx)
+        } else {
+            b"Settings"
+        };
+        set_status_title(api, st, title);
+        if !restored || st.view == VIEW_HOME {
+            return 0;
+        }
+        if st.view == VIEW_SUBMENU {
+            return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);
+        }
+        // Restoring into VIEW_CATEGORY: fall through to scan hooks & hydrate choices
+    }
     if st.hooks_scanned == 0 {
         st.all_hook_count = scan_hooks(api, 0, &mut st.hooks) as u8;
         st.hooks_scanned = 1;

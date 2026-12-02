@@ -59,6 +59,70 @@ pub struct Orchestrator {
     nav_stack: NavStack<6>,
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct KrxReturnFrame {
+    path: [u8; 32],
+    path_len: u8,
+    nav_len: u8,
+    nav: [u8; 16],
+}
+
+#[unsafe(link_section = ".uninit")]
+static mut KRX_RET_FRAMES: core::mem::MaybeUninit<[KrxReturnFrame; 4]> =
+    core::mem::MaybeUninit::uninit();
+static mut KRX_RET_DEPTH: u8 = 0;
+
+/// Push a caller KRX package path + optional `16 B` `NavFrame` bookmark onto the return stack.
+pub fn push_krx_return(path: &str, nav: &[u8]) {
+    let pb = path.as_bytes();
+    if pb.is_empty() || pb.len() > 32 {
+        return;
+    }
+    unsafe {
+        let frames = (*core::ptr::addr_of_mut!(KRX_RET_FRAMES)).as_mut_ptr().cast::<KrxReturnFrame>();
+        let mut idx = KRX_RET_DEPTH as usize;
+        if idx >= 4 {
+            // Shift oldest out when stack is full
+            core::ptr::copy(frames.add(1), frames, 3);
+            idx = 3;
+        } else {
+            KRX_RET_DEPTH = (idx + 1) as u8;
+        }
+        let slot = &mut *frames.add(idx);
+        core::ptr::copy_nonoverlapping(pb.as_ptr(), slot.path.as_mut_ptr(), pb.len());
+        slot.path_len = pb.len() as u8;
+        let nl = nav.len().min(16);
+        if nl > 0 {
+            core::ptr::copy_nonoverlapping(nav.as_ptr(), slot.nav.as_mut_ptr(), nl);
+        }
+        slot.nav_len = nl as u8;
+    }
+}
+
+/// Pop the top caller KRX package path + `NavFrame` bookmark (`0 B` stack).
+fn pop_krx_return() -> Option<(&'static str, &'static [u8])> {
+    unsafe {
+        if KRX_RET_DEPTH == 0 {
+            return None;
+        }
+        KRX_RET_DEPTH -= 1;
+        let frames = (*core::ptr::addr_of!(KRX_RET_FRAMES)).as_ptr().cast::<KrxReturnFrame>();
+        let slot = &*frames.add(KRX_RET_DEPTH as usize);
+        let pl = (slot.path_len as usize).min(32);
+        let nl = (slot.nav_len as usize).min(16);
+        let path = core::str::from_utf8_unchecked(core::slice::from_raw_parts(slot.path.as_ptr(), pl));
+        let nav = core::slice::from_raw_parts(slot.nav.as_ptr(), nl);
+        Some((path, nav))
+    }
+}
+
+pub fn clear_krx_return_stack() {
+    unsafe {
+        KRX_RET_DEPTH = 0;
+    }
+}
+
 pub(crate) fn launch_krx_shortcut_arg(path: &str, action_id: u32) -> bool {
     let mut path_copy = [0u8; 32];
     let pb = path.as_bytes();
@@ -564,6 +628,15 @@ impl Orchestrator {
         }
         sink_modal_keys();
         self.lock_mgr.reset_input_tracking();
+        #[cfg(all(feature = "filesystem", feature = "krx_native"))]
+        if let Some((caller, nav)) = pop_krx_return() {
+            if !nav.is_empty() {
+                crate::runtime::syscall::service::restore_ipc_nav(nav);
+            }
+            if launch_krx_shortcut_arg(caller, 0) {
+                return;
+            }
+        }
         while let Some(prev) = self.nav_stack.pop() {
             let is_valid = if prev < crate::AppRegistry::count() {
                 true
@@ -881,6 +954,7 @@ impl Orchestrator {
             }
             if app_id == APP_ID_LAUNCHER {
                 self.nav_stack.clear();
+                clear_krx_return_stack();
             }
             self.active_app_id = app_id;
             self.owned_key = None;
@@ -1085,5 +1159,25 @@ mod tests {
             orch.proc_table().find(dyn_pid).unwrap().state,
             ProcState::Dead
         );
+    }
+
+    #[test]
+    fn krx_return_stack_preserves_nested_callers_and_nav_frames() {
+        clear_krx_return_stack();
+        let nav_settings: [u8; 10] = [1, 4, 2, 0, 4, 1, 2, 0, 21, 5];
+        let nav_power: [u8; 10] = [2, 0, 3, 1, 0, 0, 0, 0, 0, 0];
+
+        push_krx_return("/apps/settings.krx", &nav_settings);
+        push_krx_return("/apps/power.mod", &nav_power);
+
+        let (p1, n1) = pop_krx_return().expect("pop power");
+        assert_eq!(p1, "/apps/power.mod");
+        assert_eq!(n1, &nav_power);
+
+        let (p2, n2) = pop_krx_return().expect("pop settings");
+        assert_eq!(p2, "/apps/settings.krx");
+        assert_eq!(n2, &nav_settings);
+
+        assert!(pop_krx_return().is_none());
     }
 }

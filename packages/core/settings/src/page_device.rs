@@ -14,10 +14,6 @@ const TI_MAXLEN: [u8; 4] = [12, 8, 8, 12];
 
 #[inline(never)]
 fn dev_prompt(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
-    // Ensure session hook cache is populated (0 flash I/O if already scanned)
-    if st.hooks_scanned == 0 {
-        let _ = call_page(api, PAGE_HOOKS, st, CMD_PKG_SCAN, 0);
-    }
     let want = hook_id(HOOK_POINT);
     let mut found: usize = usize::MAX;
     let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
@@ -34,6 +30,7 @@ fn dev_prompt(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
         let fld = unsafe { *TI_FIELDS.get_unchecked(idx as usize) } as usize;
         let max_len = unsafe { *TI_MAXLEN.get_unchecked(idx as usize) };
         let flags = FLAG_SINGLE_LINE | u8::from(idx == 2) * FLAG_DIGITS_ONLY;
+        save_nav_frame(api, st);
         launch_at_path(
             api,
             unsafe { st.hooks.get_unchecked(found) }.path_bytes(),
@@ -43,7 +40,7 @@ fn dev_prompt(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
             cstr_slice(unsafe { st.str_fields.get_unchecked(fld) }),
             max_len,
             flags,
-            b"/apps/settings.krx",
+            b"",
         )
     } else {
         false

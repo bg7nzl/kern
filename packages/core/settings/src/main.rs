@@ -127,6 +127,10 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
                     st.repeat_ms = ms;
                 }
             }
+            if st.view == VIEW_HOME && st.hooks_scanned == 0 && st.tick_ctr == 8 {
+                // Deferred hook scan after boot beep + initial Home frame finish (0 open lag!)
+                run_page(api, PAGE_HOOKS, st, 0, 0);
+            }
             if (st.tick_ctr & 7) == 0 && api.prop_get(prop::UI_ANIMATIONS) != 0 {
                 redraw = true;
             }
@@ -236,8 +240,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             fill_bytes(raw, 0);
             st.sec_status = api.sec_status();
             run_page(api, PAGE_BOOT, st, CMD_ASSETS_BOOT, 0);
-            scroll_adjust(st, 0, st.visible_cats(), false);
-            set_status_title(api, st, b"Settings");
+            scroll_adjust(st, st.sel, cur_count(st), false);
             1
         }
         KRX_OP_EVENT => {

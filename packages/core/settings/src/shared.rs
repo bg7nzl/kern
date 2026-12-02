@@ -866,6 +866,15 @@ pub const fn chain_page(page_id: u8, cmd: u8, arg: u8) -> u32 {
 }
 
 /// Invoke a `P1 v2` 2 KiB domain block via `Op::ProcExec(PAGED_FAULT)` (`12-cycle` SRAM hit!).
+pub const HANDOFF_NAV: u8 = 0x4E; // 'N'
+
+/// Stage the 10 contiguous navigation bytes (`view..=saved_cat_top`) directly in volatile SRAM (`0 B` stack).
+#[inline(always)]
+pub fn save_nav_frame(api: &KrxApiTable, st: &SharedState) {
+    let nav = unsafe { core::slice::from_raw_parts(&st.view as *const u8, 10) };
+    let _ = api.ipc_handoff_put(HANDOFF_NAV, nav);
+}
+
 #[inline(never)]
 pub fn call_page(api: &KrxApiTable, page_id: u8, st: &mut SharedState, cmd: u8, arg: u8) -> u32 {
     st.arg0 = arg;

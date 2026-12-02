@@ -120,13 +120,10 @@ fn finish_session(api: &KrxApiTable, st: &mut TextState, confirmed: bool) -> u32
         let _ = copy_bytes(&mut st.io_scratch, 3, subslice(&st.buf, 0, n));
     }
     let _ = api.ipc_handoff_put(HANDOFF_RES, subslice(&st.io_scratch, 0, 3 + n));
-    if st.ret_len > 0 {
-        let _ = api.launch_pkg_arg(subslice(&st.ret_path, 0, st.ret_len as usize), 0);
-        return 1;
-    }
-    if confirmed {
+    if confirmed && st.ret_len == 0 {
         api.show_toast(b"Saved Text", 900);
     }
+    // Always pop via kernel KRX_RETURN_STACK (returns to exact caller & NavFrame, or Home if standalone)
     let _ = api.launch_pkg(b"");
     1
 }

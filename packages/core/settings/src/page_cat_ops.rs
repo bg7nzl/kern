@@ -31,6 +31,9 @@ const CAT_HOOK_IDS: [u16; 9] = [
 fn enter_cat(api: &KrxApiTable, st: &mut SharedState, slide: i8, ret_no_ch: u32) -> u32 {
     scroll_adjust(st, st.sel, st.slice_count + st.hook_count, false);
     enter_view(api, st, VIEW_CATEGORY, nth_packed_slice(CAT_NAMES, st.cat_idx), slide);
+    if st.hooks_scanned == 0 {
+        return chain_page(PAGE_HOOKS, 0, ret_no_ch as u8);
+    }
     if (CAT_HAS_CHOICES & (1u16 << (st.cat_idx & 15))) != 0 {
         chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, ret_no_ch as u8)
     } else {
@@ -132,10 +135,9 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                 }
                 KIND_CHOICE => chain_page(PAGE_CHOICES, CMD_CH_OPEN, 0),
                 KIND_HOOK => {
-                    let slot = (st.sel_meta as usize).min(MAX_CAT_HOOKS - 1);
-                    let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize).min(MAX_CAT_HOOKS - 1);
-                    st.saved_cat_sel = st.sel;
-                    st.saved_cat_top = st.top_row;
+                    let slot = (st.sel_meta as usize) & (MAX_CAT_HOOKS - 1);
+                    let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize) & (MAX_CAT_HOOKS - 1);
+                    save_nav_frame(api, st);
                     if !st.hooks[h].invoke(api) {
                         api.show_toast(b"Hook Failed", 1200);
                     }
