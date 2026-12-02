@@ -179,24 +179,27 @@ fn boot_stage_security_check(
     let crash_slot = crate::panic::BOOT_RECORD.get().latest_valid_slot();
     let crash_count = crash_slot.map_or(0, |s| s.crash_count).max(backup_strikes);
 
-    if crash_count >= 2 {
+    let panic_mode = if crash_count >= 2 {
+        2usize
+    } else if crash_slot.is_some_and(|s| s.crash_count > 0 && s.is_crash()) {
+        1usize
+    } else {
+        0usize
+    };
+    if panic_mode != 0 {
         #[cfg(all(feature = "filesystem", feature = "krx_native"))]
         {
-            hw.lcd.set_contrast(50);
-            if launch_crash_module(hw, 2) {
+            if panic_mode == 2 {
+                hw.lcd.set_contrast(50);
+            } else {
+                hw.key_scanner.clear();
+            }
+            if launch_crash_module(hw, panic_mode) && panic_mode == 2 {
                 master_cfg.load_into(hw.filesystem);
             }
-        }
-        super::reset::clear_crash_strikes();
-        return true;
-    }
-
-    if crash_slot.is_some_and(|s| s.crash_count > 0 && s.is_crash()) {
-        #[cfg(all(feature = "filesystem", feature = "krx_native"))]
-        {
-            hw.key_scanner.clear();
-            let _ = launch_crash_module(hw, 1);
-            hw.key_scanner.clear();
+            if panic_mode == 1 {
+                hw.key_scanner.clear();
+            }
         }
         super::reset::clear_crash_strikes();
         return true;

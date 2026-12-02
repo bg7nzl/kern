@@ -364,7 +364,7 @@ impl AlertQueue {
         }
         self.has_alert = true;
         self.slot.title.set(title);
-        wrap_alert_inline(message, &mut self.slot.message);
+        self.slot.message.set(message);
     }
 
     fn peek(&self) -> Option<&SystemAlert> {
