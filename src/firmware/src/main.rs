@@ -400,7 +400,7 @@ fn init_subsystems() -> (&'static mut SystemHardware<'static>, u32) {
         #[cfg(feature = "usb")]
         (*p).usb.init_zeroed();
         #[cfg(any(feature = "uart", feature = "usb_cdc"))]
-        kernel::wire::WireEngine::init_in_place(
+        kernel::wire::WireEngine::init_zeroed(
             core::ptr::addr_of_mut!((*p).wire),
             hardware::SystemSerialPort::new(),
         );

@@ -29,13 +29,20 @@ pub struct WireEngine<S: SerialPort> {
 }
 
 impl<S: SerialPort> WireEngine<S> {
+    /// Initialize in-place on already-zeroed memory (avoids redundant memset during boot).
+    pub unsafe fn init_zeroed(dst: *mut Self, port: S) {
+        unsafe {
+            core::ptr::write(core::ptr::addr_of_mut!((*dst).port), port);
+            (*dst).session.negotiated_max_payload = MAX_PAYLOAD_LEN as u16;
+            (*dst).transport_profile = 0x0101;
+        }
+    }
+
     /// Initialize a `WireEngine` directly in uninitialized memory without a stack temporary.
     pub unsafe fn init_in_place(dst: *mut Self, port: S) {
         unsafe {
             core::ptr::write_bytes(dst as *mut u8, 0, core::mem::size_of::<Self>());
-            core::ptr::write(core::ptr::addr_of_mut!((*dst).port), port);
-            core::ptr::write(core::ptr::addr_of_mut!((*dst).session), WireSession::new());
-            core::ptr::write(core::ptr::addr_of_mut!((*dst).transport_profile), 0x0101);
+            Self::init_zeroed(dst, port);
         }
     }
 

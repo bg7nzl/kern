@@ -57,16 +57,16 @@ pub fn draw_dotted_line_h(canvas: &mut Canvas, x0: i16, x1: i16, y: i16, step: u
     if matches!(color, Color::Fill | Color::Clear | Color::Invert) {
         let page = (y as usize) >> 3;
         let mask = 1u8 << (y & 7);
-        let not_mask = !mask;
+        let (and_m, xor_m) = match color {
+            Color::Fill => (!mask, mask),
+            Color::Clear => (!mask, 0),
+            _ => (0xFF, mask),
+        };
         let row = unsafe { canvas.buffer.get_unchecked_mut(page) };
         let mut x = start;
         while x <= end {
             let cell = unsafe { row.get_unchecked_mut(x) };
-            match color {
-                Color::Fill => *cell |= mask,
-                Color::Clear => *cell &= not_mask,
-                _ => *cell ^= mask,
-            }
+            *cell = (*cell & and_m) ^ xor_m;
             x += step;
         }
         canvas.mark_span(page, start as u8, end as u8);

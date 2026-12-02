@@ -90,6 +90,7 @@ fn active_slot_scan(target: u8) -> (u8, Option<&'static kernel::proc::Pcb>) {
     (count, None)
 }
 
+#[inline(never)]
 fn copy_cstr(dst: &mut [u8], src: &[u8]) {
     let n = src.len().min(dst.len().saturating_sub(1));
     unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), dst.as_mut_ptr(), n) };
@@ -646,6 +647,14 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
             if !path.starts_with("/apps/") {
                 return 1;
             }
+            #[cfg(feature = "krx_native")]
+            {
+                let caller = super::super::native_runner::active_pkg_path();
+                if !caller.is_empty() && caller != path {
+                    let nav = take_ipc_nav_slice();
+                    crate::orchestrator::push_krx_return(caller, nav);
+                }
+            }
             crate::orchestrator::sink_modal_keys();
             unsafe { (*core::ptr::addr_of_mut!(PENDING_LAUNCH)).set(path) };
             post_shortcut(crate::apps::Shortcut::LaunchPendingPkg);
@@ -685,15 +694,51 @@ pub unsafe fn op_proc_exec(a0: usize, a1: usize, a2: usize) -> usize {
     }
 }
 
+/// Dedicated handoff kind for 16 B caller `NavFrame` bookmarks (isolated from `HANDOFF_REQ`/`RES`).
+pub const HANDOFF_KIND_NAV: u8 = 0x4E; // 'N'
+
 #[unsafe(link_section = ".uninit")]
 static mut IPC_HANDOFF_BUF: core::mem::MaybeUninit<[u8; 192]> = core::mem::MaybeUninit::uninit();
 static mut IPC_HANDOFF_KIND: u8 = 0;
 static mut IPC_HANDOFF_LEN: u8 = 0;
 
+static mut IPC_NAV_BUF: [u8; 16] = [0; 16];
+static mut IPC_NAV_LEN: u8 = 0;
+
+pub fn take_ipc_nav_slice() -> &'static [u8] {
+    unsafe {
+        let n = (IPC_NAV_LEN as usize).min(16);
+        IPC_NAV_LEN = 0;
+        core::slice::from_raw_parts((*core::ptr::addr_of!(IPC_NAV_BUF)).as_ptr(), n)
+    }
+}
+
+pub fn restore_ipc_nav(nav: &[u8]) {
+    let n = nav.len().min(16);
+    unsafe {
+        let dst = (*core::ptr::addr_of_mut!(IPC_NAV_BUF)).as_mut_ptr();
+        core::ptr::copy_nonoverlapping(nav.as_ptr(), dst, n);
+        IPC_NAV_LEN = n as u8;
+    }
+}
+
 pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::ipc;
     match a0 as u8 {
         ipc::HANDOFF_PUT => {
+            let kind = (a0 >> 8) as u8;
+            if kind == HANDOFF_KIND_NAV {
+                let n = a2.min(16);
+                if n == 0 {
+                    unsafe { IPC_NAV_LEN = 0 };
+                    return 0;
+                }
+                let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
+                    return 1;
+                };
+                restore_ipc_nav(src);
+                return 0;
+            }
             let n = a2.min(192);
             if n == 0 {
                 unsafe {
@@ -708,13 +753,32 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
             unsafe {
                 let dst = (*core::ptr::addr_of_mut!(IPC_HANDOFF_BUF)).as_mut_ptr().cast::<u8>();
                 core::ptr::copy_nonoverlapping(src.as_ptr(), dst, n);
-                IPC_HANDOFF_KIND = (a0 >> 8) as u8;
+                IPC_HANDOFF_KIND = kind;
                 IPC_HANDOFF_LEN = n as u8;
             }
             0
         }
         ipc::HANDOFF_TAKE => {
             let want_kind = (a0 >> 8) as u8;
+            if want_kind == HANDOFF_KIND_NAV {
+                let cur_len = unsafe { IPC_NAV_LEN } as usize;
+                if cur_len == 0 {
+                    return 0;
+                }
+                if a1 == 0 {
+                    return cur_len;
+                }
+                let n = cur_len.min(a2);
+                let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
+                    return 0;
+                };
+                unsafe {
+                    let src = (*core::ptr::addr_of!(IPC_NAV_BUF)).as_ptr();
+                    core::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), n);
+                    IPC_NAV_LEN = 0;
+                }
+                return n;
+            }
             let cur_len = unsafe { IPC_HANDOFF_LEN } as usize;
             let cur_kind = unsafe { IPC_HANDOFF_KIND };
             if cur_len == 0 || (want_kind != 0 && cur_kind != want_kind) {

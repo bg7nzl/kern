@@ -334,37 +334,24 @@ impl Canvas {
                         core::ptr::write_bytes(span.as_mut_ptr(), fill, span.len());
                     }
                 } else if matches!(color, Color::Fill | Color::Clear | Color::Invert) {
-                    // 4-column word-wide fast path for Fill, Clear, and Invert across any mask.
-                    let (head, words, tail) = unsafe { span.align_to_mut::<u32>() };
-                    let mask_w = u32::from_le_bytes([mask; 4]);
-                    let apply_b = |b: &mut u8| match color {
-                        Color::Fill => *b |= mask,
-                        Color::Clear => *b &= not_mask,
-                        _ => *b ^= mask,
+                    // Unified branchless 4-column word-wide op: `x = (x & and_m) ^ xor_m`
+                    // Fill: (!m, m) -> x | m; Clear: (!m, 0) -> x & !m; Invert: (0xFF, m) -> x ^ m.
+                    let (and_b, xor_b) = match color {
+                        Color::Fill => (not_mask, mask),
+                        Color::Clear => (not_mask, 0),
+                        _ => (0xFF, mask),
                     };
+                    let and_w = u32::from_le_bytes([and_b; 4]);
+                    let xor_w = u32::from_le_bytes([xor_b; 4]);
+                    let (head, words, tail) = unsafe { span.align_to_mut::<u32>() };
                     for b in head {
-                        apply_b(b);
+                        *b = (*b & and_b) ^ xor_b;
                     }
-                    match color {
-                        Color::Fill => {
-                            for w in words {
-                                *w |= mask_w;
-                            }
-                        }
-                        Color::Clear => {
-                            let nmask_w = !mask_w;
-                            for w in words {
-                                *w &= nmask_w;
-                            }
-                        }
-                        _ => {
-                            for w in words {
-                                *w ^= mask_w;
-                            }
-                        }
+                    for w in words {
+                        *w = (*w & and_w) ^ xor_w;
                     }
                     for b in tail {
-                        apply_b(b);
+                        *b = (*b & and_b) ^ xor_b;
                     }
                 } else {
                     let (even, odd) = if color == Color::DarkGray {

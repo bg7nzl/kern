@@ -536,7 +536,11 @@ pub fn draw_bitmap_clipped_mode(
         if fast_mono {
             let page = py >> 3;
             let mask = 1u8 << (py & 7);
-            let not_mask = !mask;
+            let (and_m, xor_m) = match color {
+                Color::Fill => (!mask, mask),
+                Color::Clear => (!mask, 0),
+                _ => (0xFF, mask),
+            };
             let row_buf = unsafe { canvas.buffer.get_unchecked_mut(page) };
             let mut bit = base_bit + gx_start;
             let end_bit = base_bit + gx_end;
@@ -555,11 +559,7 @@ pub fn draw_bitmap_clipped_mode(
                     while bits != 0 && rem > 0 {
                         if (bits & 0x80) != 0 {
                             let cell = unsafe { row_buf.get_unchecked_mut(col) };
-                            match color {
-                                Color::Fill => *cell |= mask,
-                                Color::Clear => *cell &= not_mask,
-                                _ => *cell ^= mask,
-                            }
+                            *cell = (*cell & and_m) ^ xor_m;
                         }
                         bits <<= 1;
                         col += 1;
