@@ -14,25 +14,8 @@ use kern_sdk::{
 use shared::*;
 
 #[inline(never)]
-fn launch_mod(api: &KrxApiTable, _st: &mut SharedState, idx: u8) -> u32 {
-    const MOD_PATHS: &[u8] =
-        b"/apps/sysinfo.krx\0/apps/storage.mod\0/apps/calib.mod\0/apps/dfu.mod\0/apps/pkgman.mod\0";
-    let p = nth_packed_slice(MOD_PATHS, idx);
-    if !p.is_empty() && api.launch_pkg(p) {
-        return 0;
-    }
-    api.show_toast(b"Module Missing", 1200);
-    0
-}
-
-#[inline(never)]
-fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
+fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
     match act {
-        ACT_INSTALLED_APPS => {
-            st.saved_cat_sel = st.sel;
-            st.saved_cat_top = st.top_row;
-            launch_mod(api, st, 4)
-        }
         ACT_SHORTCUTS => {
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
@@ -42,11 +25,6 @@ fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
             chain_page(PAGE_BANDPLANS, CMD_BP_LOAD, 0)
-        }
-        ACT_SYS_INFO => {
-            st.saved_cat_sel = st.sel;
-            st.saved_cat_top = st.top_row;
-            launch_mod(api, st, 0)
         }
         ACT_SUB_SPLASH..=ACT_SUB_SYS_TWEAKS => {
             let idx = (act - ACT_SUB_SPLASH) as usize;
@@ -58,7 +36,7 @@ fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             st.sel = 0;
             st.top_row = 0;
             scroll_adjust(st, 0, c, false);
-            enter_view(api, st, VIEW_SUBMENU, nth_packed_slice(SUB_TITLES, idx as u8), 16);
+            enter_view(_api, st, VIEW_SUBMENU, nth_packed_slice(SUB_TITLES, idx as u8), 16);
             chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0)
         }
         ACT_RESET_SETTINGS => chain_page(PAGE_SYSTEM, CMD_SYS_REQ_RESET, 0),
@@ -71,7 +49,6 @@ fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SEC_PASSCODE => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_OPEN, 0),
         ACT_SEC_EXPOSE..=ACT_SEC_DIGITS => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TOGGLE, act - ACT_SEC_PASSCODE),
         ACT_SEC_MAX_TRIES => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TRIES_OPEN, 0),
-        ACT_SYS_STORAGE..=ACT_SYS_DFU => launch_mod(api, st, 1 + (act - ACT_SYS_STORAGE)),
         ACT_AUDIO_VOICE_PROMPT => chain_page(PAGE_DEVICE, CMD_DEV_VOICE_PROMPT_TOGGLE, 0),
         _ => 0,
     }
@@ -90,11 +67,12 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(8)) };
             st.slice_start = s;
             st.slice_count = c;
+            st.hook_count = 0;
             st.sel = 0;
             st.top_row = 0;
             scroll_adjust(st, 0, c, false);
             enter_view(api, st, VIEW_CATEGORY, nth_packed_slice(CAT_NAMES, st.cat_idx), 16);
-            chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0)
+            chain_page(PAGE_HOOKS, 0, 0)
         }
         VIEW_CATEGORY | VIEW_SUBMENU => {
             if st.editing != 0 {
@@ -119,6 +97,15 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                     0
                 }
                 KIND_CHOICE => chain_page(PAGE_CHOICES, CMD_CH_OPEN, 0),
+                KIND_HOOK => {
+                    let h = (st.sel_meta as usize).min(MAX_CAT_HOOKS - 1);
+                    st.saved_cat_sel = st.sel;
+                    st.saved_cat_top = st.top_row;
+                    if !st.hooks[h].invoke(api) {
+                        api.show_toast(b"Hook Failed", 1200);
+                    }
+                    0
+                }
                 _ => dispatch_action(api, st, st.sel_meta),
             }
         }
@@ -165,7 +152,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             st.slice_count = c;
             st.sel = st.saved_cat_sel;
             st.top_row = st.saved_cat_top;
-            scroll_adjust(st, st.sel, c, false);
+            scroll_adjust(st, st.sel, c + st.hook_count, false);
             enter_view(api, st, VIEW_CATEGORY, nth_packed_slice(CAT_NAMES, st.cat_idx), -16);
             chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 1)
         }

@@ -22,6 +22,7 @@ pub const PAGE_ASSETS: u8 = 7;
 pub const PAGE_DEVICE: u8 = 8;
 pub const PAGE_SYSTEM: u8 = 9;
 pub const PAGE_SUB_RENDER: u8 = 10;
+pub const PAGE_HOOKS: u8 = 11;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
@@ -41,12 +42,12 @@ pub const CAT_SLICES: [(u8, u8); 9] = [
     (0, 6),  // Display
     (6, 6),  // Audio
     (12, 5), // Buttons
-    (17, 4), // Battery
+    (17, 4), // Battery  (+ dynamic "settings.battery" hooks, e.g. Power Lab)
     (21, 5), // Device
-    (26, 6), // Apps
+    (26, 5), // Apps     (+ dynamic "settings.apps" hooks, e.g. Packages)
     (0, 0),  // Language (direct sheet)
-    (32, 7), // System
-    (39, 5), // Security
+    (31, 3), // System   (+ dynamic "settings.system" hooks, e.g. System Info/Storage/Calib/DFU)
+    (34, 5), // Security
 ];
 pub const SUB_SLICES: [(u8, u8); 7] = [
     (0, 3),  // Boot Splash
@@ -97,6 +98,9 @@ pub const KIND_TOGGLE: u8 = 0;
 pub const KIND_NUM: u8 = 1;
 pub const KIND_CHOICE: u8 = 2;
 pub const KIND_ACTION: u8 = 3;
+pub const KIND_HOOK: u8 = 4;
+
+pub const MAX_CAT_HOOKS: usize = 6;
 
 pub const CH_BL_TIME: u8 = 0;
 pub const CH_SHADING: u8 = 1;
@@ -316,6 +320,7 @@ pub struct SharedState {
     pub modal_res: u8,
     pub arg0: u8,
     pub pin_len: u8,
+    pub hook_count: u8,
     /// `[0]=Splash, [1]=Roger, [2]=Jingle, [3]=Lang, [4]=Model, [5]=Owner, [6]=Tag, [7]=RadioID`
     pub str_fields: [[u8; 12]; 8],
     pub sheet_title: [u8; 20],
@@ -324,6 +329,7 @@ pub struct SharedState {
     pub confirm_cancel: [u8; 8],
     pub fmt_buf: [u8; 20],
     pub pin_buf: [u8; 16],
+    pub hooks: [kern_sdk::KrxHookEntry; MAX_CAT_HOOKS],
     pub cache: ViewCache,
 }
 
@@ -379,6 +385,7 @@ impl SharedState {
             modal_res: 0,
             arg0: 0,
             pin_len: 0,
+            hook_count: 0,
             str_fields: [[0; 12]; 8],
             sheet_title: [0; 20],
             sheet_buf: [0; 140],
@@ -386,6 +393,7 @@ impl SharedState {
             confirm_cancel: [0; 8],
             fmt_buf: [0; 20],
             pin_buf: [0; 16],
+            hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
             cache: ViewCache { raw: [0; 164] },
         }
     }

@@ -32,7 +32,8 @@ static mut STATE: SharedState = SharedState::new();
 fn cur_count(st: &SharedState) -> u8 {
     match st.view {
         VIEW_HOME => st.visible_cats(),
-        VIEW_CATEGORY | VIEW_SUBMENU => st.slice_count,
+        VIEW_CATEGORY => st.slice_count + st.hook_count,
+        VIEW_SUBMENU => st.slice_count,
         VIEW_SHORTCUTS => 21,
         VIEW_BANDPLANS => st.bp_count,
         _ => 0,

@@ -28,6 +28,7 @@ blocks = [
     "page_device.rs",
     "page_system.rs",
     "page_sub_render.rs",
+    "page_hooks.rs",
 ]
 
 icon_8 = """

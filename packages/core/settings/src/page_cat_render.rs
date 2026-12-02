@@ -1,7 +1,8 @@
-//! P1 v2 Block 0 (`PAGE_CAT_RENDER`): 44-Item Top-Level Category Schema & Renderer (`<= 2,048 B`).
+//! P1 v2 Block 0 (`PAGE_CAT_RENDER`): Declarative Top-Level Category Schema & Renderer (`<= 2,048 B`).
 //!
-//! Each item packs `(prop_or_act, (kind << 6) | meta)` into 2 bytes with `label_idx == i`.
-//! Choice strings live in `st.cache.raw[0..160]` (hydrated once on entry by `PAGE_CHOICES`).
+//! Items are authored as strongly-typed `ItemSpec` structs and packed at compile time into
+//! relocation-free byte tables (`ITEMS` + `LABELS`), plus dynamically discovered `scope::HOOK`
+//! rows appended per category with zero hardcoded `/apps/*.mod` paths.
 #![no_std]
 #![no_main]
 
@@ -13,81 +14,123 @@ use shared::*;
 const UNIT_RAW: u8 = 0;
 const UNIT_PCT: u8 = 1;
 
-const fn tog(p: u8) -> [u8; 2] { [p, KIND_TOGGLE << 6] }
-const fn num(p: u8, u: u8) -> [u8; 2] { [p, (KIND_NUM << 6) | u] }
-const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
-const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
+struct ItemSpec {
+    label: &'static str,
+    prop_or_act: u8,
+    kind_meta: u8,
+}
 
-const ITEMS: [[u8; 2]; 44] = [
+impl ItemSpec {
+    const fn toggle(label: &'static str, p: u8) -> Self {
+        Self { label, prop_or_act: p, kind_meta: KIND_TOGGLE << 6 }
+    }
+    const fn number(label: &'static str, p: u8, unit: u8) -> Self {
+        Self { label, prop_or_act: p, kind_meta: (KIND_NUM << 6) | unit }
+    }
+    const fn choice(label: &'static str, p: u8, table: u8) -> Self {
+        Self { label, prop_or_act: p, kind_meta: (KIND_CHOICE << 6) | table }
+    }
+    const fn action(label: &'static str, act: u8) -> Self {
+        Self { label, prop_or_act: act, kind_meta: KIND_ACTION << 6 }
+    }
+}
+
+const SPECS: &[ItemSpec] = &[
     // Display (0..6)
-    chc(prop::BACKLIGHT_TIME, CH_BL_TIME),
-    num(prop::BACKLIGHT_MAX, UNIT_RAW),
-    num(prop::BACKLIGHT_MIN, UNIT_RAW),
-    num(prop::CONTRAST, UNIT_PCT),
-    act(ACT_SUB_SPLASH),
-    act(ACT_SUB_DISP_TWEAKS),
+    ItemSpec::choice("Backlight Time", prop::BACKLIGHT_TIME, CH_BL_TIME),
+    ItemSpec::number("Max Brightness", prop::BACKLIGHT_MAX, UNIT_RAW),
+    ItemSpec::number("Min Brightness", prop::BACKLIGHT_MIN, UNIT_RAW),
+    ItemSpec::number("Contrast", prop::CONTRAST, UNIT_PCT),
+    ItemSpec::action("Boot Splash", ACT_SUB_SPLASH),
+    ItemSpec::action("Tweaks", ACT_SUB_DISP_TWEAKS),
     // Audio (6..12)
-    num(prop::VOLUME, UNIT_RAW),
-    num(prop::BEEP_GAIN, UNIT_RAW),
-    chc(prop::KEY_BEEP, CH_KEY_BEEP),
-    act(ACT_ASSET_ROGER),
-    act(ACT_ASSET_JINGLE),
-    act(ACT_SUB_AUDIO_TWEAKS),
+    ItemSpec::number("AF Gain", prop::VOLUME, UNIT_RAW),
+    ItemSpec::number("Beep Volume", prop::BEEP_GAIN, UNIT_RAW),
+    ItemSpec::choice("Key Beep", prop::KEY_BEEP, CH_KEY_BEEP),
+    ItemSpec::action("Roger Beep", ACT_ASSET_ROGER),
+    ItemSpec::action("Boot Jingle", ACT_ASSET_JINGLE),
+    ItemSpec::action("Tweaks", ACT_SUB_AUDIO_TWEAKS),
     // Buttons (12..17)
-    act(ACT_SHORTCUTS),
-    chc(prop::PTT_MODE, CH_PTT_MODE),
-    chc(prop::AUTO_LOCK, CH_AUTO_LOCK),
-    chc(prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
-    act(ACT_SUB_BTN_TWEAKS),
-    // Battery (17..21)
-    chc(prop::BATTERY_TYPE, CH_BATT_K1),
-    chc(prop::BATTERY_FORMAT, CH_BATT_FMT),
-    chc(prop::AUTO_POWER_OFF, CH_AUTO_OFF),
-    act(ACT_SUB_BATT_TWEAKS),
+    ItemSpec::action("Shortcuts", ACT_SHORTCUTS),
+    ItemSpec::choice("PTT Mode", prop::PTT_MODE, CH_PTT_MODE),
+    ItemSpec::choice("Auto Lock", prop::AUTO_LOCK, CH_AUTO_LOCK),
+    ItemSpec::choice("Sticky F-Key", prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
+    ItemSpec::action("Tweaks", ACT_SUB_BTN_TWEAKS),
+    // Battery (17..21) — dynamically extended by `hook = "settings.battery"` (e.g. Power Lab)
+    ItemSpec::choice("Capacity", prop::BATTERY_TYPE, CH_BATT_K1),
+    ItemSpec::choice("Status Bar", prop::BATTERY_FORMAT, CH_BATT_FMT),
+    ItemSpec::choice("Deep Sleep", prop::AUTO_POWER_OFF, CH_AUTO_OFF),
+    ItemSpec::action("Tweaks", ACT_SUB_BATT_TWEAKS),
     // Device (21..26)
-    act(ACT_DEV_MODEL),
-    act(ACT_DEV_OWNER),
-    act(ACT_DEV_TAG),
-    act(ACT_DEV_RADIO_ID),
-    act(ACT_BANDPLANS),
-    // Apps (26..32)
-    act(ACT_INSTALLED_APPS),
-    chc(prop::LAUNCHER_STYLE, CH_LAUNCHER),
-    tog(prop::SHOW_NUMBERS),
-    tog(prop::SHOW_LABELS),
-    chc(prop::STARTUP_APP, CH_STARTUP),
-    act(ACT_SUB_RUNTIME),
-    // System (32..39)
-    act(ACT_SYS_INFO),
-    act(ACT_SYS_STORAGE),
-    act(ACT_SYS_CALIB),
-    act(ACT_SYS_DFU),
-    act(ACT_SUB_SYS_TWEAKS),
-    act(ACT_RESET_SETTINGS),
-    act(ACT_REBOOT_RADIO),
-    // Security (39..44)
-    act(ACT_SEC_PASSCODE),
-    act(ACT_SEC_EXPOSE),
-    act(ACT_SEC_DIGITS),
-    act(ACT_SEC_STEALTH),
-    act(ACT_SEC_MAX_TRIES),
+    ItemSpec::action("Model", ACT_DEV_MODEL),
+    ItemSpec::action("Owner", ACT_DEV_OWNER),
+    ItemSpec::action("Tag", ACT_DEV_TAG),
+    ItemSpec::action("Radio ID", ACT_DEV_RADIO_ID),
+    ItemSpec::action("Bandplans", ACT_BANDPLANS),
+    // Apps (26..31) — dynamically extended by `hook = "settings.apps"` (e.g. Packages)
+    ItemSpec::choice("Launcher Style", prop::LAUNCHER_STYLE, CH_LAUNCHER),
+    ItemSpec::toggle("Key Badges", prop::SHOW_NUMBERS),
+    ItemSpec::toggle("App Titles", prop::SHOW_LABELS),
+    ItemSpec::choice("Startup App", prop::STARTUP_APP, CH_STARTUP),
+    ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
+    // System (31..34) — dynamically extended by `hook = "settings.system"` (Info/Storage/Calib/DFU)
+    ItemSpec::action("Tweaks", ACT_SUB_SYS_TWEAKS),
+    ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
+    ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
+    // Security (34..39)
+    ItemSpec::action("Passcode", ACT_SEC_PASSCODE),
+    ItemSpec::action("Show Length", ACT_SEC_EXPOSE),
+    ItemSpec::action("Only Digits", ACT_SEC_DIGITS),
+    ItemSpec::action("Dimmed", ACT_SEC_STEALTH),
+    ItemSpec::action("Max Tries", ACT_SEC_MAX_TRIES),
 ];
 
-const LABELS: &[u8] = b"\
-Backlight Time\0Max Brightness\0Min Brightness\0Contrast\0Boot Splash\0Tweaks\0\
-AF Gain\0Beep Volume\0Key Beep\0Roger Beep\0Boot Jingle\0Tweaks\0\
-Shortcuts\0PTT Mode\0Auto Lock\0Sticky F-Key\0Tweaks\0\
-Capacity\0Status Bar\0Deep Sleep\0Tweaks\0\
-Model\0Owner\0Tag\0Radio ID\0Bandplans\0\
-Packages\0Launcher Style\0Key Badges\0App Titles\0Startup App\0Runtime\0\
-System Info\0Storage\0Calibration\0DFU Update\0Tweaks\0Reset Settings\0Restart Radio\0\
-Passcode\0Show Length\0Only Digits\0Dimmed\0Max Tries\0";
+const ITEM_COUNT: usize = SPECS.len();
+
+const ITEMS: [[u8; 2]; ITEM_COUNT] = {
+    let mut out = [[0u8; 2]; ITEM_COUNT];
+    let mut i = 0;
+    while i < ITEM_COUNT {
+        out[i] = [SPECS[i].prop_or_act, SPECS[i].kind_meta];
+        i += 1;
+    }
+    out
+};
+
+const LABELS_LEN: usize = {
+    let mut total = 0;
+    let mut i = 0;
+    while i < ITEM_COUNT {
+        total += SPECS[i].label.len() + 1;
+        i += 1;
+    }
+    total
+};
+
+const LABELS: [u8; LABELS_LEN] = {
+    let mut buf = [0u8; LABELS_LEN];
+    let mut pos = 0;
+    let mut i = 0;
+    while i < ITEM_COUNT {
+        let bytes = SPECS[i].label.as_bytes();
+        let mut j = 0;
+        while j < bytes.len() {
+            buf[pos] = bytes[j];
+            pos += 1;
+            j += 1;
+        }
+        buf[pos] = 0;
+        pos += 1;
+        i += 1;
+    }
+    buf
+};
 
 const NUM_BOUNDS: [[u8; 4]; 5] = {
     let mut out = [[0u8; 4]; 5];
     let mut k = 0usize;
     let mut i = 0usize;
-    while i < ITEMS.len() {
+    while i < ITEM_COUNT {
         let [pid, km] = ITEMS[i];
         if (km >> 6) == KIND_NUM {
             let Some((min, max, step)) = prop::lookup_bounds(pid) else {
@@ -130,7 +173,13 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
     if cmd as u8 == CMD_CAT_LOAD_SEL {
-        let gidx = ((st.slice_start as usize) + (st.arg0 as usize)).min(ITEMS.len() - 1);
+        if st.arg0 >= st.slice_count {
+            st.sel_kind = KIND_HOOK;
+            st.sel_prop = 0;
+            st.sel_meta = st.arg0 - st.slice_count;
+            return 0;
+        }
+        let gidx = ((st.slice_start as usize) + (st.arg0 as usize)).min(ITEM_COUNT - 1);
         let [p_or_a, km] = unsafe { *ITEMS.get_unchecked(gidx) };
         let kind = km >> 6;
         let meta = km & 0x3F;
@@ -146,13 +195,15 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             st.choice_prop = p_or_a;
             st.choice_meta = meta;
             st.sheet_tlen =
-                copy_bytes(&mut st.sheet_title, 0, nth_packed_slice(LABELS, gidx as u8)) as u8;
+                copy_bytes(&mut st.sheet_title, 0, nth_packed_slice(&LABELS, gidx as u8)) as u8;
         }
         return 0;
     }
 
     let start = st.slice_start;
     let count = st.slice_count;
+    let hcount = st.hook_count;
+    let total = count + hcount;
     let sel = st.sel;
     let sy = st.cur_y;
     let anim = st.anim_tick;
@@ -161,12 +212,30 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     let mut ch_ord = 0u8;
     let mut idx = 0u8;
-    while idx < count {
-        let gidx = ((start as usize) + (idx as usize)).min(ITEMS.len() - 1);
+    while idx < total {
+        let y = ROW_START_Y + (idx as i16) * ROW_STEP_Y - sy;
+        if idx >= count {
+            if y > -ROW_STEP_Y && y < 64 {
+                let h = (idx - count) as usize;
+                let hook = unsafe { st.hooks.get_unchecked(h) };
+                let is_sel = idx == sel;
+                let flags = u8::from(is_sel) | if is_sel { FLAG_CHEVRON } else { 0 };
+                draw_row(
+                    api,
+                    y,
+                    hook.label_bytes(),
+                    b"",
+                    ((flags as u16) << 8),
+                    anim,
+                );
+            }
+            idx += 1;
+            continue;
+        }
+        let gidx = ((start as usize) + (idx as usize)).min(ITEM_COUNT - 1);
         let [p_or_a, km] = unsafe { *ITEMS.get_unchecked(gidx) };
         let kind = km >> 6;
         let meta = km & 0x3F;
-        let y = ROW_START_Y + (idx as i16) * ROW_STEP_Y - sy;
         if y > -ROW_STEP_Y && y < 64 {
             let is_sel = idx == sel;
             let mut flags = u8::from(is_sel);
@@ -189,7 +258,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     | if (sec & (1u32 << (p_or_a - ACT_SEC_PASSCODE))) != 0 { FLAG_TOGGLE_ON } else { 0 };
                 b""
             } else {
-                if is_sel && (p_or_a <= ACT_SUB_SYS_TWEAKS || (p_or_a >= ACT_SYS_STORAGE && p_or_a <= ACT_SYS_DFU)) {
+                if is_sel && p_or_a <= ACT_SUB_SYS_TWEAKS {
                     flags |= FLAG_CHEVRON;
                 }
                 if p_or_a >= ACT_ASSET_SPLASH && p_or_a <= ACT_DEV_RADIO_ID {
@@ -202,7 +271,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     b""
                 }
             };
-            draw_row(api, y, nth_packed_slice(LABELS, gidx as u8), vstr, (flags as u16) << 8, anim);
+            draw_row(api, y, nth_packed_slice(&LABELS, gidx as u8), vstr, (flags as u16) << 8, anim);
         }
         if kind == KIND_CHOICE {
             ch_ord += 1;
