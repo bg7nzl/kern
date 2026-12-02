@@ -679,9 +679,45 @@ pub unsafe fn op_proc_exec(a0: usize, a1: usize, a2: usize) -> usize {
     }
 }
 
+#[unsafe(link_section = ".uninit")]
+static mut IPC_HANDOFF_BUF: core::mem::MaybeUninit<[u8; 192]> = core::mem::MaybeUninit::uninit();
+static mut IPC_HANDOFF_KIND: u8 = 0;
+static mut IPC_HANDOFF_LEN: u8 = 0;
+
 pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::ipc;
     match a0 as u8 {
+        ipc::HANDOFF_PUT => {
+            let n = a2.min(192);
+            let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
+                return 1;
+            };
+            unsafe {
+                let dst = (*core::ptr::addr_of_mut!(IPC_HANDOFF_BUF)).as_mut_ptr().cast::<u8>();
+                core::ptr::copy_nonoverlapping(src.as_ptr(), dst, n);
+                IPC_HANDOFF_KIND = (a0 >> 8) as u8;
+                IPC_HANDOFF_LEN = n as u8;
+            }
+            0
+        }
+        ipc::HANDOFF_TAKE => {
+            let want_kind = (a0 >> 8) as u8;
+            let cur_len = unsafe { IPC_HANDOFF_LEN } as usize;
+            let cur_kind = unsafe { IPC_HANDOFF_KIND };
+            if cur_len == 0 || (want_kind != 0 && cur_kind != want_kind) {
+                return 0;
+            }
+            let n = cur_len.min(a2);
+            let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
+                return 0;
+            };
+            unsafe {
+                let src = (*core::ptr::addr_of!(IPC_HANDOFF_BUF)).as_ptr().cast::<u8>();
+                core::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), n);
+                IPC_HANDOFF_LEN = 0;
+            }
+            n
+        }
         ipc::SEND => {
             let Some(m) = (unsafe { ptr_ref(a1 as *const KrxIpcMessage) }) else {
                 return 1;

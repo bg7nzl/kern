@@ -1020,6 +1020,20 @@ impl KrxApiTable {
         ) == 0
     }
 
+    /// Stage up to `192 B` in the volatile SRAM inter-app handoff mailbox (0 flash wear).
+    #[inline(always)]
+    pub fn ipc_handoff_put(&self, kind: u8, data: &[u8]) -> bool {
+        let a0 = (crate::sub::ipc::HANDOFF_PUT as usize) | ((kind as usize) << 8);
+        self.call_op(Op::Ipc, a0, data.as_ptr() as usize, data.len()) == 0
+    }
+
+    /// Atomically consume a staged volatile SRAM handoff payload matching `expected_kind` (`0` = any).
+    #[inline(always)]
+    pub fn ipc_handoff_take(&self, expected_kind: u8, dst: &mut [u8]) -> usize {
+        let a0 = (crate::sub::ipc::HANDOFF_TAKE as usize) | ((expected_kind as usize) << 8);
+        self.call_op(Op::Ipc, a0, dst.as_mut_ptr() as usize, dst.len())
+    }
+
     pub fn ipc_reply(&self, req_msg: &KrxIpcMessage, payload: &[u8]) -> bool {
         let rep = req_msg.reply_to(payload, false);
         self.ipc_send(&rep)

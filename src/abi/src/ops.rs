@@ -380,9 +380,11 @@ abi_sub! {
         CALL_VFP    = 4,
     }
     ipc {
-        SEND       = 0,
-        RECV       = 1,
-        CALL       = 2,
+        SEND         = 0,
+        RECV         = 1,
+        CALL         = 2,
+        HANDOFF_PUT  = 3,
+        HANDOFF_TAKE = 4,
     }
     wake {
         TICK         = 1,

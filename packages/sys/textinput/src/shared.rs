@@ -2,12 +2,16 @@
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{
-    byte_at, call_paged, copy_bytes, fill_bytes, set_byte, set_status_title as set_title, subslice,
+    byte_at, call_paged, copy_bytes, draw_key_badge, draw_key_badge_box, draw_key_badge_right,
+    fill_bytes, set_byte, set_status_title as set_title, subslice,
 };
 
 pub const PAGE_RENDER: u8 = 0;
 pub const PAGE_DICT: u8 = 1;
 pub const PAGE_GUIDE: u8 = 2;
+
+pub const MODAL_TOOLS: u8 = 1;
+pub const MODAL_PRESETS: u8 = 2;
 
 pub const MODE_ABC_TITLE: u8 = 0; // Abc
 pub const MODE_UPPER: u8 = 1;     // ABC
@@ -27,20 +31,18 @@ pub struct TextState {
     pub sel_anchor: u8, // 0xFF = no active selection
     pub mode: u8,
     pub multiline: u8,
-    pub preset_open: u8,
-    pub preset_sel: u8,
     pub show_grid: u8,
     pub exit_pressed: u8,
     pub req_tag: u8,
     pub req_flags: u8,
     pub ret_len: u8,
-    pub scroll_row: u8,
+    pub pick_idx: u8,
     pub tap_key: u8,     // 0 = idle, 1..=10 = digit key 0..9 + 1
     pub tap_idx: u8,
     pub blink_ticks: u8,
     pub sug_word_start: u8,
     pub sug_len: u8,
-    pub _pad: [u8; 3],
+    pub _pad: [u8; 1],
     pub sug_buf: [u8; 16],
     pub title: [u8; 16],
     pub ret_path: [u8; 32],
@@ -58,20 +60,18 @@ impl TextState {
             sel_anchor: 0xFF,
             mode: MODE_ABC_TITLE,
             multiline: 1,
-            preset_open: 0,
-            preset_sel: 0,
             show_grid: 0,
             exit_pressed: 0,
             req_tag: 0,
             req_flags: 0,
             ret_len: 0,
-            scroll_row: 0,
+            pick_idx: 0,
             tap_key: 0,
             tap_idx: 0,
             blink_ticks: 0,
             sug_word_start: 0,
             sug_len: 0,
-            _pad: [0; 3],
+            _pad: [0; 1],
             sug_buf: [0; 16],
             title: [0; 16],
             ret_path: [0; 32],

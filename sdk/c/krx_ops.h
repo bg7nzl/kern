@@ -97,6 +97,8 @@
 #define SUB_IPC_SEND               0u
 #define SUB_IPC_RECV               1u
 #define SUB_IPC_CALL               2u
+#define SUB_IPC_HANDOFF_PUT        3u
+#define SUB_IPC_HANDOFF_TAKE       4u
 
 /* wake */
 #define SUB_WAKE_TICK              1u

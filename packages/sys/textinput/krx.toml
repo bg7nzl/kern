@@ -11,8 +11,6 @@ caps = [
     "DISPLAY_DIRECT",
     "KEYPAD",
     "PREFERENCES",
-    "STORAGE_READ",
-    "STORAGE_WRITE",
 ]
 root = "main.rs"
 blocks = [

@@ -10,20 +10,9 @@ mod shared;
 
 use kern_sdk::textinput::FLAG_DIGITS_ONLY;
 use kern_sdk::{
-    ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable, krx_entry,
-    nth_packed_slice,
+    ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, KrxApiTable, krx_entry, nth_packed_slice,
 };
 use shared::*;
-
-/// Draw a crisp rounded inverted keycap badge (`[key] label`), matching `gfx::elements::draw_key_badge`.
-#[inline(never)]
-fn draw_key_badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], label: &[u8]) {
-    let kw = (key.len() as i16) * 4 + 3;
-    api.fill_rect(x, y, kw as u8, 8, COLOR_FILL);
-    api.clear_corners(x, y, kw as u8, 8);
-    api.draw_text(x + 2, y + 6, key, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
-    api.draw_text(x + kw + 2, y + 6, label, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-}
 
 #[inline(never)]
 fn draw_text_body(api: &KrxApiTable, st: &TextState) {
@@ -144,7 +133,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     draw_text_body(api, st);
 
-    // Bottom key badges (y = 55, zero separator line — exact resident TextPromptView cadence)
+    // Bottom key badges (y = 55, 7px tall, exact standard Kern UI badge geometry)
     let by = if st.show_grid != 0 { 56i16 } else { 55i16 };
     if (st.req_flags & FLAG_DIGITS_ONLY) == 0 {
         let star_hint = nth_packed_slice(b"123\0123\0123\0Sym\0Abc\0", st.mode.min(4));
@@ -156,8 +145,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         b"Back\0Del\0Clr\0",
         if st.sel_anchor != 0xFF { 2 } else if st.len > 0 { 1 } else { 0 },
     );
-    let ex = 126 - 19 - (exit_lbl.len() as i16) * 4 - 2;
-    draw_key_badge(api, ex, by, b"EXIT", exit_lbl);
+    draw_key_badge_right(api, 126, by, b"EXIT", exit_lbl);
     0
 }
 

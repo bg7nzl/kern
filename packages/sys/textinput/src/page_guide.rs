@@ -35,12 +35,10 @@ fn push_u8_dec(buf: &mut [u8], mut pos: usize, mut v: u8) -> usize {
 #[inline(never)]
 fn draw_top_meta(api: &KrxApiTable, st: &TextState) {
     let digits_only = (st.req_flags & FLAG_DIGITS_ONLY) != 0;
-    let y = 16i16;
+    let y = 15i16; // Exact baseline of a 7px badge at y = 10 (1px top + 5px glyph + 1px bottom)
 
     if st.sel_anchor != 0xFF {
-        api.fill_rect(2, 10, 17, 7, COLOR_FILL);
-        api.clear_corners(2, 10, 17, 7);
-        api.draw_text(4, y, b"SEL", FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
+        let _ = draw_key_badge_box(api, 2, 10, b"SEL");
     } else if !digits_only {
         let mstr = nth_packed_slice(b"Abc\0ABC\0abc\0123\0Sym\0", st.mode.min(4));
         api.draw_text(3, y, mstr, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
@@ -57,18 +55,15 @@ fn draw_top_meta(api: &KrxApiTable, st: &TextState) {
             if ch == b' ' { ch = b'_'; } else if ch == b'\n' { ch = b'~'; }
             if st.mode == MODE_UPPER && ch >= b'a' && ch <= b'z' { ch -= 32; }
             if active {
-                api.fill_rect(cx - 1, 10, 6, 8, COLOR_FILL);
+                api.fill_rect(cx - 1, 10, 6, 7, COLOR_FILL);
             }
             let ca = [ch];
             api.draw_text(cx, y, &ca, FONT_TOMTHUMB, if active { COLOR_CLEAR } else { COLOR_FILL }, ALIGN_LEFT);
             cx += 7;
             ci += 1;
         }
-    } else if st.sug_len > 0 && (st.sug_len as i16) * 4 <= 66 {
-        api.fill_rect(24, 10, 11, 7, COLOR_FILL);
-        api.clear_corners(24, 10, 11, 7);
-        api.draw_text(26, y, b"S2", FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
-        api.draw_text(37, y, subslice(&st.sug_buf, 0, st.sug_len as usize), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    } else if st.sug_len > 0 && (st.sug_len as i16) * 4 <= 62 {
+        draw_key_badge(api, 24, 10, b"S2", subslice(&st.sug_buf, 0, st.sug_len as usize));
     }
 
     let mut cbuf = [0u8; 10];

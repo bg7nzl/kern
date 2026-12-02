@@ -160,3 +160,43 @@ pub fn call_paged<S>(api: &KrxApiTable, page_id: u8, st: &mut S, cmd: u8) -> u32
         unsafe { core::mem::transmute(addr) };
     unsafe { f(cmd as u32, api, st as *mut S) }
 }
+
+/// Standard Kern UI 7px inverted keycap box (`gfx::elements::draw_key_badge_box` geometry).
+///
+/// Exact 1px top/bottom margin around 5px `FONT_TOMTHUMB` glyphs (`baseline = y + 5`),
+/// `box_w = measure_text(key, FONT_TOMTHUMB) + 4`, square corners. Returns `box_w`.
+#[inline]
+pub fn draw_key_badge_box(api: &KrxApiTable, x: i16, y: i16, key: &[u8]) -> i16 {
+    let kw = api.measure_text(key, crate::FONT_TOMTHUMB) + 4;
+    api.fill_rect(x, y, kw as u8, 7, crate::COLOR_FILL);
+    api.draw_text(x + 2, y + 5, key, crate::FONT_TOMTHUMB, crate::COLOR_CLEAR, crate::ALIGN_LEFT);
+    kw
+}
+
+/// Standard Kern UI keycap badge with right-hand label (`gfx::elements::draw_key_badge`).
+#[inline]
+pub fn draw_key_badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], label: &[u8]) {
+    let kw = draw_key_badge_box(api, x, y, key);
+    if !label.is_empty() {
+        api.draw_text(
+            x + kw + 2,
+            y + 5,
+            label,
+            crate::FONT_TOMTHUMB,
+            crate::COLOR_FILL,
+            crate::ALIGN_LEFT,
+        );
+    }
+}
+
+/// Standard Kern UI right-aligned keycap badge (`gfx::elements::draw_key_badge_right`).
+#[inline]
+pub fn draw_key_badge_right(api: &KrxApiTable, right_x: i16, y: i16, key: &[u8], label: &[u8]) {
+    let kw = api.measure_text(key, crate::FONT_TOMTHUMB) + 4;
+    let lw = if label.is_empty() {
+        0
+    } else {
+        api.measure_text(label, crate::FONT_TOMTHUMB) + 2
+    };
+    draw_key_badge(api, right_x - kw - lw, y, key, label);
+}

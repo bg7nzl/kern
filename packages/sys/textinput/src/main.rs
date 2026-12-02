@@ -8,10 +8,11 @@
 
 mod shared;
 
-use kern_sdk::textinput::{FLAG_DIGITS_ONLY, RES_PATH};
+use kern_sdk::textinput::{FLAG_DIGITS_ONLY, HANDOFF_RES};
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_SHEET_SELECTED, key,
+    krx_entry, prop,
 };
 use shared::*;
 
@@ -118,7 +119,7 @@ fn finish_session(api: &KrxApiTable, st: &mut TextState, confirmed: bool) -> u32
     if n > 0 {
         let _ = copy_bytes(&mut st.io_scratch, 3, subslice(&st.buf, 0, n));
     }
-    let _ = api.write_file(RES_PATH, subslice(&st.io_scratch, 0, 3 + n));
+    let _ = api.ipc_handoff_put(HANDOFF_RES, subslice(&st.io_scratch, 0, 3 + n));
     if st.ret_len > 0 {
         let _ = api.launch_pkg_arg(subslice(&st.ret_path, 0, st.ret_len as usize), 0);
         return 1;
@@ -202,13 +203,33 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
         }
         KRX_EV_ENCODER => {
             let dir = if (ev.payload as i32) < 0 { -1i8 } else { 1i8 };
-            if st.preset_open != 0 {
-                st.preset_sel = ((st.preset_sel as i8 + dir + 8) % 8) as u8;
-            } else {
-                commit_tap(st);
-                let next = (st.cursor as i16 + dir as i16).clamp(0, st.len as i16) as u8;
-                st.cursor = next;
-                let _ = call_paged(api, PAGE_DICT, st, 0);
+            commit_tap(st);
+            let next = (st.cursor as i16 + dir as i16).clamp(0, st.len as i16) as u8;
+            st.cursor = next;
+            let _ = call_paged(api, PAGE_DICT, st, 0);
+            1
+        }
+        KRX_EV_MODAL => {
+            if ev.flags != MODAL_RESULT_SHEET_SELECTED {
+                return 1;
+            }
+            let pick = ev.payload as u8;
+            if ev.key == MODAL_PRESETS {
+                st.pick_idx = pick;
+                let _ = call_paged(api, PAGE_DICT, st, 1);
+            } else if ev.key == MODAL_TOOLS {
+                match pick {
+                    0 => { let _ = call_paged(api, PAGE_DICT, st, 4); }
+                    1 => st.show_grid = u8::from(st.show_grid == 0),
+                    2 => st.sel_anchor = if st.sel_anchor == 0xFF { st.cursor } else { 0xFF },
+                    3 if st.multiline != 0 => insert_char(st, b'\n'),
+                    _ => {
+                        st.len = 0;
+                        st.cursor = 0;
+                        st.sel_anchor = 0xFF;
+                        st.sug_len = 0;
+                    }
+                }
             }
             1
         }
@@ -222,7 +243,6 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
                     }
                     key::SIDE1 if !digits_only => {
                         commit_tap(st);
-                        st.preset_open = 0;
                         st.show_grid = u8::from(st.show_grid == 0);
                         return 1;
                     }
@@ -231,7 +251,6 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
                         if let Some(d) = key_to_digit(ev.key)
                             && !digits_only
                             && st.mode != MODE_DIGITS
-                            && st.preset_open == 0
                         {
                             if st.tap_key == d + 1 && st.cursor > 0 {
                                 backspace(st);
@@ -249,10 +268,6 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
             if ev.payload == key::STATE_RELEASED {
                 if ev.key == key::EXIT && st.exit_pressed != 0 {
                     st.exit_pressed = 0;
-                    if st.preset_open != 0 {
-                        st.preset_open = 0;
-                        return 1;
-                    }
                     // Short EXIT while cycling T9 -> confirm active char immediately!
                     if st.tap_key > 0 {
                         commit_tap(st);
@@ -275,24 +290,6 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
 
             if k == key::EXIT {
                 st.exit_pressed = 1;
-                return 1;
-            }
-
-            if st.preset_open != 0 {
-                match k {
-                    key::UP | key::KEY2 => {
-                        let d = if k == key::UP && flip { 1i8 } else { -1i8 };
-                        st.preset_sel = ((st.preset_sel as i8 + d + 8) % 8) as u8;
-                    }
-                    key::DOWN | key::KEY8 => {
-                        let d = if k == key::DOWN && flip { -1i8 } else { 1i8 };
-                        st.preset_sel = ((st.preset_sel as i8 + d + 8) % 8) as u8;
-                    }
-                    key::MENU | key::KEY5 => {
-                        let _ = call_paged(api, PAGE_DICT, st, 1);
-                    }
-                    _ => {}
-                }
                 return 1;
             }
 
@@ -337,8 +334,7 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
                 }
                 key::SIDE1 if !digits_only => {
                     commit_tap(st);
-                    st.preset_open = 1;
-                    st.preset_sel = 0;
+                    let _ = call_paged(api, PAGE_DICT, st, 3);
                     1
                 }
                 key::SIDE2 => {
@@ -385,12 +381,8 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         }
         KRX_OP_RENDER => {
             api.clear();
-            if st.preset_open != 0 {
-                let _ = call_paged(api, PAGE_DICT, st, 3);
-            } else {
-                let _ = call_paged(api, PAGE_RENDER, st, 0);
-                let _ = call_paged(api, PAGE_GUIDE, st, 1);
-            }
+            let _ = call_paged(api, PAGE_RENDER, st, 0);
+            let _ = call_paged(api, PAGE_GUIDE, st, 1);
             1
         }
         KRX_OP_EXIT => 1,
