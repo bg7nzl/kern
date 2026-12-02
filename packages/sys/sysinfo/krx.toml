@@ -4,13 +4,14 @@ author = "KERN-SYS"
 type = "module"
 profile = "p1"
 page_size = 2048
+cache_blocks = 0
+root_max = 3072
 icon = "APP_ABOUT"
-caps = ["DISPLAY_DIRECT", "REAL_TIME_CLOCK", "POWER_MANAGE", "KEYPAD", "SERVICE_REGISTRY"]
-root = "sysinfo.c"
+caps = ["DISPLAY_DIRECT", "KEYPAD", "POWER_MANAGE", "TASK_CONTROL"]
+root = "main.rs"
 blocks = [
-    "leaf1.c",
-    "leaf2.c",
-    "leaf3.c",
+    "page_top.rs",
+    "page_bottom.rs",
 ]
 
 # Placement in Settings -> System.
