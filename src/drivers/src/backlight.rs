@@ -22,6 +22,24 @@ fn current_rgb_mask() -> u8 {
     }
 }
 
+/// Active RGB PWM backlight channels `(R, G, B)` for RigWire telemetry (`[0, 0, 0]` on monochrome targets).
+#[inline(always)]
+pub fn current_rgb_bytes() -> [u8; 3] {
+    #[cfg(feature = "rgb_backlight")]
+    {
+        let m = RGB_CHANNEL_MASK.load(Ordering::Relaxed);
+        [
+            if (m & 1) != 0 { 255 } else { 0 },
+            if (m & 2) != 0 { 255 } else { 0 },
+            if (m & 4) != 0 { 255 } else { 0 },
+        ]
+    }
+    #[cfg(not(feature = "rgb_backlight"))]
+    {
+        [0, 0, 0]
+    }
+}
+
 /// SysTick 20 kHz Delta-Sigma Rate Multiplier Software PWM Tick (called inside 50 µs SysTick interrupt handler)
 #[inline(always)]
 pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {

@@ -213,7 +213,8 @@ def _draw_lcd_bezel(
         cr.set_line_width(2.2)
         cr.stroke()
 
-    return (lz_x + 6, lz_y + 6, lz_w - 12, lz_h - 12)
+    # Balanced glossy black bezel margins matching studio UV-K5 / UV-K6 / UV-5R Plus hardware
+    return (lz_x + 10, lz_y + 9, lz_w - 20, lz_h - 20)
 
 
 # =============================================================================
@@ -505,12 +506,12 @@ def build_k5_black(
     bx, by, bw, bh = 31.0, 62.0, W - 47.0, H - 76.0
     rend._body_bx = bx
     rend._side_specs = [
-        ("ptt", 10.0, by + 62.0, 24.0, 120.0, True, 0),
-        ("side1", 12.0, by + 194.0, 22.0, 36.0, False, 1),
-        ("side2", 12.0, by + 238.0, 22.0, 36.0, False, 2),
+        ("ptt", bx - 7.0, by + 62.0, 10.5, 116.0, True, 0),
+        ("side1", bx - 5.5, by + 190.0, 9.0, 34.0, False, 0),
+        ("side2", bx - 5.5, by + 234.0, 9.0, 34.0, False, 0),
     ]
     for kn, sx, sy, sw, sh, _p, _d in rend._side_specs:
-        rend.hitboxes[kn] = (sx - 3.0, sy, sw + 4.0, sh)
+        rend.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
     round_rect(back_cr, bx + 4, by + 11, bw, bh, 20.0)
     back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
@@ -586,7 +587,7 @@ def build_k5_black(
 
     # Proper 1.50:1 Ice White ST7565 LCD
     lz_w = 216
-    lz_h = int(round(lz_w / 1.58))  # 148px -> inner 204x136 (1.50:1)
+    lz_h = int(round(lz_w / 1.38))  # 148px -> inner 204x136 (1.50:1)
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 46)
     rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=8.0, chamfer=5.0, glow_alpha=0.16)
@@ -691,12 +692,12 @@ def build_k5_99(
     bx, by, bw, bh = 31.0, 62.0, W - 47.0, H - 76.0
     rend._body_bx = bx
     rend._side_specs = [
-        ("ptt", 10.0, by + 62.0, 24.0, 118.0, True, 0),
-        ("side1", 12.0, by + 192.0, 22.0, 36.0, False, 1),
-        ("side2", 12.0, by + 236.0, 22.0, 36.0, False, 2),
+        ("ptt", bx - 7.0, by + 62.0, 10.5, 114.0, True, 0),
+        ("side1", bx - 5.5, by + 188.0, 9.0, 34.0, False, 0),
+        ("side2", bx - 5.5, by + 232.0, 9.0, 34.0, False, 0),
     ]
     for kn, sx, sy, sw, sh, _p, _d in rend._side_specs:
-        rend.hitboxes[kn] = (sx - 3.0, sy, sw + 4.0, sh)
+        rend.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
     # Stepped lower-skirt shadow
     arm_h = 316.0
@@ -776,7 +777,7 @@ def build_k5_99(
 
     # Proper 1.50:1 amber ST7565 LCD
     lz_w = 216
-    lz_h = int(round(lz_w / 1.58))  # 148px -> inner 204x136
+    lz_h = int(round(lz_w / 1.38))  # 148px -> inner 204x136
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 20)
     rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=5.0, glow_alpha=0.22)
@@ -862,12 +863,12 @@ def build_uv5r_plus(
     bx, by, bw, bh = 31.0, 60.0, W - 47.0, H - 72.0
     rend._body_bx = bx
     rend._side_specs = [
-        ("ptt", 10.0, by + 62.0, 24.0, 114.0, True, 0),
-        ("side1", 12.0, by + 188.0, 22.0, 35.0, False, 1),
-        ("side2", 12.0, by + 232.0, 22.0, 35.0, False, 2),
+        ("ptt", bx - 7.0, by + 62.0, 10.5, 110.0, True, 0),
+        ("side1", bx - 5.5, by + 184.0, 9.0, 33.0, False, 0),
+        ("side2", bx - 5.5, by + 228.0, 9.0, 33.0, False, 0),
     ]
     for kn, sx, sy, sw, sh, _p, _d in rend._side_specs:
-        rend.hitboxes[kn] = (sx - 3.0, sy, sw + 4.0, sh)
+        rend.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
     skirt_in = 7.0
     split_y = by + 314.0
@@ -923,7 +924,7 @@ def build_uv5r_plus(
 
     # Proper 1.49:1 Cobalt-blue ST7565 LCD
     lz_w = 218
-    lz_h = int(round(lz_w / 1.58))  # 149px -> inner 206x137
+    lz_h = int(round(lz_w / 1.38))  # 149px -> inner 206x137
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 24)
     rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=4.5, glow_alpha=0.26)

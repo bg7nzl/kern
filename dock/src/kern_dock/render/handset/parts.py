@@ -751,6 +751,102 @@ def draw_k10_keycap(
             draw_pango_text(cr, sub1, sx, iy + ih * 0.50, font_desc="Adwaita Sans Bold 6.4", rgba=sub_ink, halign="left", valign="center")
 
 
+def draw_k10_quick_key(
+    cr: Any,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    kind: str,
+    *,
+    press_t: float = 0.0,
+    hover_t: float = 0.0,
+    accent: tuple[float, float, float] = (0.17, 0.64, 0.96),
+) -> None:
+    """
+    Interactive UV-K10 Pro upper quick-bar button (`A/B`, `V/M`, `Band`):
+      • Authentic outer-end radius (6.5px on left of A/B and right of Band, 2.0px interior)
+      • Full hover lift, tactile press depression, and accent rim glow
+    """
+    import cairo
+
+    p = clamp1(press_t)
+    hv = clamp1(hover_t)
+    r_l = 6.5 if kind == "k10-ab" else 2.0
+    r_r = 6.5 if kind == "k10-band" else 2.0
+
+    def _qpath(qx: float, qy: float, qw: float, qh: float, rl: float, rr: float) -> None:
+        cr.new_sub_path()
+        cr.move_to(qx + rl, qy)
+        cr.line_to(qx + qw - rr, qy)
+        cr.arc(qx + qw - rr, qy + rr, rr, -math.pi * 0.5, 0.0)
+        cr.line_to(qx + qw, qy + qh - rr)
+        cr.arc(qx + qw - rr, qy + qh - rr, rr, 0.0, math.pi * 0.5)
+        cr.line_to(qx + rl, qy + qh)
+        cr.arc(qx + rl, qy + qh - rl, rl, math.pi * 0.5, math.pi)
+        cr.line_to(qx, qy + rl)
+        cr.arc(qx + rl, qy + rl, rl, math.pi, math.pi * 1.5)
+        cr.close_path()
+
+    # Dark recess pocket
+    _qpath(x - 0.5, y - 0.5, w + 1.0, h + 1.0, r_l + 0.5, r_r + 0.5)
+    cr.set_source_rgb(0.022, 0.025, 0.032)
+    cr.fill()
+
+    if p > 0.02:
+        _qpath(x - 1.0, y - 1.0, w + 2.0, h + 2.0, r_l + 1.0, r_r + 1.0)
+        cr.set_source_rgba(accent[0], accent[1], accent[2], 0.44 * p)
+        cr.fill()
+
+    dy = 1.2 * p
+    qx = x + 0.2 * p
+    qy = y + dy - 0.2 * (1.0 - p)
+    qw = w - 0.4 * p
+    qh = h - 0.2 * p
+
+    _qpath(qx, qy, qw, qh, r_l, r_r)
+    t_v = 0.23 + 0.06 * hv - 0.07 * p
+    m_v = 0.14 + 0.04 * hv - 0.04 * p
+    b_v = 0.08 + 0.025 * hv - 0.02 * p
+    pq = cairo.LinearGradient(qx, qy, qx, qy + qh)
+    pq.add_color_stop_rgb(0.00, t_v, t_v + 0.01, t_v + 0.035)
+    pq.add_color_stop_rgb(0.30, m_v, m_v + 0.01, m_v + 0.03)
+    pq.add_color_stop_rgb(1.00, b_v, b_v + 0.008, b_v + 0.02)
+    cr.set_source(pq)
+    cr.fill_preserve()
+
+    if p > 0.02:
+        cr.set_source_rgba(accent[0], accent[1], accent[2], 0.95 * p)
+        cr.set_line_width(1.2)
+    else:
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16 + 0.12 * hv)
+        cr.set_line_width(0.75)
+    cr.stroke()
+
+    if kind == "k10-ab":
+        # Authentic UV-K10 Pro split badge: LEFT half DARK with WHITE 'A', RIGHT half WHITE with DARK 'B'
+        bw_b, bh_b = 31.0, 16.5
+        bx_b = qx + (qw - bw_b) * 0.5
+        by_b = qy + (qh - bh_b) * 0.5
+        round_rect(cr, bx_b, by_b, bw_b, bh_b, 2.4)
+        cr.set_source_rgb(0.08, 0.09, 0.11)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.95, 0.97, 0.99, 0.96)
+        cr.set_line_width(1.2)
+        cr.stroke()
+        cr.rectangle(bx_b + bw_b * 0.5, by_b + 0.6, bw_b * 0.5 - 0.6, bh_b - 1.2)
+        cr.set_source_rgb(0.95, 0.97, 0.99)
+        cr.fill()
+        draw_pango_text(cr, "A", bx_b + bw_b * 0.25, by_b + bh_b * 0.5, font_desc="Adwaita Sans Bold 8.0", rgba=(0.96, 0.98, 1.0, 0.99), halign="center", valign="center")
+        draw_pango_text(cr, "B", bx_b + bw_b * 0.75, by_b + bh_b * 0.5, font_desc="Adwaita Sans Bold 8.0", rgba=(0.07, 0.08, 0.10, 0.98), halign="center", valign="center")
+    elif kind == "k10-vm":
+        mid_x = qx + qw * 0.5
+        draw_pango_text(cr, "V", mid_x - 3.5, qy + qh * 0.5, font_desc="Adwaita Sans Bold 8.2", rgba=(0.96, 0.98, 1.0, 0.98), halign="right", valign="center")
+        draw_pango_text(cr, "/M", mid_x - 2.5, qy + qh * 0.5, font_desc="Adwaita Sans Bold 8.2", rgba=(0.40, 0.72, 0.99, 0.98), halign="left", valign="center")
+    else:
+        draw_pango_text(cr, "Band", qx + qw * 0.5, qy + qh * 0.5, font_desc="Adwaita Sans Bold 8.2", rgba=(0.40, 0.72, 0.99, 0.98), halign="center", valign="center")
+
+
 def draw_3d_keycap(
     cr: Any,
     x: float,

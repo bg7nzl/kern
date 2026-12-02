@@ -17,9 +17,11 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from ...device.keys import KEY_BINDINGS, keyval_label
 from ...device.knobs import KnobEvent, PowerPotentiometer, RotaryEncoderKnob
-from ...render.handset.catalog import compute_handset_geometry
+from ...render.capture import encode_png_rgba, render_lcd_to_rgba
+from ...render.handset.catalog import MODELS, compute_handset_geometry
 from ...render.handset.parts import draw_pango_text
 from ...render.handset.renderer import HandsetRenderer
+from ...render.lcd import LCD_PALETTES
 from ...render.paint import round_rect
 from ..runtime import DockRuntime
 
@@ -120,6 +122,9 @@ class HandsetStage(Gtk.Box):
         self._frame_pending = False
         self.alt_hints = False
         self._sizing = ""
+        self._zoom_lcd = False
+        self._zoom_t = 0.0
+        self._ctx_popover: Gtk.PopoverMenu | None = None
         self.on_rec_event: Callable[[], None] | None = None
 
         # --- Full-Scale Interactive 3D Handset DrawingArea ---
@@ -468,6 +473,13 @@ class HandsetStage(Gtk.Box):
                 self._hover_anim[kn] = nxt
                 active = True
 
+        tgt_z = 1.0 if self._zoom_lcd else 0.0
+        if abs(tgt_z - self._zoom_t) > 0.008:
+            self._zoom_t += (tgt_z - self._zoom_t) * 0.28
+            active = True
+        else:
+            self._zoom_t = tgt_z
+
         self.area.queue_draw()
         if not active:
             self._anim_timer = None
@@ -490,10 +502,38 @@ class HandsetStage(Gtk.Box):
             self.ensure_anim_loop()
         return False
 
-    def _draw(self, _area: Any, cr: Any, w: int, h: int) -> None:
+    def _view_transform(self, w: int, h: int) -> tuple[float, float, float]:
+        """Compute (scale, ox, oy) interpolating smoothly between full handset and zoomed LCD."""
         lw, lh = compute_handset_geometry(self.runtime.active_model)
-        scale = min(w / float(lw), h / float(lh))
-        ox, oy = (w - lw * scale) * 0.5, (h - lh * scale) * 0.5
+        fit_scale = min(w / float(lw), h / float(lh))
+        fit_ox = (w - lw * fit_scale) * 0.5
+        fit_oy = (h - lh * fit_scale) * 0.5
+        t = self._zoom_t
+        if t <= 0.001:
+            return fit_scale, fit_ox, fit_oy
+        lx, ly, lr_w, lr_h = self.renderer._lcd_rect
+        if lr_w <= 0 or lr_h <= 0:
+            return fit_scale, fit_ox, fit_oy
+        # Frame the LCD + glossy black surround cleanly inside the stage (~88% fill)
+        pad_x, pad_y = lr_w * 0.14, lr_h * 0.16
+        z_scale = min(w / float(lr_w + pad_x * 2.0), h / float(lr_h + pad_y * 2.0))
+        cx, cy = lx + lr_w * 0.5, ly + lr_h * 0.5
+        z_ox = w * 0.5 - cx * z_scale
+        z_oy = h * 0.5 - cy * z_scale
+        # Smoothstep interpolation
+        st = t * t * (3.0 - 2.0 * t)
+        return (
+            fit_scale + (z_scale - fit_scale) * st,
+            fit_ox + (z_ox - fit_ox) * st,
+            fit_oy + (z_oy - fit_oy) * st,
+        )
+
+    def set_zoom_lcd(self, zoomed: bool) -> None:
+        self._zoom_lcd = bool(zoomed)
+        self.ensure_anim_loop()
+
+    def _draw(self, _area: Any, cr: Any, w: int, h: int) -> None:
+        scale, ox, oy = self._view_transform(w, h)
         cr.save()
         cr.translate(ox, oy)
         cr.scale(scale, scale)
@@ -583,12 +623,20 @@ class HandsetStage(Gtk.Box):
             draw_pango_text(cr, label, bx + bw * 0.5, by + 9.0, font_desc="Sans Bold 8", rgba=(0.95, 0.97, 1.0, 1.0), halign="center")
 
     def _to_logical(self, x: float, y: float) -> tuple[float, float] | None:
-        lw, lh = compute_handset_geometry(self.runtime.active_model)
         w, h = self.area.get_width(), self.area.get_height()
         if w <= 0 or h <= 0:
             return None
-        scale = min(w / float(lw), h / float(lh))
-        return (x - (w - lw * scale) * 0.5) / scale, (y - (h - lh * scale) * 0.5) / scale
+        scale, ox, oy = self._view_transform(w, h)
+        if scale <= 0:
+            return None
+        return (x - ox) / scale, (y - oy) / scale
+
+    def _is_in_lcd(self, x: float, y: float) -> bool:
+        pt = self._to_logical(x, y)
+        if pt is None:
+            return False
+        lx, ly, lw, lh = self.renderer._lcd_rect
+        return lx <= pt[0] <= lx + lw and ly <= pt[1] <= ly + lh
 
     def _hit_test(self, x: float, y: float) -> str | None:
         pt = self._to_logical(x, y)
@@ -701,7 +749,7 @@ class HandsetStage(Gtk.Box):
             self.area.set_cursor_from_name("pointer" if (probe is not None and probe[0] == "_swd") else None)
             self.area.queue_draw()
 
-    def _on_press(self, g: Any, _n: int, x: float, y: float) -> None:
+    def _on_press(self, g: Any, n_press: int, x: float, y: float) -> None:
         kn = self._hit_test(x, y)
         if kn == "_knob_vol":
             g.set_state(Gtk.EventSequenceState.DENIED)
@@ -713,6 +761,9 @@ class HandsetStage(Gtk.Box):
             self._pointer_active_key = kn
             self.press_key(kn)
             return
+        if n_press == 2 and self._is_in_lcd(x, y):
+            self.set_zoom_lcd(not self._zoom_lcd)
+            return
         probe = self._hit_test_probe(x, y)
         if probe is not None and probe[0] == "_swd" and self._on_open_hardware is not None:
             self._on_open_hardware()
@@ -722,6 +773,86 @@ class HandsetStage(Gtk.Box):
         kn = self._hit_test(x, y)
         if kn and kn not in ("_torch", "_knob_vol"):
             self.long_click_key(kn)
+            return
+        self._show_device_context_menu(x, y)
+
+    def _copy_lcd_to_clipboard(self) -> None:
+        fb, _pr, _led, _torch = self.current_display_state()
+        w, h, rgba = render_lcd_to_rgba(fb, dataclasses.replace(self.runtime.lcd_st, ghosting=False), width=540, height=374)
+        png = encode_png_rgba(w, h, rgba)
+        disp = Gdk.Display.get_default()
+        if disp is None:
+            return
+        tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png))
+        disp.get_clipboard().set_texture(tex)
+        self._on_toast("Copied LCD image to clipboard")
+
+    def _show_device_context_menu(self, x: float, y: float) -> None:
+        """Non-redundant GNOME context menu on handset body/LCD (zoom, copy LCD, model, palette, grid)."""
+        ag = Gio.SimpleActionGroup()
+
+        def _add(name: str, cb: Callable[[], None]) -> None:
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", lambda *_a: cb())
+            ag.add_action(act)
+
+        _add("zoom", lambda: self.set_zoom_lcd(not self._zoom_lcd))
+        _add("copy-lcd", self._copy_lcd_to_clipboard)
+        _add("grid", lambda: self.runtime.set_lcd_setting("pixel_grid", not self.runtime.lcd_st.pixel_grid))
+        _add("model-auto", lambda: self.runtime.set_model(None))
+        for mid in MODELS:
+            _add(f"model-{mid}", lambda m=mid: self.runtime.set_model(m))
+        _add("pal-auto", lambda: self.runtime.set_palette(None))
+        for idx, pname in enumerate(LCD_PALETTES):
+            _add(f"pal-{idx}", lambda p=pname: self.runtime.set_palette(p))
+
+        self.area.insert_action_group("stage", ag)
+
+        menu = Gio.Menu()
+        sec_view = Gio.Menu()
+        sec_view.append("Fit Handset" if self._zoom_lcd else "Zoom LCD", "stage.zoom")
+        sec_view.append("Copy LCD Image", "stage.copy-lcd")
+        sec_view.append("Hide Pixel Grid" if self.runtime.lcd_st.pixel_grid else "Show Pixel Grid", "stage.grid")
+        menu.append_section(None, sec_view)
+
+        m_models = Gio.Menu()
+        m_auto = Gio.Menu()
+        m_auto.append("Auto-Detect from Radio", "stage.model-auto")
+        m_models.append_section(None, m_auto)
+        for title, keys in (
+            ("UV-K1 Series", ("k1", "k1-polymer", "k1-orange", "k1-clear")),
+            ("UV-K5 / UV-5R", ("k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus")),
+            ("UV-K10 Series", ("k10-pro", "k10-pro-green", "k10-pro-orange", "k10-pro-clear")),
+            ("Developer Bench", ("k1-naked", "pcb-r51", "pcb-k1")),
+        ):
+            sub = Gio.Menu()
+            for k in keys:
+                if k in MODELS:
+                    lbl = f"● {MODELS[k].label}" if k == self.runtime.active_model else MODELS[k].label
+                    sub.append(lbl, f"stage.model-{k}")
+            m_models.append_section(title, sub)
+
+        m_pals = Gio.Menu()
+        m_pals.append("Auto (Model Default)", "stage.pal-auto")
+        for idx, pname in enumerate(LCD_PALETTES):
+            lbl = f"● {pname}" if pname == self.runtime.lcd_st.palette else pname
+            m_pals.append(lbl, f"stage.pal-{idx}")
+
+        sec_cfg = Gio.Menu()
+        sec_cfg.append_submenu("Handset Model", m_models)
+        sec_cfg.append_submenu("LCD Palette", m_pals)
+        menu.append_section(None, sec_cfg)
+
+        if self._ctx_popover is not None:
+            self._ctx_popover.unparent()
+        pop = Gtk.PopoverMenu.new_from_model(menu)
+        pop.set_parent(self.area)
+        pop.set_has_arrow(False)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        pop.set_pointing_to(rect)
+        pop.popup()
+        self._ctx_popover = pop
 
     def release_pointer_keys(self) -> None:
         kn = self._pointer_active_key

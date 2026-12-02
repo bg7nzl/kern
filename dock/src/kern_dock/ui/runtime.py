@@ -81,17 +81,20 @@ class DockRuntime:
         self.follow_device_display: bool = bool(self.config.get("lcd.follow_device", True))
         self._manual_lcd: dict[str, Any] = {
             "backlight": int(self.config.get("lcd.backlight", 8)),
-            "contrast": int(self.config.get("lcd.contrast", 13)),
+            "contrast": int(self.config.get("lcd.contrast", 11)),
             "invert_lcd": bool(self.config.get("lcd.invert", False)),
+            "backlight_rgb": None,
         }
         self.lcd_st = LcdSettings(
             palette=init_pal,
+            pixel_aspect=radio_model(self.active_model).pixel_aspect,
             pixel_grid=bool(self.config.get("lcd.pixel_grid", True)),
             invert_lcd=bool(self._manual_lcd["invert_lcd"]),
             ghosting=bool(self.config.get("lcd.ghosting", True)),
             contrast=int(self._manual_lcd["contrast"]),
             backlight=int(self._manual_lcd["backlight"]),
             backlight_glow=bool(self.config.get("lcd.backlight_glow", True)),
+            backlight_rgb=self._manual_lcd["backlight_rgb"],
         )
 
         self.auto_connect_usb: bool = (self.opts.port is None) and bool(self.config.get("connection.auto_connect", True))
@@ -151,8 +154,10 @@ class DockRuntime:
         self.forced_model = model if (model and model in MODELS) else None
         self.config.set("handset.model", self.forced_model or "auto")
         self.active_model = self.forced_model or (self.link.detected_model if self.link.connected else "k1")
+        spec = radio_model(self.active_model)
+        self.lcd_st.pixel_aspect = spec.pixel_aspect
         if not self.user_picked_palette:
-            self.lcd_st.palette = radio_model(self.active_model).palette
+            self.lcd_st.palette = spec.palette
         self.events.emit("handset.changed", {"model": self.active_model}, source="runtime")
 
     def set_palette(self, palette: str | None) -> None:
@@ -190,10 +195,17 @@ class DockRuntime:
         c_pct = max(0, min(100, int(t.get("display_contrast_pct", 50))))
         contrast = max(0, min(15, int(round(c_pct * 15.0 / 100.0))))
         inv = bool(t.get("display_inverted", False))
-        if self.lcd_st.backlight != bl or self.lcd_st.contrast != contrast or self.lcd_st.invert_lcd != inv:
+        rgb = t.get("display_backlight_rgb")
+        if (
+            self.lcd_st.backlight != bl
+            or self.lcd_st.contrast != contrast
+            or self.lcd_st.invert_lcd != inv
+            or self.lcd_st.backlight_rgb != rgb
+        ):
             self.lcd_st.backlight = bl
             self.lcd_st.contrast = contrast
             self.lcd_st.invert_lcd = inv
+            self.lcd_st.backlight_rgb = rgb
             self.events.emit("lcd.changed", {"device_sync": True}, source="runtime")
 
     def _on_link_telemetry(self, _ev: Event) -> None:
@@ -205,7 +217,8 @@ class DockRuntime:
         if attr in self._manual_lcd:
             self._manual_lcd[attr] = value
         cfg_key = "lcd.invert" if attr == "invert_lcd" else f"lcd.{attr}"
-        self.config.set(cfg_key, value)
+        if attr != "backlight_rgb":
+            self.config.set(cfg_key, value)
         self.events.emit("lcd.changed", {attr: value}, source="runtime")
 
     # --- Connection helpers ---

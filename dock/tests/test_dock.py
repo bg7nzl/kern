@@ -158,6 +158,18 @@ class TestDeviceAndKeys(unittest.TestCase):
         self.assertTrue(link.connected and link.fs_backend is not None)
         self.assertIn("PONG", link.run_wire_command("ping"))
 
+        # K10 Pro extra buttons in demo mode (A/B, V/M, Band, SK3/APRS)
+        prev_vfo = link.radio_state.get("active_vfo", 0)
+        link.send_key("ab", "press")
+        self.assertNotEqual(link.radio_state.get("active_vfo", 0), prev_vfo)
+        prev_freq = link.demo_freq_khz
+        link.send_key("band", "press")
+        self.assertNotEqual(link.demo_freq_khz, prev_freq)
+        link.send_key("vm", "press")
+        self.assertEqual(link.demo_status, "VM")
+        link.send_key("side3", "press")
+        self.assertEqual(link.demo_status, "APRS")
+
         # Binary storage table decode test
         parsed_ch = parse_binary_table(make_demo_channels_table(), b"CHAN", 64)
         self.assertEqual(parsed_ch["fourcc"], "CHAN")
@@ -204,7 +216,12 @@ class TestRenderingAndCapture(unittest.TestCase):
     def test_all_distinct_handsets_and_lcd_benchmark(self) -> None:
         self.assertEqual(
             set(MODELS.keys()),
-            {"k1", "k1-polymer", "k1-clear", "k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus", "k10-pro", "k1-naked", "pcb-r51", "pcb-k1"},
+            {
+                "k1", "k1-polymer", "k1-orange", "k1-clear",
+                "k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus",
+                "k10-pro", "k10-pro-green", "k10-pro-orange", "k10-pro-clear",
+                "k1-naked", "pcb-r51", "pcb-k1",
+            },
         )
         fb1 = make_demo_framebuffer("433.500", "145.500", "VFO")
         fb2 = make_demo_framebuffer("433.525", "145.500", "UP")
@@ -222,10 +239,20 @@ class TestRenderingAndCapture(unittest.TestCase):
             self.assertGreater(w, 200)
             self.assertGreater(h, 400)
             self.assertEqual(len(rgba), w * h * 4)
+            if spec.chassis == "k10-pro":
+                self.assertTrue({"ab", "vm", "band", "side3"}.issubset(rend.hitboxes.keys()))
 
         w, h, rgba = render_lcd_to_rgba(fb1, st)
         png = encode_png_rgba(w, h, rgba)
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n") and png.endswith(b"IEND\xaeB`\x82"))
+
+        # STN optical physics: backlight=0 reflective legibility, high-contrast V0 bleed, and RGB PWM override
+        from kern_dock.render.lcd import _lcd_colors_norm
+        bg0, fg0, _g0, _d0 = _lcd_colors_norm(LcdSettings(palette="K10 Warm", backlight=0, contrast=11))
+        self.assertGreater(bg0[1], 0.40)  # Transflective ambient reflector stays legible when LED is off
+        self.assertGreater(bg0[1] - fg0[1], 0.25)
+        bg_rgb, _fg_rgb, _g_rgb, _d_rgb = _lcd_colors_norm(LcdSettings(palette="K10 Warm", backlight=10, contrast=11, backlight_rgb=(40, 230, 80)))
+        self.assertGreater(bg_rgb[1], bg_rgb[0] + 0.4)  # Green RGB PWM dominates over red channel
 
         # Icon assets + tray ARGB pixmap
         self.assertTrue(ICON_COLOR_PATH.is_file())

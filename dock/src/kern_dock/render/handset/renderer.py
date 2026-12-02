@@ -471,12 +471,12 @@ class HandsetRenderer:
         self._body_bx = bx
 
         self._side_specs = [
-            ("ptt",   10.0, by + 58.0, 24.0, 122.0, True, 0),
-            ("side1", 12.0, by + 192.0, 22.0, 38.0, False, 1),
-            ("side2", 12.0, by + 238.0, 22.0, 38.0, False, 2),
+            ("ptt",   bx - 7.0, by + 58.0, 10.5, 118.0, True, 0),
+            ("side1", bx - 5.5, by + 188.0, 9.0, 34.0, False, 0),
+            ("side2", bx - 5.5, by + 232.0, 9.0, 34.0, False, 0),
         ]
         for kn, sx, sy, sw, sh, _, _ in self._side_specs:
-            self.hitboxes[kn] = (sx - 3.0, sy, sw, sh)
+            self.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
         round_rect(back_cr, bx + 4, by + 11, bw, bh, 20)
         back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
@@ -609,37 +609,37 @@ class HandsetRenderer:
         cr.set_line_width(1.1)
         cr.stroke()
 
-        lz_w = int(uw - 80)
-        lz_h = int(round(lz_w / 1.58))
+        lz_w = int(uw - 74)
+        lz_h = int(round(lz_w / 1.38))
         lz_x = int(ux + (uw - lz_w) * 0.5)
-        lz_y = int(uy + 34)
-        round_rect(cr, lz_x - 5.5, lz_y - 5.5, lz_w + 11.0, lz_h + 11.0, 11.5)
-        pat_k5ch = cairo.LinearGradient(lz_x, lz_y - 5.5, lz_x, lz_y + lz_h + 5.5)
-        pat_k5ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.46)
-        pat_k5ch.add_color_stop_rgba(0.6, 0.0, 0.0, 0.0, 0.10)
-        pat_k5ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.96, 0.34)
+        lz_y = int(uy + 26)
+        round_rect(cr, lz_x - 6.5, lz_y - 6.5, lz_w + 13.0, lz_h + 13.0, 12.5)
+        pat_k5ch = cairo.LinearGradient(lz_x, lz_y - 6.5, lz_x, lz_y + lz_h + 6.5)
+        pat_k5ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.52)
+        pat_k5ch.add_color_stop_rgba(0.55, 0.0, 0.0, 0.0, 0.12)
+        pat_k5ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.96, 0.38)
         cr.set_source(pat_k5ch)
         cr.fill()
-        round_rect(cr, lz_x, lz_y, lz_w, lz_h, 8)
+        round_rect(cr, lz_x, lz_y, lz_w, lz_h, 8.5)
         pat_k5l = cairo.LinearGradient(lz_x, lz_y, lz_x + lz_w * 0.6, lz_y + lz_h)
         pat_k5l.add_color_stop_rgb(0.0, 0.09, 0.095, 0.11)
-        pat_k5l.add_color_stop_rgb(0.45, 0.04, 0.045, 0.055)
-        pat_k5l.add_color_stop_rgb(1.0, 0.025, 0.028, 0.035)
+        pat_k5l.add_color_stop_rgb(0.42, 0.036, 0.040, 0.050)
+        pat_k5l.add_color_stop_rgb(1.0, 0.020, 0.023, 0.030)
         cr.set_source(pat_k5l)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22)
         cr.set_line_width(0.95)
         cr.stroke()
         if lcd_st.backlight_glow and lcd_st.backlight > 0:
             bg_c, _, _, _ = _lcd_colors_norm(lcd_st)
-            cr.set_source_rgba(bg_c[0], bg_c[1], bg_c[2], 0.22)
-            round_rect(cr, lz_x + 4, lz_y + 4, lz_w - 8, lz_h - 8, 6)
-            cr.set_line_width(2.5)
+            cr.set_source_rgba(bg_c[0], bg_c[1], bg_c[2], 0.20)
+            round_rect(cr, lz_x + 8, lz_y + 8, lz_w - 16, lz_h - 16, 4.5)
+            cr.set_line_width(2.2)
             cr.stroke()
-        self._lcd_rect = (lz_x + 6, lz_y + 6, lz_w - 12, lz_h - 12)
+        self._lcd_rect = (lz_x + 10, lz_y + 9, lz_w - 20, lz_h - 20)
 
-        m_w, m_h = 62.0, 34.0
-        m_x, m_y = ux + 28.0, lz_y + lz_h + 14.0
+        m_w, m_h = 62.0, 32.0
+        m_x, m_y = ux + 28.0, lz_y + lz_h + 11.0
         np_x, np_y, np_w, np_h = m_x + m_w + 14.0, m_y + 1.0, uw - (m_w + 92.0), 32.0
         round_rect(cr, np_x, np_y, np_w, np_h, 6)
         cr.set_source_rgb(0.20, 0.21, 0.23)

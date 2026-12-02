@@ -37,7 +37,7 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
         spec = MODELS[mkey]
         pal = LCD_PALETTES.get(spec.palette, LCD_PALETTES["UV-K1"])
         lcd_rgb = tuple(c / 255.0 for c in pal["bg"])
-        shell_rgb = spec.armor_stops[0][1] if mkey in ("k5-99-red", "k1", "k5v3", "k10-pro") else spec.body_tone
+        shell_rgb = spec.armor_stops[0][1] if mkey in ("k5-99-red", "k1", "k1-polymer", "k1-orange", "k5v3", "k10-pro") else spec.body_tone
         sw = Gtk.DrawingArea(valign=Gtk.Align.CENTER)
         sw.set_content_width(22)
         sw.set_content_height(14)
@@ -121,9 +121,9 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
         sub_page.add(g_auto)
 
         for sec_title, sec_keys in (
-            ("UV-K1 Series", ("k1", "k1-polymer", "k1-clear")),
+            ("UV-K1 Series", ("k1", "k1-polymer", "k1-orange", "k1-clear")),
             ("UV-K5 / K6 / 5R", ("k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus")),
-            ("UV-K10 Series", ("k10-pro",)),
+            ("UV-K10 Series", ("k10-pro", "k10-pro-green", "k10-pro-orange", "k10-pro-clear")),
             ("Developer & PCB Views", ("k1-naked", "pcb-r51", "pcb-k1")),
         ):
             g = Adw.PreferencesGroup(title=GLib.markup_escape_text(sec_title))
@@ -153,7 +153,7 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
 
     follow_sw = Adw.SwitchRow(
         title="Follow Device Display",
-        subtitle="Mirror backlight, contrast &amp; inversion from radio",
+        subtitle="Mirror backlight, RGB PWM, contrast &amp; inversion from radio",
         active=runtime.follow_device_display,
     )
     grp_lcd.add(follow_sw)
@@ -168,6 +168,43 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
         row.connect("notify::value", lambda s, _p, a=attr: runtime.set_lcd_setting(a, int(s.get_value())))
         grp_lcd.add(row)
         manual_rows.append(row)
+
+    rgb_row = Adw.ActionRow(
+        title="RGB Backlight",
+        subtitle="Custom K10 Pro PWM color override",
+        visible=not runtime.follow_device_display,
+    )
+    rgb_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+    cur_rgb = runtime._manual_lcd.get("backlight_rgb") or runtime.lcd_st.backlight_rgb
+    pal_bg = LCD_PALETTES.get(runtime.lcd_st.palette, LCD_PALETTES["UV-K1"])["bg"]
+    init_rgb = cur_rgb if cur_rgb is not None else pal_bg
+    cdlg = Gtk.ColorDialog(with_alpha=False)
+    rgb_btn = Gtk.ColorDialogButton(dialog=cdlg)
+    init_rgba = Gdk.RGBA()
+    init_rgba.red, init_rgba.green, init_rgba.blue, init_rgba.alpha = (
+        init_rgb[0] / 255.0, init_rgb[1] / 255.0, init_rgb[2] / 255.0, 1.0,
+    )
+    rgb_btn.set_rgba(init_rgba)
+    rgb_reset = Gtk.Button(icon_name="edit-undo-symbolic", tooltip_text="Use Palette Default", visible=cur_rgb is not None)
+    rgb_reset.add_css_class("flat")
+
+    def _on_rgb_picked(btn: Gtk.ColorDialogButton, _p: Any) -> None:
+        c = btn.get_rgba()
+        rgb_t = (int(round(c.red * 255)), int(round(c.green * 255)), int(round(c.blue * 255)))
+        runtime.set_lcd_setting("backlight_rgb", rgb_t)
+        rgb_reset.set_visible(True)
+
+    def _on_rgb_reset(_b: Any) -> None:
+        runtime.set_lcd_setting("backlight_rgb", None)
+        rgb_reset.set_visible(False)
+
+    rgb_btn.connect("notify::rgba", _on_rgb_picked)
+    rgb_reset.connect("clicked", _on_rgb_reset)
+    rgb_box.append(rgb_reset)
+    rgb_box.append(rgb_btn)
+    rgb_row.add_suffix(rgb_box)
+    grp_lcd.add(rgb_row)
+    manual_rows.append(rgb_row)
 
     inv_sw = Adw.SwitchRow(
         title="Invert LCD",

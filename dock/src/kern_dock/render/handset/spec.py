@@ -19,6 +19,7 @@ class HandsetSpec:
     armor_stops: tuple[tuple[float, RGB], ...]
     body_tone: RGB
     size: tuple[int, int]                     # True-to-hardware logical canvas (W, H)
+    pixel_aspect: float = 1.44                # Physical ST7565 dot height/width ratio (K5/K6/UV-5R: 1.44)
     antenna_label: str = "A1"
     tagline: str = "UHF/VHF Transceiver"
     description: str = ""
