@@ -13,20 +13,13 @@ pub struct St7565<B> {
     strip_hash: [[u16; 4]; 8],
 }
 
+#[inline(never)]
 fn hash_strip_32(strip: &[u8]) -> u16 {
     let mut h = 0x811C_9DC5u32;
-    let ptr = strip.as_ptr();
-    let p = ptr as *const u32;
-    if (ptr as usize & 3) == 0 {
-        for i in 0..8usize {
-            h ^= unsafe { *p.add(i) };
-            h = h.wrapping_mul(0x0100_0193);
-        }
-    } else {
-        for i in 0..8usize {
-            h ^= unsafe { p.add(i).read_unaligned() };
-            h = h.wrapping_mul(0x0100_0193);
-        }
+    let p = strip.as_ptr() as *const u32;
+    for i in 0..8usize {
+        h ^= unsafe { *p.add(i) };
+        h = h.wrapping_mul(0x0100_0193);
     }
     ((h >> 16) ^ h) as u16
 }
@@ -228,34 +221,41 @@ impl<B: CommandDisplayBus> St7565<B> {
             #[cfg(not(feature = "grayscale"))]
             {
                 let row = canvas.page_bytes(page);
-                let mut x0 = raw_x0 as usize;
-                let mut x1 = raw_x1 as usize;
+                let x0 = raw_x0 as usize;
+                let x1 = raw_x1 as usize;
 
-                // Narrow full-page redraws (`clear()` + immediate-mode render) via 4x32-col strip digests
+                // Narrow full-page redraws via 4x32-col strip digests and emit only dirty
+                // contiguous strip runs (e.g. left+right status icons skip 64 unchanged middle cols).
                 if self.panel_synced && x0 == 0 && x1 == LCD_WIDTH - 1 {
-                    let mut first_q = 4usize;
-                    let mut last_q = 0usize;
-                    for q in 0..4usize {
+                    let mut q = 0usize;
+                    while q < 4 {
                         let s = q << 5;
                         let h = hash_strip_32(&row[s..s + 32]);
-                        if self.strip_hash[page][q] != h {
-                            self.strip_hash[page][q] = h;
-                            if first_q == 4 {
-                                first_q = q;
-                            }
-                            last_q = q;
+                        if self.strip_hash[page][q] == h {
+                            q += 1;
+                            continue;
                         }
+                        self.strip_hash[page][q] = h;
+                        let run_x0 = s;
+                        q += 1;
+                        while q < 4 {
+                            let ns = q << 5;
+                            let nh = hash_strip_32(&row[ns..ns + 32]);
+                            if self.strip_hash[page][q] == nh {
+                                break;
+                            }
+                            self.strip_hash[page][q] = nh;
+                            q += 1;
+                        }
+                        let run_end = q << 5;
+                        self.begin_page_burst(&mut bus_open, page, run_x0 as u8);
+                        self.bus.write_bytes(&row[run_x0..run_end]);
                     }
-                    if first_q == 4 {
-                        continue;
-                    }
-                    x0 = first_q << 5;
-                    x1 = (last_q << 5) + 31;
-                } else {
-                    for q in (x0 >> 5)..=(x1 >> 5) {
-                        let s = q << 5;
-                        self.strip_hash[page][q] = hash_strip_32(&row[s..s + 32]);
-                    }
+                    continue;
+                }
+                for q in (x0 >> 5)..=(x1 >> 5) {
+                    let s = q << 5;
+                    self.strip_hash[page][q] = hash_strip_32(&row[s..s + 32]);
                 }
 
                 self.begin_page_burst(&mut bus_open, page, x0 as u8);

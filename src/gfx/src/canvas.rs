@@ -324,32 +324,39 @@ impl Canvas {
                         .get_unchecked_mut(page)
                         .get_unchecked_mut(x as usize..end_x)
                 };
-                match color {
-                    Color::Fill => {
-                        for b in span {
-                            *b |= mask;
-                        }
+                if mask == 0xFF && matches!(color, Color::Fill | Color::Clear) {
+                    let fill = if color == Color::Fill { 0xFF } else { 0x00 };
+                    unsafe {
+                        core::ptr::write_bytes(span.as_mut_ptr(), fill, span.len());
                     }
-                    Color::Clear => {
-                        for b in span {
-                            *b &= not_mask;
+                } else {
+                    match color {
+                        Color::Fill => {
+                            for b in span {
+                                *b |= mask;
+                            }
                         }
-                    }
-                    Color::Invert => {
-                        for b in span {
-                            *b ^= mask;
+                        Color::Clear => {
+                            for b in span {
+                                *b &= not_mask;
+                            }
                         }
-                    }
-                    Color::DarkGray | Color::LightGray => {
-                        let (even, odd) = if color == Color::DarkGray {
-                            (0b1010_1010u8 & mask, 0b0101_0101u8 & mask)
-                        } else {
-                            (0b1000_1000u8 & mask, 0b0010_0010u8 & mask)
-                        };
-                        let mut col = x as usize;
-                        for b in span {
-                            *b = (*b & not_mask) | if (col & 1) == 0 { even } else { odd };
-                            col += 1;
+                        Color::Invert => {
+                            for b in span {
+                                *b ^= mask;
+                            }
+                        }
+                        Color::DarkGray | Color::LightGray => {
+                            let (even, odd) = if color == Color::DarkGray {
+                                (0b1010_1010u8 & mask, 0b0101_0101u8 & mask)
+                            } else {
+                                (0b1000_1000u8 & mask, 0b0010_0010u8 & mask)
+                            };
+                            let mut col = x as usize;
+                            for b in span {
+                                *b = (*b & not_mask) | if (col & 1) == 0 { even } else { odd };
+                                col += 1;
+                            }
                         }
                     }
                 }
