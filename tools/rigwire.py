@@ -15,6 +15,7 @@ Features:
 import argparse
 import glob
 import os
+from pathlib import Path
 import re
 import socket
 import struct
@@ -1998,8 +1999,9 @@ def main():
     poke_p.add_argument("addr", type=lambda s: int(s, 0), help="Target address or register index (hex or dec)")
     poke_p.add_argument("value", type=lambda s: int(s, 0), help="32-bit word (mem) or 16-bit value (radio)")
 
-    insp_p = subparsers.add_parser("inspect", help="Zero-Flash live PY32F071 + BK4829 silicon inspector via FACET_SYS_DEBUG")
-    insp_p.add_argument("target", nargs="?", default="all", choices=["cpu", "radio", "dma", "gpio", "all"], help="Hardware block to inspect (default: all)")
+    insp_p = subparsers.add_parser("inspect", help="Zero-Flash live PY32F071 + BK4829 + KernOS silicon inspector via FACET_SYS_DEBUG")
+    insp_p.add_argument("target", nargs="?", default="all", choices=["cpu", "radio", "dma", "gpio", "stack", "krx", "fs", "all"], help="Subsystem to inspect (default: all)")
+    insp_p.add_argument("--elf", default=None, help="Optional firmware ELF path for symbol-aware stack/KRX inspection (auto-detects latest target/dist/*.elf)")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -2195,7 +2197,34 @@ def main():
             def _rd32(addr: int) -> int:
                 return struct.unpack("<I", client.debug_read(DEBUG_SPACE_MCU, addr, 4)[:4])[0]
 
-            want = {"cpu", "radio", "dma", "gpio"} if args.target == "all" else {args.target}
+            def _load_elf_syms(elf_opt: str | None) -> tuple[str | None, dict[str, int]]:
+                import glob, subprocess
+                elf_path = elf_opt
+                if not elf_path:
+                    cands = sorted(
+                        glob.glob(str(Path(__file__).resolve().parent.parent / "target" / "dist" / "kern-*.elf")),
+                        key=os.path.getmtime,
+                        reverse=True,
+                    )
+                    elf_path = cands[0] if cands else None
+                if not elf_path or not os.path.isfile(elf_path):
+                    return None, {}
+                syms: dict[str, int] = {}
+                try:
+                    out = subprocess.check_output(["arm-none-eabi-nm", "-C", elf_path], text=True, stderr=subprocess.DEVNULL)
+                    for line in out.splitlines():
+                        parts = line.split(None, 2)
+                        if len(parts) == 3:
+                            try:
+                                syms[parts[2].strip()] = int(parts[0], 16)
+                            except ValueError:
+                                pass
+                except Exception:
+                    pass
+                return elf_path, syms
+
+            want = {"cpu", "radio", "dma", "gpio", "stack", "krx", "fs"} if args.target == "all" else {args.target}
+            elf_path, elf_syms = _load_elf_syms(args.elf) if (want & {"stack", "krx"}) else (None, {})
             if "cpu" in want:
                 cpuid, icsr, vtor = struct.unpack("<3I", client.debug_read(DEBUG_SPACE_MCU, 0xE000ED00, 12))
                 syst_csr, syst_rvr, syst_cvr = struct.unpack("<3I", client.debug_read(DEBUG_SPACE_MCU, 0xE000E010, 12))
@@ -2204,7 +2233,7 @@ def main():
                 rcc_cfgr = _rd32(0x40021008)
                 rcc_ahb = _rd32(0x40021038)
                 rcc_csr = _rd32(0x40021060)
-                sws = (rcc_cfgr >> 2) & 7
+                sws = (rcc_cfgr >> 3) & 7
                 sws_name = {0: "HSISYS", 1: "HSE", 2: "PLL", 3: "LSI", 4: "LSE"}.get(sws, f"#{sws}")
                 print("  [CPU / Cortex-M0+ & RCC]")
                 print(f"    CPUID={cpuid:#010x}  VTOR={vtor:#010x}  ICSR={icsr:#010x}  NVIC_ISER={nvic_iser:#010x}")
@@ -2236,6 +2265,49 @@ def main():
                     idr = _rd32(base + 0x10) & 0xFFFF
                     odr = _rd32(base + 0x14) & 0xFFFF
                     print(f"    {name}: MODER={moder:#010x}  IDR={idr:#06x}  ODR={odr:#06x}")
+            if "stack" in want:
+                print("  [Cortex-M0+ Live Stack Watermark (0 B Flash)]")
+                s_end = elf_syms.get("_stack_end") or elf_syms.get("_sheap") or elf_syms.get("_ebss")
+                s_top = elf_syms.get("_stack_start", 0x20004000)
+                if not s_end or s_end >= s_top:
+                    print("    (Pass --elf <firmware.elf> to locate _stack_end)")
+                else:
+                    s_end = (s_end + 3) & ~3
+                    total = s_top - s_end
+                    raw = client.debug_read(DEBUG_SPACE_MCU, s_end, total)
+                    words = struct.unpack(f"<{len(raw) // 4}I", raw[: (len(raw) // 4) * 4])
+                    guard_ok = len(words) >= 2 and words[0] == 0xDEADBEEF and words[1] == 0xDEADBEEF
+                    untouched = 0
+                    for w in words:
+                        if w == 0xDEADBEEF:
+                            untouched += 4
+                        else:
+                            break
+                    peak = max(0, total - untouched)
+                    pct = (peak * 100.0 / total) if total else 0.0
+                    bar_n = int((peak * 20) // max(1, total))
+                    bar = "#" * bar_n + "." * (20 - bar_n)
+                    print(f"    Range={s_end:#010x}..{s_top:#010x} ({total} B)  Guard={'INTACT' if guard_ok else 'UNPAINTED/BREACHED'}")
+                    print(f"    Peak=[{bar}] {peak} / {total} B ({pct:.1f}% used, {untouched} B headroom)")
+            if "krx" in want:
+                print("  [Live KRX NativeExecSlot (0 B Flash)]")
+                slot_addr = elf_syms.get("firmware::runtime::native_runner::NATIVE_SLOT")
+                if not slot_addr:
+                    print("    (Pass --elf <firmware.elf> to locate NATIVE_SLOT)")
+                else:
+                    hdr = client.debug_read(DEBUG_SPACE_MCU, slot_addr, 40)
+                    pid, loaded, paged, prof, cur_slot, custom_sb, l1_d, bmap_n, cur_pg, code_sz, ino = struct.unpack_from("<BBBBBBBBHHH", hdr, 0)
+                    fsz, ep, got, arg, caps = struct.unpack_from("<IIIIQ", hdr, 16)
+                    print(f"    Slot@{slot_addr:#010x}: loaded={bool(loaded)} paged={bool(paged)} pid={pid} profile={prof:#04x} ino={ino} l1_depth={l1_d}")
+                    print(f"    page={cur_pg} way={cur_slot} code={code_sz}B file={fsz}B ep={ep:#010x} got={got:#010x} caps={caps:#010x}")
+            if "fs" in want:
+                jedec = struct.unpack("<I", client.debug_read(DEBUG_SPACE_FLASH, 0xFFFFFFFF, 4)[:4])[0]
+                spi2_cr1 = _rd32(0x40003800) & 0xFFFF
+                st_raw = client.handle_get(DOMAIN_STORAGE, 0, 0)
+                active_f, used_s, free_s, del_s, wear, tot_s = struct.unpack_from("<HHHHIH", st_raw, 0)
+                print("  [KernFS v2.1 & PY25Q16 SPI Flash]")
+                print(f"    JEDEC={jedec:#08x}  SPI2_CR1={spi2_cr1:#06x} (SPE={(spi2_cr1 >> 6) & 1}, BR={(spi2_cr1 >> 3) & 7})")
+                print(f"    Files={active_f}  Sectors: used={used_s} free={free_s} del={del_s} total={tot_s}  Wear={wear}")
 
         elif args.command in ("info", "status"):
             sys_t = client.get_system_telemetry()

@@ -95,9 +95,9 @@ static BUILTIN_HEAD: [LauncherEntry; 2] = [
     LauncherEntry::builtin(LauncherTarget::App(APP_ID_SETTINGS as u8)),
 ];
 
-static BUILTIN_TAIL: [LauncherEntry; 1] = [
-    LauncherEntry::builtin(LauncherTarget::Shortcut(Shortcut::Flashlight)),
-];
+static BUILTIN_TAIL: [LauncherEntry; 1] = [LauncherEntry::builtin(LauncherTarget::Shortcut(
+    Shortcut::Flashlight,
+))];
 
 pub fn load_entries<D: kernfs::BlockDevice>(
     mut _storage: Option<&mut kernfs::KernFS<'_, D>>,
@@ -109,7 +109,8 @@ pub fn load_entries<D: kernfs::BlockDevice>(
 
     unsafe {
         let entries = &mut *core::ptr::addr_of_mut!(LAUNCHER_ENTRIES);
-        entries[..2].copy_from_slice(&BUILTIN_HEAD);
+        entries[0] = BUILTIN_HEAD[0];
+        entries[1] = BUILTIN_HEAD[1];
         let mut count = 2usize;
         #[cfg(feature = "filesystem")]
         let icons_16_buf = &mut *core::ptr::addr_of_mut!(LAUNCHER_ICONS_16);
@@ -154,8 +155,12 @@ pub fn load_entries<D: kernfs::BlockDevice>(
         }
 
         let tail_len = BUILTIN_TAIL.len();
-        entries[count..count + tail_len].copy_from_slice(&BUILTIN_TAIL);
-        &entries[..count + tail_len]
+        core::ptr::copy_nonoverlapping(
+            BUILTIN_TAIL.as_ptr(),
+            entries.as_mut_ptr().add(count),
+            tail_len,
+        );
+        core::slice::from_raw_parts(entries.as_ptr(), count + tail_len)
     }
 }
 
