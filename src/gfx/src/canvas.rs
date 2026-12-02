@@ -32,23 +32,27 @@ use kern_platform_traits::display::PagedFramebuffer;
 #[repr(C, align(4))]
 #[derive(Clone, Copy)]
 pub struct Canvas {
+    // Hot dirty-tracking metadata at offset 0..20 (1-insn Thumb-1 ldrb/strb #imm5) so `mark_span`,
+    // `dirty_mask`, and `dirty_span` never materialize 1024+ offsets; `buffer` remains 4-byte aligned at +20.
+    pub dirty: u8,
+    _pad: [u8; 3],
+    pub dirty_x0: [u8; 8],
+    pub dirty_x1: [u8; 8],
     pub buffer: [[u8; LCD_WIDTH]; 8],
     #[cfg(feature = "grayscale")]
     pub buffer_lo: [[u8; LCD_WIDTH]; 8],
-    pub dirty_x0: [u8; 8],
-    pub dirty_x1: [u8; 8],
-    pub dirty: u8,
 }
 
 impl Canvas {
     pub const fn new() -> Self {
         Self {
+            dirty: 0,
+            _pad: [0; 3],
+            dirty_x0: [0; 8],
+            dirty_x1: [0; 8],
             buffer: [[0; LCD_WIDTH]; 8],
             #[cfg(feature = "grayscale")]
             buffer_lo: [[0; LCD_WIDTH]; 8],
-            dirty_x0: [0; 8],
-            dirty_x1: [0; 8],
-            dirty: 0,
         }
     }
 
