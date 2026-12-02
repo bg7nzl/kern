@@ -3,9 +3,9 @@
 
 use kernel::proc::ProcessTable;
 
-/// Compile-time PCB table ceiling (`8 × 32 B = 256 B` in `.uninit` — 2× max concurrent
-/// processes: 1 resident Home + 1 foreground Zone B + 2 Zone A daemons + 4 spare slots).
-pub const MAX_PROCESSES: usize = 8;
+/// Compile-time PCB table ceiling (`16 × 32 B = 512 B` in `.uninit` — Phase 4 dynamic scaling
+/// for 1 resident Home + 1 foreground Zone B + Zone A daemons + hibernated/parked processes).
+pub const MAX_PROCESSES: usize = 16;
 
 #[unsafe(link_section = ".uninit")]
 pub static mut PROC_TABLE: core::mem::MaybeUninit<ProcessTable<MAX_PROCESSES>> =
@@ -30,8 +30,8 @@ pub fn init_proc_table() {
 /// and active dynamic `.krx` app metadata share one base literal on Thumb-1).
 #[repr(C)]
 pub(crate) struct ProcBookkeeping {
-    pub(crate) tray: kernel::proc::StatusTray<2>,
-    pub(crate) leases: kernel::proc::ResourceLeaseManager<2>,
+    pub(crate) tray: kernel::proc::StatusTray<4>,
+    pub(crate) leases: kernel::proc::ResourceLeaseManager<4>,
     pub(crate) dynamic_app: Option<crate::apps::registry::DynamicAppRecord>,
 }
 
@@ -51,22 +51,22 @@ pub(crate) fn proc_book_mut() -> &'static mut ProcBookkeeping {
 }
 
 #[inline(always)]
-pub fn lease_manager() -> &'static kernel::proc::ResourceLeaseManager<2> {
+pub fn lease_manager() -> &'static kernel::proc::ResourceLeaseManager<4> {
     &proc_book_ref().leases
 }
 
 #[inline(always)]
-pub fn lease_manager_mut() -> &'static mut kernel::proc::ResourceLeaseManager<2> {
+pub fn lease_manager_mut() -> &'static mut kernel::proc::ResourceLeaseManager<4> {
     &mut proc_book_mut().leases
 }
 
 #[inline(always)]
-pub fn status_tray() -> &'static kernel::proc::StatusTray<2> {
+pub fn status_tray() -> &'static kernel::proc::StatusTray<4> {
     &proc_book_ref().tray
 }
 
 #[inline(always)]
-pub fn status_tray_mut() -> &'static mut kernel::proc::StatusTray<2> {
+pub fn status_tray_mut() -> &'static mut kernel::proc::StatusTray<4> {
     &mut proc_book_mut().tray
 }
 

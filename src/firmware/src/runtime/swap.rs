@@ -5,13 +5,15 @@
 //! - **Tier 2 (KernFS `/sys/swap/` Spill)**: Automatically checkpoints larger states
 //!   (`> 48 B` compressed) or Tier-1 overflows into `/sys/swap/aXX.swp` using `staging_buf()`.
 
-use kernel::runtime::{KrxSwapHeader, SWAP_FLAG_COMPRESSED_RLE};
+use kernel::runtime::{KrxSwapHeader, SWAP_FLAG_COMPRESSED_RLE, SwapDedupTracker};
 
-/// Maximum concurrent Tier-1 hibernated application slots in volatile SRAM (`2 × 64 B = 128 B`).
-pub const MAX_SWAP_SLOTS: usize = 2;
+/// Maximum concurrent Tier-1 hibernated application slots in volatile SRAM (`8 × 64 B = 512 B`).
+pub const MAX_SWAP_SLOTS: usize = 8;
 
 /// Tier-1 payload size per slot (`64 B` power-of-two slot geometry: `16 B` header + `48 B` payload).
 pub const SWAP_PAYLOAD_SIZE: usize = 48;
+
+static mut TIER2_DEDUP: SwapDedupTracker<16> = SwapDedupTracker::new();
 
 /// Hibernation placement policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,11 +181,18 @@ impl AppSwapManager {
         };
         let comp_len = compress_with_header(app_id, src_state, hdr, pay_bytes)?;
         let total = KrxSwapHeader::SIZE + comp_len as usize;
+        let payload_crc = crypto::crc::CrcEngine::crc32(unsafe { stage.get_unchecked(..total) });
+        let dedup = unsafe { &mut *core::ptr::addr_of_mut!(TIER2_DEDUP) };
+        if dedup.lookup_unchanged(app_id & 15, payload_crc).is_some() {
+            // Identical state already persisted on SPI NOR flash — skip redundant erase/program.
+            return Ok(comp_len);
+        }
         let mut pbuf = [0u8; 17];
         vfs.write_file(format_swap_path(app_id, &mut pbuf), unsafe {
             stage.get_unchecked(..total)
         })
         .map_err(|_| ())?;
+        dedup.record_written(app_id & 15, payload_crc, total as u16);
         Ok(comp_len)
     }
 

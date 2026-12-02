@@ -31,4 +31,8 @@ pub use paged::{
     StreamedPageDesc, StreamedWindowCache,
 };
 pub use reloc::{RelocError, apply_relocs};
-pub use swap::{KrxSwapHeader, SWAP_FLAG_COMPRESSED_RLE, packbits_compress, packbits_decompress};
+pub use swap::{
+    KrxSwapHeader, ParkedFrame, SWAP_FLAG_COMPRESSED_RLE, SWAP_PAGE_FLAG_AEAD,
+    SWAP_PAGE_FLAG_COMMIT, SWAP_PAGE_FLAG_PARKED, SWAP_PAGE_FLAG_PERSIST, SWAP_PAGE_IDENT,
+    SWAP_PAGE_PAYLOAD, SwapDedupTracker, SwapPageHdr, packbits_compress, packbits_decompress,
+};

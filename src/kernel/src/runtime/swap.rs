@@ -98,3 +98,165 @@ impl KrxSwapHeader {
 }
 
 pub use utils::codec::{packbits_compress, packbits_decompress};
+
+/// Two-byte format identifier for 256 B `/sys/swap.bin` ring pages.
+pub const SWAP_PAGE_IDENT: [u8; 2] = *b"SW";
+/// Payload bytes per 256 B NOR flash swap page (`16 B` header + `240 B` payload = `256 B`).
+pub const SWAP_PAGE_PAYLOAD: usize = 240;
+
+pub const SWAP_PAGE_FLAG_COMMIT: u8 = 1 << 0;
+pub const SWAP_PAGE_FLAG_PERSIST: u8 = 1 << 1;
+pub const SWAP_PAGE_FLAG_PARKED: u8 = 1 << 2;
+pub const SWAP_PAGE_FLAG_AEAD: u8 = 1 << 3;
+
+/// Fixed 16-byte (`2^4`) page header for pre-allocated `/sys/swap.bin` circular ring (`256 B` NOR page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4))]
+pub struct SwapPageHdr {
+    pub ident: [u8; 2],
+    pub pid: u8,
+    pub flags: u8,
+    pub generation: u16,
+    pub chunk_idx: u8,
+    pub len: u8,
+    pub pkg_crc16: u16,
+    pub rsvd: u16,
+    pub page_crc32: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<SwapPageHdr>() == 16);
+
+impl SwapPageHdr {
+    pub const SIZE: usize = 16;
+
+    #[inline(always)]
+    pub const fn new(
+        pid: u8,
+        flags: u8,
+        generation: u16,
+        chunk_idx: u8,
+        len: u8,
+        pkg_crc16: u16,
+        page_crc32: u32,
+    ) -> Self {
+        Self {
+            ident: SWAP_PAGE_IDENT,
+            pid,
+            flags,
+            generation,
+            chunk_idx,
+            len,
+            pkg_crc16,
+            rsvd: 0,
+            page_crc32,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn is_valid(&self) -> bool {
+        self.ident[0] == SWAP_PAGE_IDENT[0]
+            && self.ident[1] == SWAP_PAGE_IDENT[1]
+            && (self.len as usize) <= SWAP_PAGE_PAYLOAD
+    }
+}
+
+/// Fixed 64-byte (`2^6`) Mode B mid-call live-stack hibernation frame (`Hibernated_Parked`).
+///
+/// Captures callee-saved Cortex-M0+ registers (`r4..r11`), link register (`lr`), relative stack
+/// offset from `TRANSIENT_ARENA` stack top (`sp_rel`), saved stack slice length (`stack_len`),
+/// and an integrity digest (`flags_crc`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4))]
+pub struct ParkedFrame {
+    pub regs: [u32; 8],
+    pub lr: u32,
+    pub sp_rel: u16,
+    pub stack_len: u16,
+    pub flags_crc: u64,
+    pub reserved: [u8; 16],
+}
+
+const _: () = assert!(core::mem::size_of::<ParkedFrame>() == 64);
+
+impl ParkedFrame {
+    pub const fn zeroed() -> Self {
+        Self {
+            regs: [0; 8],
+            lr: 0,
+            sp_rel: 0,
+            stack_len: 0,
+            flags_crc: 0,
+            reserved: [0; 16],
+        }
+    }
+}
+
+/// Per-chunk CRC-32 deduplication tracker for `/sys/swap.bin` wear elimination.
+///
+/// Tracks the last committed CRC-32 and ring page index for up to `N` chunks; unchanged chunks
+/// return `None` from [`Self::needs_write`] so SPI NOR flash is never reprogrammed redundantly.
+#[derive(Debug, Clone, Copy)]
+pub struct SwapDedupTracker<const N: usize> {
+    pub prev_crc: [u32; N],
+    pub ring_page: [u16; N],
+    pub valid_mask: u32,
+}
+
+impl<const N: usize> SwapDedupTracker<N> {
+    pub const fn new() -> Self {
+        Self {
+            prev_crc: [0; N],
+            ring_page: [0; N],
+            valid_mask: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub fn clear(&mut self) {
+        self.valid_mask = 0;
+    }
+
+    /// Returns `Some(existing_ring_page)` if chunk `idx` already matches `crc32` on flash,
+    /// or `None` if the chunk is dirty and must be programmed.
+    #[inline]
+    pub fn lookup_unchanged(&self, idx: usize, crc32: u32) -> Option<u16> {
+        if idx < N && idx < 32 && (self.valid_mask & (1u32 << idx)) != 0 && self.prev_crc[idx] == crc32 {
+            Some(self.ring_page[idx])
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn record_written(&mut self, idx: usize, crc32: u32, page: u16) {
+        if idx < N && idx < 32 {
+            self.prev_crc[idx] = crc32;
+            self.ring_page[idx] = page;
+            self.valid_mask |= 1u32 << idx;
+        }
+    }
+}
+
+#[cfg(test)]
+mod swap_ring_tests {
+    use super::*;
+
+    #[test]
+    fn swap_page_hdr_and_parked_frame_geometries_and_dedup() {
+        assert_eq!(core::mem::size_of::<SwapPageHdr>(), 16);
+        assert_eq!(core::mem::size_of::<ParkedFrame>(), 64);
+
+        let hdr = SwapPageHdr::new(3, SWAP_PAGE_FLAG_COMMIT | SWAP_PAGE_FLAG_PERSIST, 7, 0, 128, 0xBEEF, 0x1234_5678);
+        assert!(hdr.is_valid());
+        assert_eq!(hdr.pid, 3);
+        assert_eq!(hdr.generation, 7);
+
+        let mut dedup = SwapDedupTracker::<8>::new();
+        assert_eq!(dedup.lookup_unchanged(0, 0xAABB_CCDD), None);
+        dedup.record_written(0, 0xAABB_CCDD, 42);
+        assert_eq!(dedup.lookup_unchanged(0, 0xAABB_CCDD), Some(42));
+        assert_eq!(dedup.lookup_unchanged(0, 0x1122_3344), None);
+        dedup.clear();
+        assert_eq!(dedup.lookup_unchanged(0, 0xAABB_CCDD), None);
+    }
+}
