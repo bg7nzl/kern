@@ -15,10 +15,18 @@ pub struct St7565<B> {
 
 fn hash_strip_32(strip: &[u8]) -> u16 {
     let mut h = 0x811C_9DC5u32;
-    let p = strip.as_ptr() as *const u32;
-    for i in 0..8usize {
-        h ^= unsafe { p.add(i).read_unaligned() };
-        h = h.wrapping_mul(0x0100_0193);
+    let ptr = strip.as_ptr();
+    let p = ptr as *const u32;
+    if (ptr as usize & 3) == 0 {
+        for i in 0..8usize {
+            h ^= unsafe { *p.add(i) };
+            h = h.wrapping_mul(0x0100_0193);
+        }
+    } else {
+        for i in 0..8usize {
+            h ^= unsafe { p.add(i).read_unaligned() };
+            h = h.wrapping_mul(0x0100_0193);
+        }
     }
     ((h >> 16) ^ h) as u16
 }

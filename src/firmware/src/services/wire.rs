@@ -168,7 +168,15 @@ fn handle_core_service(
             if epoch == 0 {
                 return Err(Status::InvalidArg);
             }
-            let mtu = req_mtu.clamp(32, MAX_PAYLOAD_LEN as u16);
+            // Transport-aware MTU negotiation: USB CDC has hardware NAK flow control (full 264 B
+            // MTU / 256 B page-aligned chunks); UART caps at 208 B (192 B chunks / 212 B COBS
+            // frame) to stay safely within the 256 B circular DMA1_Ch6 RX ring.
+            let max_mtu = if hw.wire.port.active_interface == 1 {
+                MAX_PAYLOAD_LEN as u16
+            } else {
+                208
+            };
+            let mtu = req_mtu.clamp(32, max_mtu);
             let tp = hw.wire.transport_profile;
             hw.wire.session.begin_session(epoch, mtu);
             c.wr_u8(0);
