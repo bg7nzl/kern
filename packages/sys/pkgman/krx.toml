@@ -2,7 +2,8 @@ name = "Packages"
 output = "pkgman.mod"
 author = "KERN-SYS"
 type = "module"
-profile = "n1"
+profile = "p1"
+page_size = 2048
 icon = "APPS"
 caps = [
     "DISPLAY_DIRECT",
@@ -12,6 +13,11 @@ caps = [
     "TASK_CONTROL",
 ]
 root = "main.rs"
+blocks = [
+    "page_hero.rs",
+    "page_inspect.rs",
+    "page_scan.rs",
+]
 
 [[action]]
 scope = ["SYSTEM_PAGE"]

@@ -713,7 +713,8 @@ mod tests {
         let (exec, _profile) =
             validate_krx_layout(&summary, true, false, 0).expect("pkgman layout must validate");
         let hlen = summary.preamble.header_len as usize;
-        let payload = &PKG[hlen..];
+        let root_len = exec.payload_size as usize;
+        let payload = &PKG[hlen..hlen + root_len];
         let arena = super::super::native_runner::transient_arena_bytes_mut();
         arena[..payload.len()].copy_from_slice(payload);
         let res = super::super::native_runner::bind_krx_payload_at(
@@ -723,7 +724,7 @@ mod tests {
             &summary,
             exec,
             kernel::proc::Pid(1),
-            false,
+            true,
         );
         assert!(res.is_ok(), "pkgman bind failed: {:?}", res);
 

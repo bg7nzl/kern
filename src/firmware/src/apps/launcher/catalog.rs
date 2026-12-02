@@ -286,15 +286,19 @@ mod tests {
             .expect("pkgman.mod header must parse");
         assert_eq!(summary.abi, ::abi::VERSION);
         assert_eq!(summary.title(), "Packages");
+        assert_eq!(
+            summary.preamble.execution_class(),
+            Some(kernel::runtime::KrxClass::Paged)
+        );
         let exec = summary.exec().expect("pkgman.mod must have execution section");
-        let scratch_start = crate::data::arena::TRANSIENT_ARENA_BYTES
-            - KrxPreamble::MAX_HEADER_SIZE
-            - ((core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7);
+        let page_size = exec.page_size as usize;
+        assert!(page_size > 0 && page_size <= 2048);
         assert!(
-            (exec.payload_size as usize) <= scratch_start,
-            "pkgman.mod payload ({}) exceeds N1 scratch_start ({})",
+            (exec.payload_size as usize) + page_size <= crate::data::arena::TRANSIENT_ARENA_BYTES,
+            "pkgman.mod root ({}) + page ({}) exceeds TRANSIENT_ARENA_BYTES ({})",
             exec.payload_size,
-            scratch_start
+            page_size,
+            crate::data::arena::TRANSIENT_ARENA_BYTES
         );
     }
 
