@@ -116,11 +116,27 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             let mut cfg = [0u8; 20];
             if api.read_file(b"/pref/battery.cfg", &mut cfg) >= 20 {
                 let mv = clamp_i16(st.batt_tweak_mv, -500, 500).to_le_bytes();
+                let warn = st.batt_warn_mv.to_le_bytes();
+                let shut = st.batt_shut_mv.to_le_bytes();
                 set_byte(&mut cfg, 6, mv[0]);
                 set_byte(&mut cfg, 7, mv[1]);
+                set_byte(&mut cfg, 8, warn[0]);
+                set_byte(&mut cfg, 9, warn[1]);
+                set_byte(&mut cfg, 10, shut[0]);
+                set_byte(&mut cfg, 11, shut[1]);
                 save_cfg_crc(api, b"/pref/battery.cfg", &mut cfg, 20);
             }
             ret
+        }
+        CMD_DEV_VOICE_PROMPT_TOGGLE => {
+            let next = u8::from(st.voice_prompt == 0);
+            st.voice_prompt = next;
+            let mut cfg = [0u8; 80];
+            if api.read_file(b"/pref/audio.cfg", &mut cfg) >= 80 {
+                set_byte(&mut cfg, 5, next);
+                save_cfg_crc(api, b"/pref/audio.cfg", &mut cfg, 80);
+            }
+            0
         }
         _ => 0,
     }

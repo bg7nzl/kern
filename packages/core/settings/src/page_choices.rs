@@ -10,35 +10,34 @@ mod shared;
 use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
-/// `(prop_id, choice_table_id)` for every choice item across all 66 items, ordered by item index.
-/// `(0, 0)` for non-choice slots? Even smaller: store `(slice_start, count)` -> compact list of
-/// `(item_idx, prop_id, choice_table_id)` for the 22 choice items only (66 B total!).
-const CHOICE_ITEMS: [(u8, u8, u8); 22] = [
+/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 23 choice items.
+const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
     (0, prop::BACKLIGHT_TIME, CH_BL_TIME),
-    (5, prop::SHADING_MODE, CH_SHADING),
-    (7, prop::REFRESH_RATE, CH_REFRESH),
-    (10, prop::KEY_BEEP, CH_KEY_BEEP),
-    (14, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
-    (16, prop::PTT_MODE, CH_PTT_MODE),
-    (17, prop::AUTO_LOCK, CH_AUTO_LOCK),
-    (18, prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
-    (21, prop::BATTERY_TYPE, CH_BATT_K1),
-    (22, prop::BATTERY_FORMAT, CH_BATT_FMT),
-    (23, prop::AUTO_POWER_OFF, CH_AUTO_OFF),
-    (33, prop::LAUNCHER_STYLE, CH_LAUNCHER),
-    (36, prop::STARTUP_APP, CH_STARTUP),
-    (43, prop::CPU_CLOCK, CH_CPU_CLK),
-    (44, prop::UART_BAUD, CH_UART_BAUD),
-    (53, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
-    (54, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    (55, prop::HOLD_DELAY, CH_HOLD_DELAY),
-    (56, prop::REPEAT_RATE, CH_REPEAT),
+    (8, prop::KEY_BEEP, CH_KEY_BEEP),
+    (13, prop::PTT_MODE, CH_PTT_MODE),
+    (14, prop::AUTO_LOCK, CH_AUTO_LOCK),
+    (15, prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
+    (17, prop::BATTERY_TYPE, CH_BATT_K1),
+    (18, prop::BATTERY_FORMAT, CH_BATT_FMT),
+    (19, prop::AUTO_POWER_OFF, CH_AUTO_OFF),
+    (27, prop::LAUNCHER_STYLE, CH_LAUNCHER),
+    (30, prop::STARTUP_APP, CH_STARTUP),
+    (45, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
+    (46, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
+    (48, prop::SHADING_MODE, CH_SHADING),
+    (50, prop::REFRESH_RATE, CH_REFRESH),
+    (52, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
+    (54, prop::HOLD_DELAY, CH_HOLD_DELAY),
+    (55, prop::REPEAT_RATE, CH_REPEAT),
+    (58, prop::NAV_LAYOUT, CH_NAV_LAYOUT),
     (59, prop::POWER_PROFILE, CH_PWR_PROF),
-    (60, prop::PAGER_POLICY, CH_PAGER),
-    (61, prop::SWAP_POLICY, CH_SWAP),
+    (64, prop::PAGER_POLICY, CH_PAGER),
+    (65, prop::SWAP_POLICY, CH_SWAP),
+    (70, prop::CPU_CLOCK, CH_CPU_CLK),
+    (71, prop::UART_BAUD, CH_UART_BAUD),
 ];
 
-const CHOICE_SRCS: [&[u8]; 23] = [
+const CHOICE_SRCS: [&[u8]; 24] = [
     prop::options::BACKLIGHT_TIME.as_bytes(),
     prop::options::SHADING.as_bytes(),
     b"Quiet\0Std\0Turbo\0Ultra\0",
@@ -62,6 +61,7 @@ const CHOICE_SRCS: [&[u8]; 23] = [
     prop::options::HOLD_DELAY.as_bytes(),
     prop::options::REPEAT_RATE.as_bytes(),
     prop::options::POWER_PROFILE.as_bytes(),
+    b"UV-K1\0UV-K5\0",
 ];
 
 const CHOICE_BLOB_LEN: usize = {
@@ -74,9 +74,9 @@ const CHOICE_BLOB_LEN: usize = {
     n
 };
 
-const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 24]) = {
+const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 25]) = {
     let mut blob = [0u8; CHOICE_BLOB_LEN];
-    let mut offs = [0u16; 24];
+    let mut offs = [0u16; 25];
     let mut pos = 0usize;
     let mut i = 0usize;
     while i < CHOICE_SRCS.len() {
@@ -90,13 +90,13 @@ const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 24]) = {
         }
         i += 1;
     }
-    offs[23] = pos as u16;
+    offs[24] = pos as u16;
     (blob, offs)
 };
 
 #[inline(never)]
 fn choice_table(id: u8) -> &'static [u8] {
-    let idx = (id as usize).min(22);
+    let idx = (id as usize).min(23);
     let a = unsafe { *CHOICE_PACK.1.get_unchecked(idx) } as usize;
     let b = unsafe { *CHOICE_PACK.1.get_unchecked(idx + 1) } as usize;
     unsafe { core::slice::from_raw_parts(CHOICE_PACK.0.as_ptr().add(a), b - a) }
@@ -116,7 +116,7 @@ fn resolve_choice(meta: u8, raw: u8, is_k1: bool) -> (u8, u8) {
 
 #[inline(never)]
 fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
-    let lo = st.slice_start;
+    let lo = if st.view == VIEW_SUBMENU { 44u8.saturating_add(st.slice_start) } else { st.slice_start };
     let hi = lo.saturating_add(st.slice_count);
     let k1 = st.is_k1();
     let dst = subslice_mut(st.raw_mut(), 0, 160);

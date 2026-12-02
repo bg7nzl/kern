@@ -20,8 +20,8 @@ pub const PAGE_BANDPLANS: u8 = 5;
 pub const PAGE_BOOT: u8 = 6;
 pub const PAGE_ASSETS: u8 = 7;
 pub const PAGE_DEVICE: u8 = 8;
-pub const PAGE_INFO: u8 = 9;
-pub const PAGE_SYSTEM: u8 = 10;
+pub const PAGE_SYSTEM: u8 = 9;
+pub const PAGE_SUB_RENDER: u8 = 10;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
@@ -29,8 +29,6 @@ pub const VIEW_CATEGORY: u8 = 1;
 pub const VIEW_SUBMENU: u8 = 2;
 pub const VIEW_SHORTCUTS: u8 = 3;
 pub const VIEW_BANDPLANS: u8 = 4;
-pub const VIEW_BATT_INFO: u8 = 5;
-pub const VIEW_SYS_INFO: u8 = 6;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
 pub const CAT_COUNT: u8 = 9;
@@ -40,48 +38,59 @@ pub const CAT_SECURITY: u8 = 8;
 pub const CAT_NAMES: &[u8] =
     b"Display\0Audio\0Buttons\0Battery\0Device\0Apps\0Language\0System\0Security\0";
 pub const CAT_SLICES: [(u8, u8); 9] = [
-    (0, 8),
-    (8, 7),
-    (15, 6),
-    (21, 5),
-    (26, 6),
-    (32, 6),
-    (0, 0),
-    (38, 9),
-    (47, 5),
+    (0, 6),  // Display
+    (6, 6),  // Audio
+    (12, 5), // Buttons
+    (17, 4), // Battery
+    (21, 5), // Device
+    (26, 6), // Apps
+    (0, 0),  // Language (direct sheet)
+    (32, 7), // System
+    (39, 5), // Security
 ];
-pub const SUB_SLICES: [(u8, u8); 4] = [(52, 3), (55, 2), (57, 3), (60, 6)];
-pub const SUB_TITLES: &[u8] = b"Boot Splash\0Tweaks\0Battery Tweaks\0Runtime\0";
+pub const SUB_SLICES: [(u8, u8); 7] = [
+    (0, 3),  // Boot Splash
+    (3, 4),  // Display Tweaks
+    (7, 3),  // Audio Tweaks
+    (10, 5), // Button Tweaks
+    (15, 5), // Battery Tweaks
+    (20, 6), // Apps Runtime
+    (26, 2), // System Tweaks
+];
+pub const SUB_TITLES: &[u8] =
+    b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Battery Tweaks\0Runtime\0System Tweaks\0";
 
 // ── Action IDs ───────────────────────────────────────────────────────────────
 pub const ACT_INSTALLED_APPS: u8 = 1;
-pub const ACT_SYS_MODULES: u8 = 2;
-pub const ACT_SHORTCUTS: u8 = 3;
-pub const ACT_BANDPLANS: u8 = 4;
-pub const ACT_SUB_BATT_INFO: u8 = 5;
-pub const ACT_SYS_INFO: u8 = 6;
-pub const ACT_SUB_SPLASH: u8 = 7;
+pub const ACT_SHORTCUTS: u8 = 2;
+pub const ACT_BANDPLANS: u8 = 3;
+pub const ACT_SYS_INFO: u8 = 4;
+pub const ACT_SUB_SPLASH: u8 = 5;
+pub const ACT_SUB_DISP_TWEAKS: u8 = 6;
+pub const ACT_SUB_AUDIO_TWEAKS: u8 = 7;
 pub const ACT_SUB_BTN_TWEAKS: u8 = 8;
 pub const ACT_SUB_BATT_TWEAKS: u8 = 9;
 pub const ACT_SUB_RUNTIME: u8 = 10;
+pub const ACT_SUB_SYS_TWEAKS: u8 = 11;
 
-pub const ACT_RESET_SETTINGS: u8 = 11;
-pub const ACT_REBOOT_RADIO: u8 = 12;
-pub const ACT_ASSET_SPLASH: u8 = 13;
-pub const ACT_ASSET_ROGER: u8 = 14;
-pub const ACT_ASSET_JINGLE: u8 = 15;
-pub const ACT_DEV_MODEL: u8 = 17;
-pub const ACT_DEV_OWNER: u8 = 18;
-pub const ACT_DEV_TAG: u8 = 19;
-pub const ACT_DEV_RADIO_ID: u8 = 20;
-pub const ACT_SEC_PASSCODE: u8 = 21;
-pub const ACT_SEC_EXPOSE: u8 = 22;
-pub const ACT_SEC_STEALTH: u8 = 23;
-pub const ACT_SEC_DIGITS: u8 = 24;
-pub const ACT_SEC_MAX_TRIES: u8 = 25;
-pub const ACT_SYS_STORAGE: u8 = 26;
-pub const ACT_SYS_CALIB: u8 = 27;
-pub const ACT_SYS_DFU: u8 = 28;
+pub const ACT_RESET_SETTINGS: u8 = 12;
+pub const ACT_REBOOT_RADIO: u8 = 13;
+pub const ACT_ASSET_SPLASH: u8 = 14;
+pub const ACT_ASSET_ROGER: u8 = 15;
+pub const ACT_ASSET_JINGLE: u8 = 16;
+pub const ACT_DEV_MODEL: u8 = 18;
+pub const ACT_DEV_OWNER: u8 = 19;
+pub const ACT_DEV_TAG: u8 = 20;
+pub const ACT_DEV_RADIO_ID: u8 = 21;
+pub const ACT_SEC_PASSCODE: u8 = 22;
+pub const ACT_SEC_EXPOSE: u8 = 23;
+pub const ACT_SEC_STEALTH: u8 = 24;
+pub const ACT_SEC_DIGITS: u8 = 25;
+pub const ACT_SEC_MAX_TRIES: u8 = 26;
+pub const ACT_SYS_STORAGE: u8 = 27;
+pub const ACT_SYS_CALIB: u8 = 28;
+pub const ACT_SYS_DFU: u8 = 29;
+pub const ACT_AUDIO_VOICE_PROMPT: u8 = 30;
 
 // ── Item Kinds & Choice Table IDs ────────────────────────────────────────────
 pub const KIND_TOGGLE: u8 = 0;
@@ -112,6 +121,7 @@ pub const CH_SPLASH_DUR: u8 = 19;
 pub const CH_HOLD_DELAY: u8 = 20;
 pub const CH_REPEAT: u8 = 21;
 pub const CH_PWR_PROF: u8 = 22;
+pub const CH_NAV_LAYOUT: u8 = 23;
 
 // ── Page Command Opcodes ─────────────────────────────────────────────────────
 // Page 0: Category Render & Selected Item Metadata Lookup
@@ -162,12 +172,13 @@ pub const CMD_ASSETS_BOOT: u8 = 0;
 pub const CMD_ASSET_OPEN: u8 = 0;
 pub const CMD_ASSET_APPLY: u8 = 1;
 
-// Page 11: Device Identity & Battery Calib Tweak
+// Page 8: Device Identity, Battery Thresholds & Audio Voice Prompt
 pub const CMD_DEV_MODEL_SHEET: u8 = 0;
 pub const CMD_DEV_TEXT_PROMPT: u8 = 1;
 pub const CMD_DEV_MODEL_PICK: u8 = 2;
 pub const CMD_DEV_TEXT_APPLY: u8 = 3;
 pub const CMD_DEV_BATT_TWEAK_SAVE: u8 = 4;
+pub const CMD_DEV_VOICE_PROMPT_TOGGLE: u8 = 5;
 
 // Page 12: Live Telemetry (Battery Info + System Info)
 pub const CMD_INFO_BATT: u8 = 0;
@@ -210,7 +221,9 @@ pub const ASSET_ROGER: u8 = 1;
 pub const ASSET_JINGLE: u8 = 2;
 pub const ASSET_LANG: u8 = 3;
 
-pub const PROP_BATT_TWEAK: u8 = 0xFF;
+pub const PROP_BATT_TWEAK: u8 = 0xFD;
+pub const PROP_BATT_WARN: u8 = 0xFE;
+pub const PROP_BATT_SHUT: u8 = 0xFF;
 
 pub const VISIBLE_ROWS: u8 = 4;
 pub const ROW_START_Y: i16 = 10;
@@ -258,6 +271,8 @@ pub struct SharedState {
     pub cur_y: i16,
     pub target_y: i16,
     pub batt_tweak_mv: i16,
+    pub batt_warn_mv: u16,
+    pub batt_shut_mv: u16,
     pub anim_tick: u16,
     pub repeat_ms: u16,
     pub view: u8,
@@ -290,16 +305,12 @@ pub struct SharedState {
     pub dev_model_idx: u8,
     pub asset_domain: u8,
     pub asset_count: u8,
-    pub mod_only: u8,
+    pub voice_prompt: u8,
     pub sc_scope: u8,
     pub sc_slot: u8,
     pub sc_target_count: u8,
-    pub app_count: u8,
-    pub app_sel: u8,
-    pub detail_btn: u8,
     pub bp_count: u8,
     pub bp_sel: u8,
-    pub info_sel: u8,
     pub result: u8,
     pub modal_tag: u8,
     pub modal_res: u8,
@@ -323,6 +334,8 @@ impl SharedState {
             cur_y: 0,
             target_y: 0,
             batt_tweak_mv: 0,
+            batt_warn_mv: 6800,
+            batt_shut_mv: 6300,
             anim_tick: 0,
             repeat_ms: 0,
             view: VIEW_HOME,
@@ -355,16 +368,12 @@ impl SharedState {
             dev_model_idx: 0,
             asset_domain: 0,
             asset_count: 0,
-            mod_only: 0,
+            voice_prompt: 1,
             sc_scope: 0,
             sc_slot: 0,
             sc_target_count: 0,
-            app_count: 0,
-            app_sel: 0,
-            detail_btn: 0,
             bp_count: 0,
             bp_sel: 0,
-            info_sel: 0,
             result: 0,
             modal_tag: 0,
             modal_res: 0,

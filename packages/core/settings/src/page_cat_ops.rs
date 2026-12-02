@@ -14,28 +14,21 @@ use kern_sdk::{
 use shared::*;
 
 #[inline(never)]
-fn launch_mod(api: &KrxApiTable, st: &mut SharedState, idx: u8) -> u32 {
+fn launch_mod(api: &KrxApiTable, _st: &mut SharedState, idx: u8) -> u32 {
     const MOD_PATHS: &[u8] =
         b"/apps/sysinfo.krx\0/apps/storage.mod\0/apps/calib.mod\0/apps/dfu.mod\0/apps/pkgman.mod\0";
     let p = nth_packed_slice(MOD_PATHS, idx);
     if !p.is_empty() && api.launch_pkg(p) {
         return 0;
     }
-    if idx == 0 {
-        st.info_sel = 0;
-        st.top_row = 0;
-        scroll_adjust(st, 0, 7, false);
-        enter_view(api, st, VIEW_SYS_INFO, b"System Info", 16);
-    } else {
-        api.show_toast(b"Module Missing", 1200);
-    }
+    api.show_toast(b"Module Missing", 1200);
     0
 }
 
 #[inline(never)]
 fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
     match act {
-        ACT_INSTALLED_APPS | ACT_SYS_MODULES => {
+        ACT_INSTALLED_APPS => {
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
             launch_mod(api, st, 4)
@@ -50,21 +43,12 @@ fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             st.saved_cat_top = st.top_row;
             chain_page(PAGE_BANDPLANS, CMD_BP_LOAD, 0)
         }
-        ACT_SUB_BATT_INFO => {
-            st.saved_cat_sel = st.sel;
-            st.saved_cat_top = st.top_row;
-            st.info_sel = 0;
-            st.top_row = 0;
-            scroll_adjust(st, 0, 6, false);
-            enter_view(api, st, VIEW_BATT_INFO, b"Battery Info", 16);
-            0
-        }
         ACT_SYS_INFO => {
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
             launch_mod(api, st, 0)
         }
-        ACT_SUB_SPLASH..=ACT_SUB_RUNTIME => {
+        ACT_SUB_SPLASH..=ACT_SUB_SYS_TWEAKS => {
             let idx = (act - ACT_SUB_SPLASH) as usize;
             let (s, c) = unsafe { *SUB_SLICES.get_unchecked(idx) };
             st.saved_cat_sel = st.sel;
@@ -88,6 +72,7 @@ fn dispatch_action(api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SEC_EXPOSE..=ACT_SEC_DIGITS => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TOGGLE, act - ACT_SEC_PASSCODE),
         ACT_SEC_MAX_TRIES => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TRIES_OPEN, 0),
         ACT_SYS_STORAGE..=ACT_SYS_DFU => launch_mod(api, st, 1 + (act - ACT_SYS_STORAGE)),
+        ACT_AUDIO_VOICE_PROMPT => chain_page(PAGE_DEVICE, CMD_DEV_VOICE_PROMPT_TOGGLE, 0),
         _ => 0,
     }
 }
@@ -130,7 +115,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                     0
                 }
                 KIND_NUM => {
-                    st.editing = if st.sel_prop == PROP_BATT_TWEAK { 2 } else { 1 };
+                    st.editing = if st.sel_prop >= PROP_BATT_TWEAK { 2 } else { 1 };
                     0
                 }
                 KIND_CHOICE => chain_page(PAGE_CHOICES, CMD_CH_OPEN, 0),
@@ -246,6 +231,18 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 let next = clamp_i16(st.batt_tweak_mv + dir * 10, -500, 500);
                 let chg = next != st.batt_tweak_mv;
                 st.batt_tweak_mv = next;
+                u32::from(chg)
+            } else if st.sel_prop == PROP_BATT_WARN {
+                let lo = (st.batt_shut_mv as i16 + 200).max(6000);
+                let next = clamp_i16(st.batt_warn_mv as i16 + dir * 50, lo, 7600) as u16;
+                let chg = next != st.batt_warn_mv;
+                st.batt_warn_mv = next;
+                u32::from(chg)
+            } else if st.sel_prop == PROP_BATT_SHUT {
+                let hi = (st.batt_warn_mv as i16 - 200).min(7000);
+                let next = clamp_i16(st.batt_shut_mv as i16 + dir * 50, 5800, hi) as u16;
+                let chg = next != st.batt_shut_mv;
+                st.batt_shut_mv = next;
                 u32::from(chg)
             } else {
                 let cur = api.prop_get(st.sel_prop) as i16;

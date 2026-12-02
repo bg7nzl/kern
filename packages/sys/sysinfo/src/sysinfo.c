@@ -34,7 +34,7 @@ static const char SYSTEM_KEYS[] =
 static const char DEVICE_KEYS[] =
     "Model\0MCU\0Memory\0Serial\0MAC\0Chip ID\0QS-1";
 static const char STATUS_KEYS[] =
-    "Battery\0Batt Pack\0Batt ADC\0MCU Temp\0Uptime\0Stack Free";
+    "Battery\0Current\0Batt Pack\0Batt ADC\0MCU Temp\0Uptime\0Stack Free";
 static const char LEGAL_KEYS[] =
     "FCC\0CE RED\0SAR\0Limits";
 static const char LEGAL_VALS[] =
@@ -85,7 +85,7 @@ static void set_sb(const KrxApiTable* api, u8 enable) {
 static u8 tab_item_count(u8 tab) {
     if (tab == TAB_SYSTEM) return 6u;
     if (tab == TAB_DEVICE) return 7u;
-    if (tab == TAB_STATUS) return 6u;
+    if (tab == TAB_STATUS) return 7u;
     return 4u;
 }
 

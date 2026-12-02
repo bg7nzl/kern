@@ -54,15 +54,19 @@ u32 leaf3_entry(u32 op, const KrxApiTable* api, void* param) {
             buf[p] = 0;
         }
     } else if (idx == 1u) {
+        u16 ma = (u16)krx_prop_get32(api, KRX_PROP_BATT_MA);
+        u8 p = si_put_uint(api, buf, ma);
+        put_str3(buf + p, " mA", 3u);
+    } else if (idx == 2u) {
         u8 btype = krx_prop_get(api, KRX_PROP_BATT_TYPE);
         if (btype > 5u) btype = 5u;
         put_str3(buf, si_nth(BATT_PACKS, btype), 20u);
-    } else if (idx == 2u) {
+    } else if (idx == 3u) {
         u16 raw = (u16)krx_prop_get32(api, KRX_PROP_BATT_ADC);
         u8 p = put_str3(buf, "raw ", 4u);
         p += si_put_uint(api, buf + p, raw);
         buf[p] = 0;
-    } else if (idx == 3u) {
+    } else if (idx == 4u) {
         i16 deci_c = (i16)krx_prop_get32(api, KRX_PROP_MCU_TEMP);
         u8 p = 0;
         if (deci_c < 0) {
@@ -77,7 +81,7 @@ u32 leaf3_entry(u32 op, const KrxApiTable* api, void* param) {
         buf[p++] = ' ';
         buf[p++] = 'C';
         buf[p] = 0;
-    } else if (idx == 4u) {
+    } else if (idx == 5u) {
         u32 secs = krx_uptime_secs(api);
         u32 s = 0, mins = si_udivmod(api, secs, 60u, &s);
         u32 m = 0, h = si_udivmod(api, mins > 5999u ? 5999u : mins, 60u, &m);

@@ -35,8 +35,6 @@ fn cur_count(st: &SharedState) -> u8 {
         VIEW_CATEGORY | VIEW_SUBMENU => st.slice_count,
         VIEW_SHORTCUTS => 21,
         VIEW_BANDPLANS => st.bp_count,
-        VIEW_BATT_INFO => 6,
-        VIEW_SYS_INFO => 7,
         _ => 0,
     }
 }
@@ -69,16 +67,14 @@ fn step_dir(api: &KrxApiTable, st: &mut SharedState, dir: i8) {
         return;
     }
     let anim = api.prop_get(prop::UI_ANIMATIONS) != 0;
-    const SEL_OFF: [u8; 7] = [
+    const SEL_OFF: [u8; 5] = [
         core::mem::offset_of!(SharedState, sel) as u8,
         core::mem::offset_of!(SharedState, sel) as u8,
         core::mem::offset_of!(SharedState, sel) as u8,
         core::mem::offset_of!(SharedState, sel) as u8,
         core::mem::offset_of!(SharedState, bp_sel) as u8,
-        core::mem::offset_of!(SharedState, info_sel) as u8,
-        core::mem::offset_of!(SharedState, info_sel) as u8,
     ];
-    let off = unsafe { *SEL_OFF.get_unchecked((st.view as usize).min(6)) } as usize;
+    let off = unsafe { *SEL_OFF.get_unchecked((st.view as usize).min(4)) } as usize;
     let s = unsafe { &mut *(st as *mut SharedState as *mut u8).add(off) };
     let next = if dir < 0 {
         if *s == 0 { total - 1 } else { *s - 1 }
@@ -96,7 +92,7 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
     match ev.kind {
         KRX_EV_TICK => {
             st.tick_ctr = st.tick_ctr.wrapping_add(1);
-            let mut redraw = st.view == VIEW_BATT_INFO || st.view == VIEW_SYS_INFO;
+            let mut redraw = false;
             let diff = st.target_y - st.cur_y;
             if diff != 0 {
                 st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
@@ -150,7 +146,8 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
             if k == key::MENU || k == key::KEY5 {
                 if (st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU) && st.editing == 0 {
                     let row = st.sel;
-                    run_page(api, PAGE_CAT_RENDER, st, CMD_CAT_LOAD_SEL, row);
+                    let pg = if st.view == VIEW_SUBMENU { PAGE_SUB_RENDER } else { PAGE_CAT_RENDER };
+                    run_page(api, pg, st, CMD_CAT_LOAD_SEL, row);
                 }
                 run_page(api, PAGE_CAT_OPS, st, CMD_OPS_CONFIRM, 0);
                 return 1;
@@ -205,15 +202,13 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
         finish_list_frame(api, st.cur_y, count);
     } else {
         // Table-driven subview render dispatch `(page_id, cmd)`
-        const VIEW_PAGES: [(u8, u8); 6] = [
+        const VIEW_PAGES: [(u8, u8); 4] = [
             (PAGE_CAT_RENDER, CMD_CAT_RENDER),
-            (PAGE_CAT_RENDER, CMD_CAT_RENDER),
+            (PAGE_SUB_RENDER, CMD_CAT_RENDER),
             (PAGE_SC_RENDER, CMD_SC_RENDER),
             (PAGE_BANDPLANS, CMD_BP_RENDER),
-            (PAGE_INFO, CMD_INFO_BATT),
-            (PAGE_INFO, CMD_INFO_SYS),
         ];
-        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(5)) };
+        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(3)) };
         run_page(api, pg, st, cmd, 0);
         finish_list_frame(api, st.cur_y, cur_count(st));
     }
