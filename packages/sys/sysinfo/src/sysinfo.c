@@ -197,79 +197,9 @@ static const char* format_device_val(const KrxApiTable* api, u8 idx, char* buf) 
 }
 
 static const char* format_status_val(const KrxApiTable* api, u8 idx, char* buf) {
-    if (idx == 0u) {
-        u16 mv = (u16)krx_prop_get32(api, KRX_PROP_BATT_MV);
-        u8 pct = krx_prop_get(api, KRX_PROP_BATT_PCT);
-        u8 chg = krx_prop_get(api, KRX_PROP_CHARGING);
-        u8 crit = krx_prop_get(api, KRX_PROP_BATT_CRIT);
-        u8 low = krx_prop_get(api, KRX_PROP_BATT_LOW);
-        u32 rem = 0, volts = si_udivmod(api, mv, 1000u, &rem);
-        u32 centi = si_udivmod(api, rem, 10u, 0);
-        u8 p = si_put_uint(api, buf, volts);
-        buf[p++] = '.';
-        si_put_2d(api, buf + p, centi);
-        p += 2u;
-        buf[p++] = 'V';
-        buf[p++] = ' ';
-        p += si_put_uint(api, buf + p, pct);
-        buf[p++] = '%';
-        if (chg) {
-            put_str(buf + p, " CHG", 4u);
-        } else if (crit) {
-            put_str(buf + p, " CRIT", 5u);
-        } else if (low) {
-            put_str(buf + p, " LOW", 4u);
-        } else {
-            buf[p] = 0;
-        }
-        return buf;
-    }
-    if (idx == 1u) {
-        u8 btype = krx_prop_get(api, KRX_PROP_BATT_TYPE);
-        if (btype > 5u) btype = 5u;
-        return si_nth(BATT_PACKS, btype);
-    }
-    if (idx == 2u) {
-        u16 raw = (u16)krx_prop_get32(api, KRX_PROP_BATT_ADC);
-        u8 p = put_str(buf, "raw ", 4u);
-        p += si_put_uint(api, buf + p, raw);
-        buf[p] = 0;
-        return buf;
-    }
-    if (idx == 3u) {
-        i16 deci_c = (i16)krx_prop_get32(api, KRX_PROP_MCU_TEMP);
-        u8 p = 0;
-        if (deci_c < 0) {
-            buf[p++] = '-';
-            deci_c = (i16)(-deci_c);
-        }
-        u32 tenths = 0;
-        u32 whole = si_udivmod(api, (u32)(u16)deci_c, 10u, &tenths);
-        p += si_put_uint(api, buf + p, whole);
-        buf[p++] = '.';
-        buf[p++] = (char)('0' + tenths);
-        buf[p++] = ' ';
-        buf[p++] = 'C';
-        buf[p] = 0;
-        return buf;
-    }
-    if (idx == 4u) {
-        u32 secs = krx_uptime_secs(api);
-        u32 s = 0, mins = si_udivmod(api, secs, 60u, &s);
-        u32 m = 0, h = si_udivmod(api, mins > 5999u ? 5999u : mins, 60u, &m);
-        si_put_2d(api, buf + 0, h);
-        buf[2] = ':';
-        si_put_2d(api, buf + 3, m);
-        buf[5] = ':';
-        si_put_2d(api, buf + 6, s);
-        buf[8] = 0;
-        return buf;
-    }
-    u16 cur = krx_sys_stack_free(api);
-    u8 p = si_put_uint(api, buf, cur);
-    buf[p++] = 'B';
-    buf[p] = 0;
-    return buf;
+    buf[0] = (char)idx;
+    krx_leaf_call(api, 3u, (u32)(unsigned long)buf);
+    return buf[0] ? buf : S_UNK;
 }
 
 static void render_kv_tab(const KrxApiTable* api, u8 tab, u8 inner_y, u8 inner_h) {

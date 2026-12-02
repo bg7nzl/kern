@@ -10,6 +10,7 @@ root = "sysinfo.c"
 blocks = [
     "leaf1.c",
     "leaf2.c",
+    "leaf3.c",
 ]
 
 # Placement in Settings -> System.
