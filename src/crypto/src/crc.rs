@@ -56,7 +56,11 @@ impl CrcEngine {
         crc
     }
 
-    /// Progressively update IEEE 802.3 CRC-32 state using a 16-entry nibble LUT (4x faster on M0+).
+    /// Progressively update IEEE 802.3 CRC-32 state using a 16-entry nibble LUT in 0-wait-state SRAM.
+    #[cfg_attr(
+        all(target_arch = "arm", not(test)),
+        unsafe(link_section = ".data.ramfunc")
+    )]
     pub fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
         for &byte in data {
             crc ^= byte as u32;

@@ -211,6 +211,16 @@ const DMA_UART_RX_CFG: DmaConfig = DmaConfig {
     circular: true,
 };
 
+const DMA_UART_TX_CFG: DmaConfig = DmaConfig {
+    direction: Direction::MemToPeriph,
+    priority: Priority::Medium,
+    mem_size: DataSize::Byte8,
+    periph_size: DataSize::Byte8,
+    mem_inc: true,
+    periph_inc: false,
+    circular: false,
+};
+
 #[inline(always)]
 fn dma_rx_head() -> u8 {
     let rem = remaining_count(CH_USART1_RX);
@@ -239,6 +249,12 @@ pub fn init() {
         let _ = usart::USART_SR.read_volatile();
         let _ = usart::USART_DR.read_volatile();
     }
+
+    // Arm DMA1 Channel 5 (`req::USART1_TX = 0x08`) for gapless TX bursts
+    let mut tx_ch = DmaChannel::new(crate::dma::CH_USART1_TX);
+    tx_ch.disable();
+    tx_ch.clear_flags();
+    tx_ch.remap(req::USART1_TX);
 
     // Arm DMA1 Channel 6 (`req::USART1_RX = 0x07`) in permanent 256-byte circular mode
     let mut ch = DmaChannel::new(CH_USART1_RX);
@@ -315,10 +331,39 @@ pub fn write_byte(byte: u8) -> Result<(), UartError> {
     UsartInstance::USART1.write_byte(byte)
 }
 
-/// Transmit a byte slice (blocking).
+/// Transmit a byte slice via `DMA1_Ch5` (`>= 8 B`) or direct TXE polling (`< 8 B`).
 pub fn write_bytes(data: &[u8]) -> Result<(), UartError> {
+    if data.is_empty() {
+        return Ok(());
+    }
     mark_activity();
-    UsartInstance::USART1.write_bytes(data)
+    if data.len() < 8 || data.len() > u16::MAX as usize {
+        return UsartInstance::USART1.write_bytes(data);
+    }
+    UsartInstance::USART1.wait_tx_complete();
+    let mut ch = DmaChannel::new(crate::dma::CH_USART1_TX);
+    let ok = {
+        let xfer = ch.start_scoped(
+            &DMA_UART_TX_CFG,
+            usart::USART_DR as u32,
+            data.as_ptr() as u32,
+            data.len() as u16,
+        );
+        unsafe {
+            let cr3 = usart::USART_CR3.read_volatile();
+            usart::USART_CR3.write_volatile(cr3 | usart::CR3_DMAT);
+        }
+        xfer.wait(2_000_000)
+    };
+    unsafe {
+        let cr3 = usart::USART_CR3.read_volatile();
+        usart::USART_CR3.write_volatile(cr3 & !usart::CR3_DMAT);
+    }
+    if !ok {
+        return Err(UartError::Timeout);
+    }
+    UsartInstance::USART1.wait_tx_complete();
+    Ok(())
 }
 
 /// Wait until all transmitted bytes have completely shifted out (Transmission Complete).

@@ -454,6 +454,23 @@ impl Py32Soc {
                 }
             }
         }
+        // Pump outgoing RigWire UART bytes from `DMA1_Ch5` (`CR3_DMAT`, req = 0x08)
+        if (self.usart1_cr3 & (1 << 7)) != 0
+            && (self.dma[4].ccr & 1) != 0
+            && self.dma[4].cndtr > 0
+        {
+            while self.dma[4].cndtr > 0 {
+                let src = self.dma[4].cmar;
+                let b = self.read_u8(src);
+                self.uart_tx_fifo.push_back(b);
+                if (self.dma[4].ccr & (1 << 7)) != 0 {
+                    self.dma[4].cmar = self.dma[4].cmar.wrapping_add(1);
+                }
+                self.dma[4].cndtr -= 1;
+            }
+            self.dma_isr |= 0x3 << 16; // GIF5 | TCIF5
+            self.dma[4].ccr &= !1;
+        }
     }
 
     /// Fast-forward idle `WFI` up to the next SysTick boundary (instant sleep wakeup / zero busy-spin).
@@ -533,6 +550,26 @@ impl Py32Soc {
         }
     }
 
+    fn push_usart1_tx_byte(&mut self, b: u8) {
+        self.uart_tx_fifo.push_back(b);
+        if b == b'\n' {
+            let line = self.serial_line_buf.trim_end_matches('\r').to_string();
+            if !line.is_empty() {
+                if self.serial_lines.len() >= 64 {
+                    self.serial_lines.pop_front();
+                }
+                self.serial_lines.push_back(line);
+            }
+            self.serial_line_buf.clear();
+        } else if (b.is_ascii_graphic() || b == b' ' || b == b'\r')
+            && self.serial_line_buf.len() < 160
+        {
+            self.serial_line_buf.push(b as char);
+        } else if b == 0 {
+            self.serial_line_buf.clear();
+        }
+    }
+
     fn run_dma_bursts(&mut self) {
         // Channel 2: SPI1_TX -> ST7565 LCD
         if (self.spi1_cr2 & 2) != 0 && (self.dma[1].ccr & 1) != 0 && self.dma[1].cndtr > 0 {
@@ -591,6 +628,26 @@ impl Py32Soc {
                 self.dma[2].cndtr = 0;
                 self.dma_isr |= 0x7 << 8;
             }
+        }
+
+        // Channel 5: USART1_TX (`CR3_DMAT`, bit 7)
+        if (self.usart1_cr3 & (1 << 7)) != 0
+            && (self.dma[4].ccr & 1) != 0
+            && self.dma[4].cndtr > 0
+        {
+            let count = self.dma[4].cndtr;
+            let minc = (self.dma[4].ccr & (1 << 7)) != 0;
+            for i in 0..count {
+                let src = if minc {
+                    self.dma[4].cmar.wrapping_add(i)
+                } else {
+                    self.dma[4].cmar
+                };
+                let b = self.peek_mem_byte(src);
+                self.push_usart1_tx_byte(b);
+            }
+            self.dma[4].cndtr = 0;
+            self.dma_isr |= 0x7 << 16;
         }
     }
 
@@ -995,28 +1052,16 @@ impl Py32Soc {
             // USART1
             0x4001_3804 => {
                 let b = (val & 0xFF) as u8;
-                self.uart_tx_fifo.push_back(b);
-                if b == b'\n' {
-                    let line = self.serial_line_buf.trim_end_matches('\r').to_string();
-                    if !line.is_empty() {
-                        if self.serial_lines.len() >= 64 {
-                            self.serial_lines.pop_front();
-                        }
-                        self.serial_lines.push_back(line);
-                    }
-                    self.serial_line_buf.clear();
-                } else if (b.is_ascii_graphic() || b == b' ' || b == b'\r')
-                    && self.serial_line_buf.len() < 160
-                {
-                    self.serial_line_buf.push(b as char);
-                } else if b == 0 {
-                    // RigWire COBS delimiter: discard binary noise from ASCII banner buffer
-                    self.serial_line_buf.clear();
-                }
+                self.push_usart1_tx_byte(b);
             }
             0x4001_3808 => self.usart1_brr = val,
             0x4001_380C => self.usart1_cr1 = val,
-            0x4001_3814 => self.usart1_cr3 = val,
+            0x4001_3814 => {
+                self.usart1_cr3 = val;
+                if (val & (1 << 7)) != 0 {
+                    self.run_dma_bursts();
+                }
+            }
             // DMA1 (0x4002_0000 ..= 0x4002_0093)
             0x4002_0004 => {
                 // DMA_IFCR: GIFx clears GIFx | TCIFx | HTIFx | TEIFx for channel x

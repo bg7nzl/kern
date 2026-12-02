@@ -67,7 +67,8 @@ pub struct KernFS<'a, D: BlockDevice> {
     pub(crate) in_gc: bool,
     pub(crate) block_seq: u16,
     pub(crate) cur_alloc_block: u16,
-    pub(crate) hot_ino: u16,
+    pub(crate) hot_next: u8,
+    pub(crate) _pad_hot: u8,
     pub(crate) active_files: u16,
     pub(crate) cur_page: u16,
     pub(crate) data_ino: u16,
@@ -78,7 +79,8 @@ pub struct KernFS<'a, D: BlockDevice> {
     pub(crate) super_seq: u32,
     pub(crate) global_gen: u32,
     pub(crate) total_erases: u32,
-    pub(crate) hot_hash: u32,
+    pub(crate) hot_hashes: [u32; 4],
+    pub(crate) hot_inos: [u16; 4],
     pub(crate) cur_tag: PageTag,
     pub(crate) cur_inode: Inode,
     pub(crate) meta_pages: [u16; MAX_META_GROUPS],
@@ -168,9 +170,43 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         self.data_ino = 0;
     }
 
+    #[inline(always)]
+    pub(crate) fn hot_cache_clear(&mut self) {
+        self.hot_hashes = [0; 4];
+        self.hot_inos = [0; 4];
+        self.hot_next = 0;
+    }
+
+    #[inline(always)]
+    pub(crate) fn hot_cache_evict_ino(&mut self, ino: u16) {
+        let mut i = 0usize;
+        while i < 4 {
+            if self.hot_inos[i] == ino {
+                self.hot_inos[i] = 0;
+                self.hot_hashes[i] = 0;
+            }
+            i += 1;
+        }
+    }
+
+    #[inline(always)]
+    fn hot_cache_insert(&mut self, hash: u32, ino: u16) {
+        let mut i = 0usize;
+        while i < 4 {
+            if self.hot_hashes[i] == hash && self.hot_inos[i] >= 2 {
+                self.hot_inos[i] = ino;
+                return;
+            }
+            i += 1;
+        }
+        let slot = (self.hot_next & 3) as usize;
+        self.hot_hashes[slot] = hash;
+        self.hot_inos[slot] = ino;
+        self.hot_next = self.hot_next.wrapping_add(1) & 3;
+    }
+
     pub(crate) fn reset_tables(&mut self) {
-        self.hot_hash = 0;
-        self.hot_ino = 0;
+        self.hot_cache_clear();
         self.cur_inode.ino = 0;
         self.invalidate_cache();
         self.active_files = 0;
@@ -543,17 +579,26 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
 
     pub(crate) fn lookup_inode(&mut self, path: &str) -> Result<(), FsError> {
         let hash = CrcEngine::crc32(path.as_bytes());
-        if self.mounted && self.hot_ino >= 2 && self.hot_hash == hash {
-            if self.cur_inode.ino == self.hot_ino {
-                return Ok(());
-            }
-            if self.read_inode(self.hot_ino, None).unwrap_or(false) {
-                return Ok(());
+        if self.mounted {
+            let mut i = 0usize;
+            while i < 4 {
+                let ino = self.hot_inos[i];
+                if ino >= 2 && self.hot_hashes[i] == hash {
+                    if self.cur_inode.ino == ino {
+                        return Ok(());
+                    }
+                    if self.read_inode(ino, None).unwrap_or(false) {
+                        return Ok(());
+                    }
+                    self.hot_inos[i] = 0;
+                    self.hot_hashes[i] = 0;
+                    break;
+                }
+                i += 1;
             }
         }
         self.resolve_path(path, false)?;
-        self.hot_hash = hash;
-        self.hot_ino = self.cur_inode.ino;
+        self.hot_cache_insert(hash, self.cur_inode.ino);
         Ok(())
     }
 
@@ -981,7 +1026,9 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
 
         let mut old_depth = 0u8;
         let mut old_ptrs = core::mem::MaybeUninit::<[u8; MAX_INLINE_LEN]>::uninit();
-        self.hot_ino = 0;
+        if has_existing {
+            self.hot_cache_evict_ino(self.cur_inode.ino);
+        }
         self.invalidate_cache();
         if has_existing {
             if !self.cur_inode.is_inline() {
@@ -1012,8 +1059,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
             self.cur_inode.depth = DEPTH_DIRECT;
             self.write_pages_at(0, data)?;
         }
-        self.hot_hash = CrcEngine::crc32(path.as_bytes());
-        self.hot_ino = self.cur_inode.ino;
+        self.hot_cache_insert(CrcEngine::crc32(path.as_bytes()), self.cur_inode.ino);
 
         if has_existing {
             if old_depth != 0 {

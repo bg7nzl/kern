@@ -498,8 +498,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
 
         src_inode.generation = self.global_gen + 1;
         self.commit_inode(&src_inode, &[])?;
-        self.hot_ino = 0;
-        self.hot_hash = 0;
+        self.hot_cache_clear();
         self.cur_inode.ino = 0;
         Ok(())
     }
@@ -522,9 +521,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         }
         self.cur_inode = Inode::EMPTY;
         self.commit_inode_at(ino, None, &[])?;
-        if self.hot_ino == ino {
-            self.hot_ino = 0;
-        }
+        self.hot_cache_evict_ino(ino);
         self.mark_tree_obsolete(depth, &ptrs);
         if !is_dir {
             self.active_files = self.active_files.saturating_sub(1);

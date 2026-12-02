@@ -407,7 +407,10 @@ def main():
     dist_manifest = dist_dir / f"{stem}.manifest.json"
     dist_sums = dist_dir / "SHA256SUMS"
 
-    # Latest convenience aliases in `target/` for flasher, emu, bloat.py, and release scripts
+    # Latest convenience aliases in `target/` for flasher, emu, bloat.py, and release scripts.
+    # Only update when building the default target (`not args.target`) so cross-building
+    # a secondary board (e.g. `--target UV-K10Pro`) never clobbers the default UV-K1 image.
+    update_default_aliases = not args.target
     target_bin = root_dir / "target" / "firmware.bin"
     target_packed = root_dir / "target" / "firmware_packed.bin"
     target_kfw = root_dir / "target" / "kern.kfw"
@@ -424,7 +427,8 @@ def main():
     if code != 0:
         print(f" {RED}{INVERT} ERROR {RESET} Objcopy failed: {stderr}")
         sys.exit(1)
-    shutil.copy2(dist_bin, target_bin)
+    if update_default_aliases:
+        shutil.copy2(dist_bin, target_bin)
 
     # Step 4: Pack Bootloader Image (XOR Obfuscation for Quansheng bootloader)
     print(f" {BLUE}{INVERT} PACK  {RESET} Packing Quansheng bootloader image ({dist_qs.name})...")
@@ -434,7 +438,8 @@ def main():
         if code != 0:
             print(f" {RED}{INVERT} ERROR {RESET} Packing failed: {stderr}")
             sys.exit(1)
-        shutil.copy2(dist_qs, target_packed)
+        if update_default_aliases:
+            shutil.copy2(dist_qs, target_packed)
     else:
         print(f" {YELLOW}{INVERT} SKIP  {RESET} tools/pack.py not found, skipping bootloader packaging.")
 
@@ -478,12 +483,14 @@ def main():
         if res_ver.returncode != 0:
             print(f" {RED}{INVERT} ERROR {RESET} KFW verification failed: {res_ver.stderr or res_ver.stdout}")
             sys.exit(1)
-        shutil.copy2(dist_kfw, target_kfw)
+        if update_default_aliases:
+            shutil.copy2(dist_kfw, target_kfw)
 
     # Step 4.1: Stage Native ARM ELF for `kern-emu` & GDB/SWD debugging
     if elf_path.exists():
         shutil.copy2(elf_path, dist_elf)
-        shutil.copy2(elf_path, target_elf)
+        if update_default_aliases:
+            shutil.copy2(elf_path, target_elf)
 
     # Step 4.2: Emit Standard Build Manifest & GNU SHA256SUMS
     staged = [p for p in (dist_kfw, dist_qs, dist_bin, dist_elf) if p.exists()]

@@ -18,11 +18,13 @@ pub mod req {
 /// - Ch 2: `SPI1_TX` (`ST7565` LCD strip/page burst)
 /// - Ch 3: `SPI2_RX` (`PY25Q16` 24 MHz NOR Flash read burst)
 /// - Ch 4: `SPI2_TX` (`PY25Q16` 24 MHz NOR Flash write / dummy-clock burst)
+/// - Ch 5: `USART1_TX` (gapless hardware serial/RigWire TX burst)
 /// - Ch 6: `USART1_RX` (`256 B` hardware circular serial/RigWire RX ring)
 pub const CH_ADC1: u8 = 1;
 pub const CH_SPI1_TX: u8 = 2;
 pub const CH_SPI2_RX: u8 = 3;
 pub const CH_SPI2_TX: u8 = 4;
+pub const CH_USART1_TX: u8 = 5;
 pub const CH_USART1_RX: u8 = 6;
 
 /// Read live remaining transfer count (`DMA1_CNDTRx`) for circular DMA ring head calculation.
