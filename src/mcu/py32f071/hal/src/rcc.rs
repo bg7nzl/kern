@@ -338,8 +338,7 @@ unsafe fn enable_pll_and_switch(pll_mul: u32, ws: u32) {
     }
 }
 
-unsafe fn set_hsi_fs(is_24mhz: bool) {
-    let target_fs = if is_24mhz { 4 } else { 2 };
+unsafe fn set_hsi_fs_code(target_fs: u32) {
     unsafe {
         let icscr = rcc::RCC_ICSCR.read_volatile();
         if ((icscr >> 13) & 0x07) == target_fs {
@@ -350,10 +349,10 @@ unsafe fn set_hsi_fs(is_24mhz: bool) {
         let val = if target_fs == boot_fs && BOOT_ICSCR != 0 {
             BOOT_ICSCR & 0xFFFF
         } else {
-            let addr = if is_24mhz {
-                0x1FFF_3220 as *const u32
-            } else {
-                0x1FFF_3210 as *const u32
+            let addr = match target_fs {
+                4 => 0x1FFF_3220 as *const u32, // 24.00 MHz factory trim
+                3 => 0x1FFF_3218 as *const u32, // 22.12 MHz factory trim (CPU Beat-Shift)
+                _ => 0x1FFF_3210 as *const u32, // 16.00 MHz factory trim
             };
             let cal = addr.read_volatile();
             let trim = if cal != 0xFFFF_FFFF && (cal & 0x1FFF) != 0x1FFF && (cal & 0x1FFF) != 0 {
@@ -369,20 +368,21 @@ unsafe fn set_hsi_fs(is_24mhz: bool) {
         while (rcc::RCC_CR.read_volatile() & rcc::CR_HSIRDY) == 0 {
             core::hint::spin_loop();
         }
-        crate::flash::InternalFlash::sync_timing_for_hsi(is_24mhz);
+        crate::flash::InternalFlash::sync_timing_for_hsi(target_fs >= 3);
     }
 }
 
-/// Switch system clock to one of the 5 discrete hardware speeds:
+/// Switch system clock to one of the 6 discrete hardware speeds:
 /// 0: 16 MHz (Direct HSI, PLL OFF, 0WS)
 /// 1: 24 MHz (Direct HSI, PLL OFF, 0WS)
 /// 2: 32 MHz (HSI 16 MHz * PLL 2X, 1WS) - RF Sweet Spot
 /// 3: 48 MHz (HSI 16 MHz * PLL 3X, 1WS) - Default / USB Full-Speed (CTC SOF-lockable)
 /// 4: 72 MHz (HSI 24 MHz * PLL 3X, 2WS) - High Performance
+/// 5: 44.24 MHz (HSI 22.12 MHz * PLL 2X, 1WS) - CPU Beat-Shift (clears 144/432 MHz birdies)
 static CURRENT_SYSCLK_IDX: AtomicU8 = AtomicU8::new(0xFF);
 
 pub fn set_sysclk_index(idx: u8) {
-    let idx = if idx > 4 { 3 } else { idx };
+    let idx = if idx > 5 { 3 } else { idx };
     if CURRENT_SYSCLK_IDX.load(Ordering::Relaxed) == idx {
         unsafe {
             if idx == 3 && (rcc::RCC_APB1ENR.read_volatile() & rcc::APB1ENR_USBD) != 0 {
@@ -392,7 +392,11 @@ pub fn set_sysclk_index(idx: u8) {
         return;
     }
     CURRENT_SYSCLK_IDX.store(idx, Ordering::Relaxed);
-    let hsi_24 = idx == 1 || idx == 4;
+    let target_fs = match idx {
+        1 | 4 => 4, // 24 MHz HSI
+        5 => 3,     // 22.12 MHz HSI (Beat-Shift)
+        _ => 2,     // 16 MHz HSI
+    };
     let wait_states = if idx < 2 {
         pac::flash::ACR_LATENCY_0WS
     } else if idx == 4 {
@@ -404,9 +408,9 @@ pub fn set_sysclk_index(idx: u8) {
         set_ctc_usb_sof(false);
         unsafe {
             switch_to_hsi_disable_pll();
-            set_hsi_fs(hsi_24);
+            set_hsi_fs_code(target_fs);
             if idx >= 2 {
-                let mul = if idx >= 3 {
+                let mul = if idx == 3 || idx == 4 {
                     rcc::PLLCFGR_PLLMUL_3X
                 } else {
                     rcc::PLLCFGR_PLLMUL_2X
@@ -455,6 +459,13 @@ pub fn set_sysclk_48mhz() {
 #[inline]
 pub fn set_sysclk_72mhz() {
     set_sysclk_index(4);
+}
+
+/// CPU Beat-Shift clock (`44.24 MHz` = `22.12 MHz` HSI × `PLL 2X`, `1WS`):
+/// physically moves 48/72 MHz MCU harmonics >10 MHz away from 144.000 & 432.000 MHz.
+#[inline]
+pub fn set_sysclk_44mhz_beat_shift() {
+    set_sysclk_index(5);
 }
 
 #[inline]

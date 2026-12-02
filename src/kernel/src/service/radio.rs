@@ -2,6 +2,7 @@
 
 pub mod af;
 pub mod agc;
+pub mod birdie;
 pub mod channel;
 pub mod claims;
 pub mod engine;
@@ -23,6 +24,7 @@ pub mod watch;
 
 pub use af::*;
 pub use agc::*;
+pub use birdie::*;
 pub use channel::*;
 pub use claims::*;
 pub use engine::*;

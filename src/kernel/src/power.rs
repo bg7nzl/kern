@@ -114,6 +114,8 @@ pub mod clock_reason {
     pub const AUDIO_DSP: u8 = 1 << 2;
     pub const SPECTRUM: u8 = 1 << 3;
     pub const USER_BOOST: u8 = 1 << 4;
+    /// Tuned near an MCU clock birdie (e.g. 144/432 MHz): shift to 44.24 MHz (22.12 MHz HSI x2).
+    pub const RF_BEAT_SHIFT: u8 = 1 << 5;
 }
 
 /// Dynamic MCU clock governor (16 / 24 / 32 / 48 / 72 MHz) with hardware-safe floor enforcement.
@@ -149,6 +151,10 @@ impl ClockGovernor {
         if (self.reasons & clock_reason::USB_ACTIVE) != 0 {
             return 48;
         }
+        // CPU Beat-Shift moves 48/72 MHz MCU harmonics >10 MHz away from 144/432 MHz amateur bands.
+        if (self.reasons & clock_reason::RF_BEAT_SHIFT) != 0 {
+            return 44;
+        }
         let mut target = self.preferred_mhz;
         if (self.reasons & clock_reason::WIRE_LINK) != 0 && target < 48 {
             target = 48;
@@ -183,6 +189,16 @@ mod tests {
         gov.release(clock_reason::USB_ACTIVE);
         assert_eq!(gov.target_mhz(), 72);
         gov.release(clock_reason::SPECTRUM);
+        assert_eq!(gov.target_mhz(), 16);
+
+        // CPU Beat-Shift selects 44.24 MHz when USB is inactive, but USB_ACTIVE always wins (48 MHz)
+        gov.acquire(clock_reason::RF_BEAT_SHIFT);
+        assert_eq!(gov.target_mhz(), 44);
+        gov.acquire(clock_reason::USB_ACTIVE);
+        assert_eq!(gov.target_mhz(), 48);
+        gov.release(clock_reason::USB_ACTIVE);
+        assert_eq!(gov.target_mhz(), 44);
+        gov.release(clock_reason::RF_BEAT_SHIFT);
         assert_eq!(gov.target_mhz(), 16);
     }
 
