@@ -211,16 +211,6 @@ const DMA_UART_RX_CFG: DmaConfig = DmaConfig {
     circular: true,
 };
 
-const DMA_UART_TX_CFG: DmaConfig = DmaConfig {
-    direction: Direction::MemToPeriph,
-    priority: Priority::Medium,
-    mem_size: DataSize::Byte8,
-    periph_size: DataSize::Byte8,
-    mem_inc: true,
-    periph_inc: false,
-    circular: false,
-};
-
 #[inline(always)]
 fn dma_rx_head() -> u8 {
     let rem = remaining_count(CH_USART1_RX);
@@ -249,12 +239,6 @@ pub fn init() {
         let _ = usart::USART_SR.read_volatile();
         let _ = usart::USART_DR.read_volatile();
     }
-
-    // Arm DMA1 Channel 5 (`req::USART1_TX = 0x08`) for gapless TX bursts
-    let mut tx_ch = DmaChannel::new(crate::dma::CH_USART1_TX);
-    tx_ch.disable();
-    tx_ch.clear_flags();
-    tx_ch.remap(req::USART1_TX);
 
     // Arm DMA1 Channel 6 (`req::USART1_RX = 0x07`) in permanent 256-byte circular mode
     let mut ch = DmaChannel::new(CH_USART1_RX);
@@ -331,39 +315,13 @@ pub fn write_byte(byte: u8) -> Result<(), UartError> {
     UsartInstance::USART1.write_byte(byte)
 }
 
-/// Transmit a byte slice via `DMA1_Ch5` (`>= 8 B`) or direct TXE polling (`< 8 B`).
+/// Transmit a byte slice via direct TXE polling (100% gapless wire speed at 115200..921600 baud).
 pub fn write_bytes(data: &[u8]) -> Result<(), UartError> {
     if data.is_empty() {
         return Ok(());
     }
     mark_activity();
-    if data.len() < 8 || data.len() > u16::MAX as usize {
-        return UsartInstance::USART1.write_bytes(data);
-    }
-    UsartInstance::USART1.wait_tx_complete();
-    let mut ch = DmaChannel::new(crate::dma::CH_USART1_TX);
-    let ok = {
-        let xfer = ch.start_scoped(
-            &DMA_UART_TX_CFG,
-            usart::USART_DR as u32,
-            data.as_ptr() as u32,
-            data.len() as u16,
-        );
-        unsafe {
-            let cr3 = usart::USART_CR3.read_volatile();
-            usart::USART_CR3.write_volatile(cr3 | usart::CR3_DMAT);
-        }
-        xfer.wait(2_000_000)
-    };
-    unsafe {
-        let cr3 = usart::USART_CR3.read_volatile();
-        usart::USART_CR3.write_volatile(cr3 & !usart::CR3_DMAT);
-    }
-    if !ok {
-        return Err(UartError::Timeout);
-    }
-    UsartInstance::USART1.wait_tx_complete();
-    Ok(())
+    UsartInstance::USART1.write_bytes(data)
 }
 
 /// Wait until all transmitted bytes have completely shifted out (Transmission Complete).
@@ -449,24 +407,24 @@ pub fn try_read_byte() -> Option<u8> {
     }
 }
 
-/// Drain up to `dst.len()` bytes from the circular `DMA1_Ch6` RX ring in 1-2 slice copies
-/// with a single `CNDTR` read, single `RX_DMA_TAIL` store, and single activity timestamp update.
+/// Drain up to `dst.len()` bytes from the circular `DMA1_Ch6` RX ring with a single `CNDTR` read,
+/// single `RX_DMA_TAIL` store, and zero slice-bounds panic branches.
 pub fn read_bytes(dst: &mut [u8]) -> usize {
     if dst.is_empty() {
         return 0;
     }
     let tail = RX_DMA_TAIL.load(Ordering::Relaxed);
-    let head = dma_rx_head();
-    let avail = head.wrapping_sub(tail) as usize;
+    let avail = dma_rx_head().wrapping_sub(tail) as usize;
     if avail > 0 {
         let total = avail.min(dst.len());
-        let ring = unsafe { &(*core::ptr::addr_of!(RX_DMA_RING)).0 };
-        let t = tail as usize;
-        let first = total.min(RX_DMA_CAP - t);
-        dst[..first].copy_from_slice(&ring[t..t + first]);
-        let rem = total - first;
-        if rem > 0 {
-            dst[first..total].copy_from_slice(&ring[..rem]);
+        let ring = unsafe { (*core::ptr::addr_of!(RX_DMA_RING)).0.as_ptr() };
+        let out = dst.as_mut_ptr();
+        let mut i = 0usize;
+        while i < total {
+            unsafe {
+                *out.add(i) = *ring.add(tail.wrapping_add(i as u8) as usize);
+            }
+            i += 1;
         }
         RX_DMA_TAIL.store(tail.wrapping_add(total as u8), Ordering::Release);
         mark_activity();

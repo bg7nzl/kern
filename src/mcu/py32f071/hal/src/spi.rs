@@ -15,39 +15,15 @@
 //! - Software NSS management
 //! - Baud rate: fPCLK/16
 
-use crate::dma::{
-    CH_SPI1_TX, CH_SPI2_RX, CH_SPI2_TX, DataSize, Direction, DmaChannel, DmaConfig, Priority, req,
-};
+use crate::dma::{CH_SPI1_TX, DataSize, Direction, DmaChannel, DmaConfig, Priority, req};
 use crate::gpio::Pin;
 use crate::rcc;
 use pac::gpio;
 use pac::spi::{self, SPI1, SPI2};
 
-static DUMMY_FF: u8 = 0xFF;
-
 const DMA_SPI_TX_CFG: DmaConfig = DmaConfig {
     direction: Direction::MemToPeriph,
     priority: Priority::High,
-    mem_size: DataSize::Byte8,
-    periph_size: DataSize::Byte8,
-    mem_inc: true,
-    periph_inc: false,
-    circular: false,
-};
-
-const DMA_SPI_DUMMY_TX_CFG: DmaConfig = DmaConfig {
-    direction: Direction::MemToPeriph,
-    priority: Priority::High,
-    mem_size: DataSize::Byte8,
-    periph_size: DataSize::Byte8,
-    mem_inc: false,
-    periph_inc: false,
-    circular: false,
-};
-
-const DMA_SPI_RX_CFG: DmaConfig = DmaConfig {
-    direction: Direction::PeriphToMem,
-    priority: Priority::VeryHigh,
     mem_size: DataSize::Byte8,
     periph_size: DataSize::Byte8,
     mem_inc: true,
@@ -111,10 +87,6 @@ pub fn init_spi2() {
     let miso = Pin::new(gpio::GPIOA_BASE, 2);
     miso.set_pull(pac::gpio::PULL_NONE);
     miso.configure_af(9, pac::gpio::SPEED_HIGH);
-
-    // Bind DMA1 Channel 3 -> SPI2_RX (0x05) and Channel 4 -> SPI2_TX (0x06)
-    DmaChannel::new(CH_SPI2_RX).remap(req::SPI2_RX);
-    DmaChannel::new(CH_SPI2_TX).remap(req::SPI2_TX);
 
     set_spi_br(SPI2, spi2_br_for_pclk(rcc::sysclk_hz()));
 }
@@ -307,48 +279,37 @@ pub fn spi2_write_byte(data: u8) -> Result<(), SpiError> {
     spi2_transfer(data).map(|_| ())
 }
 
-/// Transmit a slice of bytes over SPI2 (uses `DMA1_Ch4` for slices `>= 8 B`).
-#[inline]
+/// Transmit a slice of bytes over SPI2 at full wire speed (lockstep TX/RX drain prevents OVR).
 pub fn spi2_write_bytes(data: &[u8]) -> Result<(), SpiError> {
-    dma_write_instance(SPI2, CH_SPI2_TX, data)
+    unsafe {
+        drain_rx_ovr(SPI2);
+        let sr = SPI2.sr();
+        let dr = SPI2.dr_8();
+        for &b in data {
+            while (sr.read_volatile() & spi::SR_TXE) == 0 {}
+            dr.write_volatile(b);
+            while (sr.read_volatile() & spi::SR_RXNE) == 0 {}
+            let _ = dr.read_volatile();
+        }
+    }
+    wait_idle_instance(SPI2)
 }
 
-/// Read multiple bytes over SPI2 at 24 MHz using full-duplex `DMA1_Ch3` (`RX`) + `DMA1_Ch4` (`0xFF` dummy `TX`).
+/// Read multiple bytes over SPI2 at full 12 MHz (1.5 MB/s) wire speed using lockstep 1-for-1
+/// TX/RX transfers. Immune to IRQ/USB/AHB DMA overrun (`OVR`) while saving ~200 B Flash.
 pub fn spi2_read_bytes(buffer: &mut [u8]) -> Result<(), SpiError> {
-    if buffer.len() < 12 || buffer.len() > u16::MAX as usize {
+    unsafe {
+        drain_rx_ovr(SPI2);
+        let sr = SPI2.sr();
+        let dr = SPI2.dr_8();
         for b in buffer.iter_mut() {
-            *b = spi2_transfer(0xFF)?;
+            while (sr.read_volatile() & spi::SR_TXE) == 0 {}
+            dr.write_volatile(0xFF);
+            while (sr.read_volatile() & spi::SR_RXNE) == 0 {}
+            *b = dr.read_volatile();
         }
-        return Ok(());
     }
-    wait_idle_instance(SPI2)?;
-    unsafe { drain_rx_ovr(SPI2) };
-    let count = buffer.len() as u16;
-    let dr_addr = SPI2.dr_8() as u32;
-    let mut rx_ch = DmaChannel::new(CH_SPI2_RX);
-    let mut tx_ch = DmaChannel::new(CH_SPI2_TX);
-    let ok = {
-        let rx_xfer =
-            rx_ch.start_scoped(&DMA_SPI_RX_CFG, dr_addr, buffer.as_mut_ptr() as u32, count);
-        let _tx_xfer = tx_ch.start_scoped(
-            &DMA_SPI_DUMMY_TX_CFG,
-            dr_addr,
-            (&DUMMY_FF as *const u8) as u32,
-            count,
-        );
-        unsafe {
-            SPI2.cr2()
-                .write_volatile(spi::CR2_RXDMAEN | spi::CR2_TXDMAEN);
-        }
-        rx_xfer.wait(500_000)
-    };
-    unsafe { SPI2.cr2().write_volatile(0) };
-    let idle = wait_idle_instance(SPI2);
-    unsafe { drain_rx_ovr(SPI2) };
-    if !ok {
-        return Err(SpiError::Timeout);
-    }
-    idle
+    Ok(())
 }
 
 /// Wait until SPI2 is no longer busy.

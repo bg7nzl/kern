@@ -325,8 +325,6 @@ impl Canvas {
                         .get_unchecked_mut(x as usize..end_x)
                 };
                 match color {
-                    Color::Fill if mask == 0xFF => span.fill(0xFF),
-                    Color::Clear if mask == 0xFF => span.fill(0x00),
                     Color::Fill => {
                         for b in span {
                             *b |= mask;
