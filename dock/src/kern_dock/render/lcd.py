@@ -22,6 +22,8 @@ LCD_PALETTES: dict[str, dict[str, Any]] = {
     "UV-K5":         {"bg": (0xF4, 0x9C, 0x1A), "fg": (0x28, 0x14, 0x05), "dark": False},
     "UV-5R Blue":    {"bg": (0x5A, 0x98, 0xF2), "fg": (0x0A, 0x15, 0x2E), "dark": False},
     "K10 Warm":      {"bg": (0xF2, 0xB2, 0x70), "fg": (0x2E, 0x18, 0x0E), "dark": False},
+    "K10 Green":     {"bg": (0x2C, 0xE8, 0x4C), "fg": (0x08, 0x3A, 0x12), "dark": False},
+    "K10 Red":       {"bg": (0xF0, 0x36, 0x28), "fg": (0x38, 0x0A, 0x06), "dark": False},
     "Classic Green": {"bg": (0x9C, 0xA9, 0x88), "fg": (0x24, 0x28, 0x22), "dark": False},
     "OLED White":    {"bg": (0x10, 0x11, 0x14), "fg": (0xF2, 0xF5, 0xFA), "dark": True},
 }
@@ -33,24 +35,48 @@ STN_DECAY = 0.52
 @dataclasses.dataclass
 class LcdSettings:
     palette: str = "UV-K1"
-    pixel_aspect: float = 1.30
+    pixel_aspect: float = 1.38
     pixel_grid: bool = True
     invert_lcd: bool = False
     ghosting: bool = True
-    contrast: int = 13
+    contrast: int = 11
     backlight: int = 8
     backlight_glow: bool = True
+    backlight_rgb: tuple[int, int, int] | None = None
 
     def cache_key(self) -> tuple[Any, ...]:
-        return (self.palette, self.pixel_aspect, self.pixel_grid, self.contrast, self.backlight, self.backlight_glow)
+        return (
+            self.palette,
+            self.pixel_aspect,
+            self.pixel_grid,
+            self.contrast,
+            self.backlight,
+            self.backlight_glow,
+            self.backlight_rgb,
+        )
 
 
-def _backlight_mult(level: int) -> float:
-    if level <= 6:
-        return 0.15 + (level / 6.0) * 0.75
-    if level <= 8:
-        return 1.0
-    return 1.0 + (level - 8) * 0.14
+def _backlight_blend(level: int) -> float:
+    """Perceptual gamma-curved PWM luminance blend (0.0 = ambient reflector, 1.0 = full LED)."""
+    lv = max(0, min(10, int(level)))
+    if lv == 0:
+        return 0.0
+    return (lv / 10.0) ** 0.72
+
+
+def _stn_contrast_curve(contrast: int) -> tuple[float, float]:
+    """
+    Realistic ST7565 V0 electro-optical transfer curve:
+      • Returns (on_density, off_bleed):
+        - low contrast (0..4): pale washed-out pixels
+        - nominal (8..12): crisp dark ink with clean off-pixel background
+        - high (13..15): saturated ink + authentic STN V0 over-contrast haze in active area
+    """
+    c = max(0, min(15, int(contrast)))
+    t = c / 15.0
+    on_density = 0.06 + 0.94 * (1.0 - (1.0 - t) ** 1.85)
+    off_bleed = ((c - 11.0) / 4.0) ** 1.6 * 0.24 if c > 11 else 0.0
+    return on_density, off_bleed
 
 
 def _lcd_colors_norm(
@@ -58,34 +84,68 @@ def _lcd_colors_norm(
 ) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float], bool]:
     pal = LCD_PALETTES.get(st.palette, LCD_PALETTES["UV-K1"])
     is_dark = bool(pal["dark"])
-    if st.backlight <= 0 and not is_dark:
-        bg = (0.125, 0.138, 0.132)
-        fg_raw = (0.035, 0.040, 0.042)
+    on_density, off_bleed = _stn_contrast_curve(st.contrast)
+
+    if is_dark:
+        bg = tuple(c / 255.0 for c in pal["bg"])
+        fg_raw = tuple(c / 255.0 for c in pal["fg"])
+        fg = (
+            bg[0] + (fg_raw[0] - bg[0]) * on_density,
+            bg[1] + (fg_raw[1] - bg[1]) * on_density,
+            bg[2] + (fg_raw[2] - bg[2]) * on_density,
+        )
+        grid = (
+            bg[0] + (fg_raw[0] - bg[0]) * 0.06,
+            bg[1] + (fg_raw[1] - bg[1]) * 0.06,
+            bg[2] + (fg_raw[2] - bg[2]) * 0.06,
+        )
+        return bg, fg, grid, True
+
+    # Transflective STN ambient reflector (legible silver-olive glass even with LED OFF!)
+    amb_bg = (0.47, 0.51, 0.46)
+    amb_fg = (0.11, 0.13, 0.12)
+
+    if st.backlight_rgb is not None:
+        r_i, g_i, b_i = st.backlight_rgb
+        # Subtle warm/neutral STN glass tint mixed with live RGB PWM emitter
+        led_bg = (
+            clamp1(0.08 + (r_i / 255.0) * 0.88),
+            clamp1(0.08 + (g_i / 255.0) * 0.88),
+            clamp1(0.08 + (b_i / 255.0) * 0.88),
+        )
+        led_fg = (
+            clamp1(led_bg[0] * 0.18),
+            clamp1(led_bg[1] * 0.18),
+            clamp1(led_bg[2] * 0.22),
+        )
     else:
-        bright = _backlight_mult(st.backlight)
-        if not is_dark and st.backlight <= 2:
-            t = st.backlight / 2.0
-            led_bg = tuple(clamp1((c / 255.0) * bright) for c in pal["bg"])
-            bg = (
-                0.125 * (1.0 - t) + led_bg[0] * t,
-                0.138 * (1.0 - t) + led_bg[1] * t,
-                0.132 * (1.0 - t) + led_bg[2] * t,
-            )
-        else:
-            bg = tuple(clamp1((c / 255.0) * bright) for c in pal["bg"])
-        fg_raw = tuple(clamp1((c / 255.0) * bright) for c in pal["fg"])
-    c_ratio = 0.15 + (max(0, min(15, st.contrast)) / 15.0) * 0.85
+        led_bg = tuple(c / 255.0 for c in pal["bg"])
+        led_fg = tuple(c / 255.0 for c in pal["fg"])
+
+    b_t = _backlight_blend(st.backlight)
+    bg = (
+        amb_bg[0] * (1.0 - b_t) + led_bg[0] * b_t,
+        amb_bg[1] * (1.0 - b_t) + led_bg[1] * b_t,
+        amb_bg[2] * (1.0 - b_t) + led_bg[2] * b_t,
+    )
+    fg_target = (
+        amb_fg[0] * (1.0 - b_t) + led_fg[0] * b_t,
+        amb_fg[1] * (1.0 - b_t) + led_fg[1] * b_t,
+        amb_fg[2] * (1.0 - b_t) + led_fg[2] * b_t,
+    )
     fg = (
-        bg[0] + (fg_raw[0] - bg[0]) * c_ratio,
-        bg[1] + (fg_raw[1] - bg[1]) * c_ratio,
-        bg[2] + (fg_raw[2] - bg[2]) * c_ratio,
+        bg[0] + (fg_target[0] - bg[0]) * on_density,
+        bg[1] + (fg_target[1] - bg[1]) * on_density,
+        bg[2] + (fg_target[2] - bg[2]) * on_density,
     )
+    # Active-matrix substrate tint (subtle cell grid + realistic V0 over-contrast haze at high contrast)
+    mat_t = 0.065 + off_bleed
     grid = (
-        bg[0] + (fg_raw[0] - bg[0]) * 0.075,
-        bg[1] + (fg_raw[1] - bg[1]) * 0.075,
-        bg[2] + (fg_raw[2] - bg[2]) * 0.075,
+        bg[0] + (fg_target[0] - bg[0]) * mat_t,
+        bg[1] + (fg_target[1] - bg[1]) * mat_t,
+        bg[2] + (fg_target[2] - bg[2]) * mat_t,
     )
-    return bg, fg, grid, is_dark
+    return bg, fg, grid, False
 
 
 class FastLcdState:
@@ -172,12 +232,21 @@ class FastLcdState:
 
 
 def _compute_lcd_active_rect(w: float, h: float, aspect: float) -> tuple[float, float, float, float, float, float]:
-    pad_x = max(4.0, w * 0.036)
-    pad_y = max(4.0, h * 0.046)
-    avail_w = max(16.0, w - pad_x * 2.0)
-    avail_h = max(16.0, h - pad_y * 2.0)
-    px_w = min(avail_w / LCD_W, avail_h / (LCD_H * aspect))
-    px_h = px_w * aspect
+    """
+    Compute the 128×64 ST7565 active pixel matrix inside an LCD glass viewport `(w, h)` with:
+      • Equal, symmetric backlit padding on all 4 sides (`pad = max(6.0, min(w, h) * 0.068)`).
+      • Authentic ST7565 rectangular pixel aspect ratio clamped to `[1.18, 1.56]` so the active
+        matrix matches each handset model's real glass proportion without uneven borders.
+    """
+    pad = max(6.0, min(w, h) * 0.068)
+    avail_w = max(16.0, w - pad * 2.0)
+    avail_h = max(16.0, h - pad * 2.0)
+    glass_px_aspect = (avail_h / float(LCD_H)) / (avail_w / float(LCD_W))
+    # Honor each model's exact LCD glass proportion within physical ST7565 dot limits (1.18..1.56)
+    # so the backlit margin around the 128×64 active matrix is perfectly equal on all 4 sides.
+    eff_aspect = max(1.18, min(1.56, glass_px_aspect))
+    px_w = min(avail_w / float(LCD_W), avail_h / (float(LCD_H) * eff_aspect))
+    px_h = px_w * eff_aspect
     mat_w = LCD_W * px_w
     mat_h = LCD_H * px_h
     return (w - mat_w) * 0.5, (h - mat_h) * 0.5, mat_w, mat_h, px_w, px_h
@@ -231,17 +300,31 @@ class LcdLayerCache:
         cr.fill()
 
         if not is_dark and st.backlight > 0:
+            # Side-edge LED lightguide diffuser (brighter glowing margins around the active matrix)
             hdiff = cairo.LinearGradient(0, 0, w, 0)
-            hdiff.add_color_stop_rgba(0.0, 1.0, 0.98, 0.92, 0.11)
-            hdiff.add_color_stop_rgba(0.18, 1.0, 0.98, 0.92, 0.0)
-            hdiff.add_color_stop_rgba(0.82, 1.0, 0.98, 0.92, 0.0)
-            hdiff.add_color_stop_rgba(1.0, 1.0, 0.98, 0.92, 0.11)
+            hdiff.add_color_stop_rgba(0.0, 1.0, 0.99, 0.94, 0.16)
+            hdiff.add_color_stop_rgba(0.14, 1.0, 0.99, 0.94, 0.03)
+            hdiff.add_color_stop_rgba(0.86, 1.0, 0.99, 0.94, 0.03)
+            hdiff.add_color_stop_rgba(1.0, 1.0, 0.99, 0.94, 0.16)
             cr.set_source(hdiff)
             cr.rectangle(0, 0, w, h)
             cr.fill()
 
         if not is_dark:
-            cr.set_source_rgba(grid[0], grid[1], grid[2], 0.36 if st.pixel_grid else 0.16)
+            # Slightly darker unlit-pixel active matrix inside the brighter backlit padding border
+            _, off_bleed = _stn_contrast_curve(st.contrast)
+            mat_alpha = min(0.95, 0.58 + off_bleed * 1.45) if st.pixel_grid else min(0.90, 0.34 + off_bleed * 1.45)
+            cr.set_source_rgba(grid[0], grid[1], grid[2], mat_alpha)
+            cr.rectangle(mx, my, mat_w, mat_h)
+            cr.fill()
+            # Subtle hairline frame separating active 128×64 dot matrix from backlit glass border
+            cr.set_source_rgba(fg[0], fg[1], fg[2], 0.10 if st.backlight > 0 else 0.14)
+            cr.set_line_width(0.65)
+            cr.rectangle(mx - 0.35, my - 0.35, mat_w + 0.70, mat_h + 0.70)
+            cr.stroke()
+        else:
+            # Dark OLED active matrix subtle recess
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.35)
             cr.rectangle(mx, my, mat_w, mat_h)
             cr.fill()
         self.bg_surf = bg_s
@@ -252,18 +335,21 @@ class LcdLayerCache:
         round_rect(fcr, 0, 0, w, h, 4.0)
         fcr.clip()
 
+        # Crisp inter-pixel matrix grid aligned 1:1 to exact (mx, my, mat_w, mat_h) pixel pitch
         eff_px_w = px_w * ds_bucket
-        grid_alpha = clamp1((eff_px_w - 0.95) / 1.35)
+        grid_alpha = clamp1((eff_px_w - 0.95) / 1.25)
         if st.pixel_grid and grid_alpha > 0.08:
             gs = cairo.ImageSurface(cairo.FORMAT_ARGB32, LCD_W * 6, LCD_H * 6)
             gcr = cairo.Context(gs)
             gcr.set_antialias(cairo.ANTIALIAS_NONE)
-            if not is_dark and st.backlight > 0:
-                gcr.set_source_rgba(fg[0], fg[1], fg[2], 0.028)
+            if not is_dark:
+                # Faintly darker individual off-pixel cells inside each grid square
+                gcr.set_source_rgba(fg[0], fg[1], fg[2], 0.045 if st.backlight > 0 else 0.06)
                 gcr.rectangle(0, 0, LCD_W * 6, LCD_H * 6)
                 gcr.fill()
+            # Brighter backlit inter-pixel spacing channels (aligned strictly to 6-px subcell pitch)
             gcr.set_operator(cairo.OPERATOR_SOURCE)
-            gcr.set_source_rgba(bg[0], bg[1], bg[2], 0.42 if not is_dark else 0.50)
+            gcr.set_source_rgba(bg[0], bg[1], bg[2], 0.56 if not is_dark else 0.52)
             for col in range(1, LCD_W):
                 gcr.rectangle(col * 6 - 1, 0, 1, LCD_H * 6)
             for row in range(1, LCD_H):
@@ -321,10 +407,10 @@ def paint_fast_lcd(
     px_surf = lcd_state.get_cairo_pixel_surface(st)
 
     if cache._px3_surf is None:
-        cache._px3_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, LCD_W * 2, LCD_H * 2)
+        cache._px3_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, LCD_W * 4, LCD_H * 4)
     p2_cr = cairo.Context(cache._px3_surf)
     p2_cr.set_operator(cairo.OPERATOR_SOURCE)
-    p2_cr.scale(2.0, 2.0)
+    p2_cr.scale(4.0, 4.0)
     p2_cr.set_source_surface(px_surf, 0, 0)
     p2_cr.get_source().set_filter(cairo.FILTER_NEAREST)
     p2_cr.paint()
@@ -342,18 +428,20 @@ def paint_fast_lcd(
 
     if not is_dark and st.backlight > 0:
         cr.save()
-        cr.translate(mx + max(0.50, px_w * 0.26), my + max(0.60, px_h * 0.26))
-        cr.scale(mat_w / float(LCD_W * 2), mat_h / float(LCD_H * 2))
+        cr.translate(mx + max(0.45, px_w * 0.24), my + max(0.55, px_h * 0.24))
+        cr.scale(mat_w / float(LCD_W * 4), mat_h / float(LCD_H * 4))
         cr.set_source_surface(cache._px3_surf, 0, 0)
         cr.get_source().set_filter(cairo.FILTER_GOOD)
-        cr.paint_with_alpha(0.14)
+        cr.paint_with_alpha(0.15)
         cr.restore()
 
+    eff_px_w = px_w * dev_scale
+    px_filter = cairo.FILTER_GOOD if eff_px_w < 1.8 else cairo.FILTER_NEAREST
     cr.save()
     cr.translate(mx, my)
-    cr.scale(mat_w / float(LCD_W * 2), mat_h / float(LCD_H * 2))
+    cr.scale(mat_w / float(LCD_W * 4), mat_h / float(LCD_H * 4))
     cr.set_source_surface(cache._px3_surf, 0, 0)
-    cr.get_source().set_filter(cairo.FILTER_NEAREST)
+    cr.get_source().set_filter(px_filter)
     cr.paint()
     cr.restore()
 
