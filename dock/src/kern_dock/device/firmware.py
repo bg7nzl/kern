@@ -265,9 +265,8 @@ def flash_via_stock_bootloader(
     """Flashes raw firmware bytes via Quansheng stock bootloader / CPS / Kern dfu.mod protocol."""
     if _flasher is None:
         raise RuntimeError("tools/flasher.py unavailable")
-    import serial
 
-    ser = serial.Serial(port, baudrate=_flasher.BAUDRATE, timeout=0.0001, write_timeout=2.0)
+    ser = _flasher.open_port(port, baudrate=_flasher.BAUDRATE, timeout=0.0001, write_timeout=2.0)
     proto = _flasher.Protocol(port)
     proto.ser = ser
     try:

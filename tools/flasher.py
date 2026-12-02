@@ -8,6 +8,8 @@ import argparse
 import os
 import glob
 import hashlib
+import select
+import socket
 import zlib
 from pathlib import Path
 from serial.tools import list_ports
@@ -90,6 +92,69 @@ def find_port(custom_port=None):
 
     return None, None
 
+class _TcpSerial:
+    """Minimal pyserial-compatible non-blocking TCP adapter for `kern-emu` bootloader ports."""
+
+    def __init__(self, host: str, port: int, timeout: float = 0.0001):
+        self._sock = socket.create_connection((host or "127.0.0.1", int(port)), timeout=2.0)
+        try:
+            self._sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        self._sock.setblocking(False)
+        self._rx = bytearray()
+
+    def _pump(self) -> None:
+        while True:
+            try:
+                r, _, _ = select.select([self._sock], [], [], 0.0)
+                if not r:
+                    break
+                chunk = self._sock.recv(4096)
+                if not chunk:
+                    break
+                self._rx.extend(chunk)
+            except (BlockingIOError, OSError):
+                break
+
+    @property
+    def in_waiting(self) -> int:
+        self._pump()
+        return len(self._rx)
+
+    def read(self, size: int = 1) -> bytes:
+        self._pump()
+        n = min(max(int(size), 0), len(self._rx))
+        if n <= 0:
+            return b""
+        out = bytes(self._rx[:n])
+        del self._rx[:n]
+        return out
+
+    def write(self, data: bytes | bytearray) -> int:
+        self._sock.sendall(data)
+        return len(data)
+
+    def reset_input_buffer(self) -> None:
+        self._pump()
+        self._rx.clear()
+
+    def close(self) -> None:
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+
+def open_port(port: str, baudrate: int = BAUDRATE, timeout: float = 0.0001, write_timeout=None):
+    """Opens either a physical serial port or a `kern-emu` `tcp://host:port` / `socket://host:port` endpoint."""
+    if isinstance(port, str) and port.startswith(("tcp://", "socket://")):
+        hp = port.removeprefix("tcp://").removeprefix("socket://")
+        host, pstr = hp.rsplit(":", 1)
+        return _TcpSerial(host, int(pstr), timeout=timeout)
+    return serial.Serial(port, baudrate=baudrate, timeout=timeout, write_timeout=write_timeout)
+
+
 # ========== PROTOCOL CLASS ==========
 
 class Protocol:
@@ -103,12 +168,7 @@ class Protocol:
     def connect(self):
         try:
             # SerialTool parity settings: 0.0001s timeout, no DTR/RTS touch
-            self.ser = serial.Serial(
-                self.port, 
-                baudrate=BAUDRATE, 
-                timeout=0.0001, 
-                write_timeout=None
-            )
+            self.ser = open_port(self.port, baudrate=BAUDRATE, timeout=0.0001, write_timeout=None)
             self.ser.reset_input_buffer()
         except Exception as e:
             log_err(f"Connection failed: {e}")

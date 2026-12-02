@@ -283,11 +283,20 @@ def probe_bootloader_beacon(port: str, duration_s: float = 0.85) -> dict[str, st
                     if plen <= 520 and len(buf) >= idx + total:
                         pkt = bytes(buf[idx : idx + total])
                         if pkt[-2:] == b"\xDC\xBA" and plen >= 4:
-                            cmd = int.from_bytes(pkt[4:6], "little")
+                            body = bytearray(pkt[4 : 4 + plen])
+                            cmd = int.from_bytes(body[0:2], "little")
+                            if cmd != 0x0518 and _flasher is not None:
+                                _flasher.Protocol("").obfuscate(body)
+                                cmd = int.from_bytes(body[0:2], "little")
                             if cmd == 0x0518:
-                                body = pkt[8 : 4 + plen]
-                                ver = body.split(b"\x00")[0].decode("utf-8", errors="ignore").strip()
-                                return {"version": ver or "7.02.02", "uid": "4b45524e454d553030303031"}
+                                payload = bytes(body[4:])
+                                if len(payload) >= 20:
+                                    uid = payload[:16].hex()
+                                    ver = payload[16:].split(b"\x00")[0].decode("utf-8", errors="ignore").strip()
+                                else:
+                                    uid = "4b45524e454d553030303031"
+                                    ver = payload.split(b"\x00")[0].decode("utf-8", errors="ignore").strip()
+                                return {"version": ver or "7.02.02", "uid": uid}
                         del buf[: idx + total]
         finally:
             try:

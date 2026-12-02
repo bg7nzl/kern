@@ -494,91 +494,121 @@ impl Py32Soc {
         }
     }
 
-    /// Behavioral Quansheng Stock Bootloader (`0x0518` beacon, `0x0514` hello, `0x0519` program, `0x05DD` reboot).
+    /// Behavioral Quansheng Stock Bootloader (`0x0518` beacon, `0x0530`/`0x0514` handshake,
+    /// `0x0519`/`0x051A` page program + ACK, `0x05DD` reboot).
+    /// Uses authentic Quansheng XOR obfuscation + CRC-16 XMODEM so `tools/flasher.py` and
+    /// Kern Dock work identically against both physical radios and `kern-emu`.
     /// Returns `true` when the bootloader requests a CPU reboot into newly flashed firmware.
     pub fn step_stock_bootloader(&mut self, step_us: u64) -> bool {
         self.virtual_us = self.virtual_us.wrapping_add(step_us);
-        // Emit periodic 0x0518 beacon every 500 ms virtual time
+        // Emit periodic 0x0518 beacon every 200 ms virtual time (matches stock UV-K1/UV-K5 cadence)
         if self.stock_dfu_last_beacon_us == 0
-            || self.virtual_us.saturating_sub(self.stock_dfu_last_beacon_us) >= 500_000
+            || self.virtual_us.saturating_sub(self.stock_dfu_last_beacon_us) >= 200_000
         {
             self.stock_dfu_last_beacon_us = self.virtual_us.max(1);
-            // Unobfuscated Quansheng 0x0518 Ready frame: AB CD <len=16> <cmd=0518 + ver> <crc> DC BA
-            let mut body = [0u8; 20];
+            // Authentic 0x0518 MSG_NOTIFY_DEV_INFO: 4B header + 16B UID + 16B version = 36B body
+            let mut body = [0u8; 36];
             body[0] = 0x18;
             body[1] = 0x05;
-            body[2] = 0x10;
+            body[2] = 0x20;
             body[3] = 0x00;
-            body[4..11].copy_from_slice(b"7.02.02");
+            body[4..20].copy_from_slice(b"KERNEMU000000001");
+            body[20..27].copy_from_slice(b"7.02.02");
             self.emit_qs_bl_frame(&body);
         }
 
         // Drain incoming UART bytes into stock_dfu_rx and parse AB CD ... DC BA frames
         while let Some(b) = self.uart_rx_fifo.pop_front() {
             self.stock_dfu_rx.push(b);
-            if self.stock_dfu_rx.len() > 600 {
+            if self.stock_dfu_rx.len() > 1024 {
                 self.stock_dfu_rx.clear();
             }
         }
 
-        // Look for framed packet AB CD <len_lo> <len_hi> <payload...> <crc_lo> <crc_hi> DC BA
-        if let Some(start) = self.stock_dfu_rx.windows(2).position(|w| w == [0xAB, 0xCD]) {
+        // Parse framed packets: AB CD <len_lo> <len_hi> <body[len]> <crc_lo> <crc_hi> DC BA
+        while let Some(start) = self.stock_dfu_rx.windows(2).position(|w| w == [0xAB, 0xCD]) {
             if start > 0 {
                 self.stock_dfu_rx.drain(..start);
             }
-            if self.stock_dfu_rx.len() >= 8 {
-                let plen = u16::from_le_bytes([self.stock_dfu_rx[2], self.stock_dfu_rx[3]]) as usize;
-                let total = 4 + plen + 4;
-                if plen > 520 {
-                    self.stock_dfu_rx.drain(..2);
-                } else if self.stock_dfu_rx.len() >= total {
-                    let pkt: Vec<u8> = self.stock_dfu_rx.drain(..total).collect();
-                    if pkt[total - 2] == 0xDC && pkt[total - 1] == 0xBA && plen >= 4 {
-                        let cmd = u16::from_le_bytes([pkt[4], pkt[5]]);
-                        match cmd {
-                            0x0514 => {
-                                // Hello -> reply 0x0515 with bootloader version
-                                let mut rep = [0u8; 20];
-                                rep[0] = 0x15;
-                                rep[1] = 0x05;
-                                rep[2] = 0x10;
-                                rep[3] = 0x00;
-                                rep[4..11].copy_from_slice(b"7.02.02");
-                                self.emit_qs_bl_frame(&rep);
-                            }
-                            0x0519 if plen >= 16 => {
-                                // Program 256-byte page into app flash (0x0800_2800+)
-                                let page_idx = u16::from_le_bytes([pkt[12], pkt[13]]) as usize;
-                                let data = &pkt[4 + 12..4 + plen];
-                                let dst = APP_FLASH_OFFSET + page_idx * 256;
-                                if dst + data.len() <= FLASH_LEN {
-                                    self.flash[dst..dst + data.len()].copy_from_slice(data);
-                                }
-                                // Physical Quansheng bootloader blinks PC13 flashlight during active page writes
-                                self.stock_dfu_pages_written = self.stock_dfu_pages_written.wrapping_add(1);
-                                self.stock_dfu_last_write_us = self.virtual_us.max(1);
-                                if (self.stock_dfu_pages_written & 3) == 0 {
-                                    self.gpio[2].odr ^= 1 << 13;
-                                }
-                                // Reply 0x051A ACK
-                                let rep = [0x1A, 0x05, 0x08, 0x00, pkt[12], pkt[13], 0, 0, 0, 0, 0, 0];
-                                self.emit_qs_bl_frame(&rep);
-                            }
-                            0x05DD => {
-                                // Reboot out of stock DFU into firmware
-                                self.stock_dfu_active = false;
-                                self.stock_dfu_pages_written = 0;
-                                self.stock_dfu_last_write_us = 0;
-                                self.gpio[2].odr &= !(1 << 13);
-                                self.rtc_bkp[10] = 0;
-                                self.keypad.release_all();
-                                self.serial_lines.push_back("[BL] Rebooting into application firmware".to_string());
-                                return true;
-                            }
-                            _ => {}
-                        }
-                    }
+            if self.stock_dfu_rx.len() < 8 {
+                break;
+            }
+            let plen = u16::from_le_bytes([self.stock_dfu_rx[2], self.stock_dfu_rx[3]]) as usize;
+            let total = 4 + plen + 4;
+            if plen > 520 {
+                self.stock_dfu_rx.drain(..2);
+                continue;
+            }
+            if self.stock_dfu_rx.len() < total {
+                break;
+            }
+            let pkt: Vec<u8> = self.stock_dfu_rx.drain(..total).collect();
+            if pkt[total - 2] != 0xDC || pkt[total - 1] != 0xBA || plen < 4 {
+                continue;
+            }
+
+            // Support both authentic XOR-obfuscated Quansheng frames and raw unobfuscated test frames
+            let mut body = pkt[4..4 + plen].to_vec();
+            let raw_cmd = u16::from_le_bytes([body[0], body[1]]);
+            let is_known_raw = matches!(raw_cmd, 0x0514 | 0x0519 | 0x0530 | 0x05DD);
+            if !is_known_raw {
+                qs_bl_obfuscate(&mut body);
+            }
+            let cmd = u16::from_le_bytes([body[0], body[1]]);
+            match cmd {
+                0x0514 | 0x0530 => {
+                    // Handshake / BL version confirmation -> reply 0x0515
+                    let mut rep = [0u8; 20];
+                    rep[0] = 0x15;
+                    rep[1] = 0x05;
+                    rep[2] = 0x10;
+                    rep[3] = 0x00;
+                    rep[4..11].copy_from_slice(b"7.02.02");
+                    self.emit_qs_bl_frame(&rep);
                 }
+                0x0519 if plen >= 16 => {
+                    // Program 256-byte page into app flash (0x0800_2800+)
+                    // Payload layout after 4B (cmd, inner_len):
+                    //   [4..8]  u32 timestamp
+                    //   [8..10] u16 page_idx
+                    //   [10..12] u16 total_pages
+                    //   [16..]  page bytes (up to 256B; body[16..plen])
+                    let page_idx = u16::from_le_bytes([body[8], body[9]]) as usize;
+                    let data = &body[16..plen];
+                    let dst = APP_FLASH_OFFSET + page_idx * 256;
+                    if dst + data.len() <= FLASH_LEN {
+                        self.flash[dst..dst + data.len()].copy_from_slice(data);
+                    }
+                    // Physical Quansheng bootloader blinks PC13 flashlight during active page writes
+                    self.stock_dfu_pages_written = self.stock_dfu_pages_written.wrapping_add(1);
+                    self.stock_dfu_last_write_us = self.virtual_us.max(1);
+                    if (self.stock_dfu_pages_written & 3) == 0 {
+                        self.gpio[2].odr ^= 1 << 13;
+                    }
+                    // Authentic 0x051A MSG_PROG_FW_RESP:
+                    //   [0..4]  cmd=0x051A, inner_len=8
+                    //   [4..8]  echo timestamp
+                    //   [8..10] u16 page_idx
+                    //   [10..12] u16 err (0 = OK)
+                    let rep = [
+                        0x1A, 0x05, 0x08, 0x00,
+                        body[4], body[5], body[6], body[7],
+                        body[8], body[9], 0x00, 0x00,
+                    ];
+                    self.emit_qs_bl_frame(&rep);
+                }
+                0x05DD => {
+                    // Reboot out of stock DFU into firmware
+                    self.stock_dfu_active = false;
+                    self.stock_dfu_pages_written = 0;
+                    self.stock_dfu_last_write_us = 0;
+                    self.gpio[2].odr &= !(1 << 13);
+                    self.rtc_bkp[10] = 0;
+                    self.keypad.release_all();
+                    self.serial_lines.push_back("[BL] Rebooting into application firmware".to_string());
+                    return true;
+                }
+                _ => {}
             }
         }
 
@@ -598,12 +628,14 @@ impl Py32Soc {
         let len = (body.len() as u16).to_le_bytes();
         self.uart_tx_fifo.push_back(len[0]);
         self.uart_tx_fifo.push_back(len[1]);
-        for &b in body {
+        let crc = qs_bl_crc16_xmodem(body).to_le_bytes();
+        let mut enc = Vec::with_capacity(body.len() + 2);
+        enc.extend_from_slice(body);
+        enc.extend_from_slice(&crc);
+        qs_bl_obfuscate(&mut enc);
+        for b in enc {
             self.uart_tx_fifo.push_back(b);
         }
-        // CRC-16 XMODEM placeholder (0xFFFF accepted by bootloader clients)
-        self.uart_tx_fifo.push_back(0xFF);
-        self.uart_tx_fifo.push_back(0xFF);
         self.uart_tx_fifo.push_back(0xDC);
         self.uart_tx_fifo.push_back(0xBA);
     }
@@ -1576,6 +1608,32 @@ fn crc32_mpeg2_word(mut crc: u32, word: u32) -> u32 {
     crc
 }
 
+const QS_BL_OBFUS: [u8; 16] = [
+    0x16, 0x6c, 0x14, 0xe6, 0x2e, 0x91, 0x0d, 0x40,
+    0x21, 0x35, 0xd5, 0x40, 0x13, 0x03, 0xe9, 0x80,
+];
+
+fn qs_bl_obfuscate(buf: &mut [u8]) {
+    for (i, b) in buf.iter_mut().enumerate() {
+        *b ^= QS_BL_OBFUS[i & 15];
+    }
+}
+
+fn qs_bl_crc16_xmodem(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0;
+    for &b in data {
+        crc ^= (b as u16) << 8;
+        for _ in 0..8 {
+            if (crc & 0x8000) != 0 {
+                crc = (crc << 1) ^ 0x1021;
+            } else {
+                crc <<= 1;
+            }
+        }
+    }
+    crc
+}
+
 fn populate_bootloader_stub(flash: &mut [u8]) {
     // Version string at 0x0800_1F80 ("7.02.02\0") + synthetic factory cert at 0x0800_2700
     flash[0x1F80..0x1F88].copy_from_slice(b"7.02.02\0");
@@ -1689,11 +1747,43 @@ mod tests {
         assert_eq!(soc.boot_mode_str(), "bootloader_dfu");
         assert!(soc.flashlight_on());
         assert!(!soc.step_stock_bootloader(1000));
-        assert!(soc.uart_tx_fifo.len() >= 28);
+        assert!(soc.uart_tx_fifo.len() >= 44);
         assert_eq!(soc.uart_tx_fifo[0], 0xAB);
         assert_eq!(soc.uart_tx_fifo[1], 0xCD);
-        assert_eq!(soc.uart_tx_fifo[4], 0x18);
-        assert_eq!(soc.uart_tx_fifo[5], 0x05);
+        // Body is XOR-obfuscated with QS_BL_OBFUS (0x18 ^ 0x16 = 0x0E, 0x05 ^ 0x6C = 0x69)
+        assert_eq!(soc.uart_tx_fifo[4] ^ QS_BL_OBFUS[0], 0x18);
+        assert_eq!(soc.uart_tx_fifo[5] ^ QS_BL_OBFUS[1], 0x05);
+        soc.uart_tx_fifo.clear();
+
+        // Send authentic obfuscated 0x0519 page write for page 1 and verify 0x051A ACK + flash write
+        let mut body = vec![0u8; 4 + 12 + 256];
+        body[0..2].copy_from_slice(&0x0519u16.to_le_bytes());
+        body[2..4].copy_from_slice(&268u16.to_le_bytes());
+        body[4..8].copy_from_slice(&0x1122_3344u32.to_le_bytes()); // timestamp
+        body[8..10].copy_from_slice(&1u16.to_le_bytes()); // page 1
+        body[10..12].copy_from_slice(&2u16.to_le_bytes()); // total 2
+        body[16] = 0xA5;
+        body[17] = 0x5A;
+        let crc = qs_bl_crc16_xmodem(&body).to_le_bytes();
+        let mut enc = body.clone();
+        enc.extend_from_slice(&crc);
+        qs_bl_obfuscate(&mut enc);
+        let mut wire = vec![0xAB, 0xCD];
+        wire.extend_from_slice(&(body.len() as u16).to_le_bytes());
+        wire.extend_from_slice(&enc);
+        wire.extend_from_slice(&[0xDC, 0xBA]);
+        soc.uart_rx_fifo.extend(wire);
+        assert!(!soc.step_stock_bootloader(1000));
+        assert_eq!(soc.flash[APP_FLASH_OFFSET + 256], 0xA5);
+        assert_eq!(soc.flash[APP_FLASH_OFFSET + 257], 0x5A);
+        // Decode 0x051A ACK and check page index at payload[4..6] (= body[8..10])
+        let ack: Vec<u8> = soc.uart_tx_fifo.drain(..).collect();
+        assert_eq!(&ack[0..2], &[0xAB, 0xCD]);
+        let mut ack_body = ack[4..ack.len() - 4].to_vec();
+        qs_bl_obfuscate(&mut ack_body);
+        assert_eq!(u16::from_le_bytes([ack_body[0], ack_body[1]]), 0x051A);
+        assert_eq!(u16::from_le_bytes([ack_body[8], ack_body[9]]), 1);
+        assert_eq!(u16::from_le_bytes([ack_body[10], ack_body[11]]), 0);
 
         // Send 0x05DD reboot command -> exits stock DFU cleanly
         let reboot_pkt: [u8; 12] = [0xAB, 0xCD, 0x04, 0x00, 0xDD, 0x05, 0x00, 0x00, 0xFF, 0xFF, 0xDC, 0xBA];
