@@ -532,36 +532,27 @@ pub fn draw_bitmap_clipped_mode(
     for gy in gy_start..gy_end {
         let py = (y + gy as i16) as usize;
         let base_bit = gy * row_bits;
-        #[cfg(not(feature = "grayscale"))]
-        if fast_mono {
-            let page = py >> 3;
-            let mask = 1u8 << (py & 7);
-            let not_mask = !mask;
-            let row = unsafe { canvas.buffer.get_unchecked_mut(page) };
-            for gx in gx_start..gx_end {
-                let bit = base_bit + gx;
-                let b_idx = bit >> 3;
-                if b_idx < bmp_len
-                    && ((unsafe { *bitmap.get_unchecked(b_idx) } >> (7 - (bit & 7))) & 1) != 0
-                {
-                    let px = (x + gx as i16) as usize;
-                    let cell = unsafe { row.get_unchecked_mut(px) };
-                    match color {
-                        Color::Fill => *cell |= mask,
-                        Color::Clear => *cell &= not_mask,
-                        _ => *cell ^= mask,
-                    }
-                }
-            }
-            continue;
-        }
+        let page = py >> 3;
+        let mask = 1u8 << (py & 7);
         for gx in gx_start..gx_end {
             let bit = base_bit + gx;
             let b_idx = bit >> 3;
             if b_idx < bmp_len
                 && ((unsafe { *bitmap.get_unchecked(b_idx) } >> (7 - (bit & 7))) & 1) != 0
             {
-                canvas.draw_pixel((x + gx as i16) as u8, py as u8, color);
+                let px = (x + gx as i16) as usize;
+                #[cfg(not(feature = "grayscale"))]
+                if fast_mono {
+                    let cell =
+                        unsafe { canvas.buffer.get_unchecked_mut(page).get_unchecked_mut(px) };
+                    match color {
+                        Color::Fill => *cell |= mask,
+                        Color::Clear => *cell &= !mask,
+                        _ => *cell ^= mask,
+                    }
+                    continue;
+                }
+                canvas.draw_pixel(px as u8, py as u8, color);
             }
         }
     }

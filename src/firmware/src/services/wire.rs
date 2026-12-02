@@ -6,7 +6,7 @@
 use crate::hardware::SystemHardware;
 use abi::Status;
 use kernel::event::{Event, KeyCode, KeyState};
-use kernel::service::SerialPort;
+use kernel::service::{PowerService, SerialPort};
 use kernel::wire::*;
 
 pub static mut CURRENT_TRANSFER: ActiveTransfer = ActiveTransfer::empty();
@@ -250,10 +250,12 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
     let small_req = plen <= SPLIT_SCRATCH;
     let mut scratch = [0u8; SPLIT_SCRATCH];
     let (inp, out, out_cap) = if small_req {
-        scratch[..plen].copy_from_slice(&raw[..plen]);
+        unsafe {
+            core::ptr::copy_nonoverlapping(raw.as_ptr(), scratch.as_mut_ptr(), plen);
+        }
         let out_ptr = hw.wire.rx_payload_out_ptr();
         (
-            &scratch[..plen],
+            unsafe { core::slice::from_raw_parts(scratch.as_ptr(), plen) },
             unsafe { core::slice::from_raw_parts_mut(out_ptr, MAX_PAYLOAD_LEN) },
             max_out,
         )
@@ -356,6 +358,110 @@ fn active_radio_slot<'a>(
     (slot, hw.radio.slot(slot))
 }
 
+/// Universal authenticated debug peek/poke (`DOMAIN_SYSTEM`, `instance = space`, `FACET_SYS_DEBUG`).
+///
+/// Spaces: `0` = MCU Flash/OTP (RO) + SRAM/MMIO/PPB (RW), `1` = External SPI Flash (RO;
+/// `0xFFFF_FFFF` = JEDEC ID), `2` = BK4829 16-bit RF registers (RW).
+/// Enforces active RigWire session + write-auth policy (`OP_CORE_AUTH` when passcode is set).
+#[inline(never)]
+fn handle_sys_debug(
+    space: u8,
+    is_write: bool,
+    c: &mut WireCursor<'_>,
+    hw: &mut SystemHardware<'_>,
+) -> Result<(), Status> {
+    if !hw.wire.session.is_active() {
+        return Err(Status::BadSession);
+    }
+    require_write_auth(hw)?;
+    let addr = c.rd_u32()?;
+    let len = if is_write {
+        c.inp.len()
+    } else {
+        (c.rd_u16()? as usize).min(c.max_out.saturating_sub(c.pos))
+    };
+    match space {
+        0 => {
+            #[cfg(target_arch = "arm")]
+            {
+                // [0..2]: RO (Flash, OTP); [2..5]: RW (SRAM, APB/AHB/IOPORT MMIO, Cortex-M0+ PPB).
+                const RANGES: [(u32, u32); 5] = [
+                    (0x0800_0000, 0x0802_0000),
+                    (0x1FFF_0000, 0x1FFF_4000),
+                    (0x2000_0000, 0x2000_4000),
+                    (0x4000_0000, 0x6000_0000),
+                    (0xE000_0000, 0xE001_0000),
+                ];
+                let allowed = if is_write { &RANGES[2..] } else { &RANGES[..] };
+                let end = addr.checked_add(len as u32).ok_or(Status::InvalidArg)?;
+                if !allowed.iter().any(|&(lo, hi)| addr >= lo && end <= hi) {
+                    return Err(Status::SafetyBlocked);
+                }
+                let step = if ((addr | len as u32) & 3) == 0 { 4 } else { 1 };
+                let mut off = 0usize;
+                while off < len {
+                    let p = (addr as usize) + off;
+                    if is_write {
+                        let v = c.rd_le(step)?;
+                        unsafe {
+                            if step == 4 {
+                                (p as *mut u32).write_volatile(v);
+                            } else {
+                                (p as *mut u8).write_volatile(v as u8);
+                            }
+                        }
+                    } else {
+                        let v = unsafe {
+                            if step == 4 {
+                                (p as *const u32).read_volatile()
+                            } else {
+                                (p as *const u8).read_volatile() as u32
+                            }
+                        };
+                        c.wr_le(v, step);
+                    }
+                    off += step;
+                }
+            }
+            #[cfg(not(target_arch = "arm"))]
+            {
+                let _ = (addr, len);
+                return Err(Status::Unsupported);
+            }
+        }
+        1 => {
+            if is_write {
+                return Err(Status::SafetyBlocked);
+            }
+            if addr == 0xFFFF_FFFF {
+                c.wr_u32(hw.filesystem.dev.read_jedec_id());
+            } else {
+                let dst =
+                    unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(c.pos), len) };
+                hw.filesystem
+                    .dev
+                    .read_data(addr, dst)
+                    .map_err(|_| Status::IoError)?;
+                c.pos += len;
+            }
+        }
+        #[cfg(feature = "radio")]
+        2 => {
+            let count = (len >> 1).min(128usize.saturating_sub(addr as usize));
+            for i in 0..count {
+                let reg = (addr as u8) + (i as u8);
+                if is_write {
+                    hw.radio.chip_mut().write_reg(reg, c.rd_u16()?);
+                } else {
+                    c.wr_u16(hw.radio.chip_mut().read_reg(reg));
+                }
+            }
+        }
+        _ => return Err(Status::Unsupported),
+    }
+    Ok(())
+}
+
 #[inline(never)]
 fn on_handle_get(
     handle: ResourceHandle,
@@ -363,8 +469,6 @@ fn on_handle_get(
     hw: &mut SystemHardware<'_>,
     now: u32,
 ) -> Result<(), Status> {
-    use crate::runtime::syscall::service::live_prop_get;
-    use ::abi::prop;
     match (handle.domain, handle.facet) {
         (DOMAIN_SYSTEM, FACET_SYS_IDENTITY) => {
             let mut mac = [0u8; 6];
@@ -390,14 +494,15 @@ fn on_handle_get(
                 (bk_gpio & 3) as u8
             };
             let disp = &crate::master_config_ref().display;
+            let pwr = crate::services::power();
             c.wr_u32(now);
-            c.wr_u32(live_prop_get(prop::CPU_HZ) as u32);
-            c.wr_u16(live_prop_get(prop::BATT_MV) as u16);
+            c.wr_u32(py32_hal::rcc::sysclk_hz());
+            c.wr_u16(pwr.battery_voltage_mv());
             c.put(&[
-                live_prop_get(prop::BATT_PCT) as u8,
+                pwr.battery_percentage(),
                 hw.orchestrator.active_app_id() as u8,
                 hw.orchestrator.is_keypad_locked() as u8,
-                live_prop_get(prop::FLASHLIGHT) as u8,
+                bsp::pins::FLASHLIGHT.is_high() as u8,
                 status_led,
             ]);
             c.wr_u16(bk_gpio);
@@ -416,9 +521,11 @@ fn on_handle_get(
         }
         (DOMAIN_SYSTEM, FACET_SYS_AUDIO) => {
             let rem = c.max_out.saturating_sub(c.pos).min(64);
-            let n = crate::system::drain_headless_notes(&mut c.out[c.pos..c.pos + rem]);
-            c.pos += n;
+            let dst =
+                unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(c.pos), rem) };
+            c.pos += crate::system::drain_headless_notes(dst);
         }
+        (DOMAIN_SYSTEM, FACET_SYS_DEBUG) => handle_sys_debug(handle.instance, false, c, hw)?,
         (DOMAIN_RADIO, facet) => {
             let (slot, ch) = active_radio_slot(hw, handle.instance);
             match facet {
@@ -460,57 +567,6 @@ fn on_handle_get(
             }
             c.put(crate::master_config_ref().config_bytes(handle.instance as usize));
         }
-        (DOMAIN_STORAGE, FACET_STORAGE_DIAG) => {
-            let mut jedec = hw.filesystem.dev.read_jedec_id();
-            let is_page = handle.instance >= 1;
-            let mut addr = c.rd_u32().unwrap_or(if is_page { 0x2100 } else { 0x1000 });
-            if handle.instance == 2 {
-                let g = (addr as usize).min(31);
-                let mp = unsafe {
-                    *((hw.filesystem as *const _ as *const u8).add(0x90 + g * 2) as *const u16)
-                };
-                jedec = ((g as u32) << 16) | (mp as u32);
-                addr = (mp as u32) << 8;
-            }
-            let staging = crate::data::arena::staging_buf();
-            let (ok, crc_len, stored_off) = if is_page {
-                let tag_addr = (addr & !0xFFF) | ((addr & 0xF00) >> 4);
-                let ok = hw.filesystem.dev.read_data(addr, &mut staging[..256]).is_ok()
-                    && hw.filesystem.dev.read_data(tag_addr, &mut staging[256..272]).is_ok();
-                (ok, 256usize, 268usize)
-            } else {
-                (hw.filesystem.dev.read_data(addr, &mut staging[..32]).is_ok(), 28usize, 28usize)
-            };
-            let rd = |off: usize| unsafe {
-                (staging.as_ptr().add(off) as *const u32).read_unaligned()
-            };
-            let fc = rd(0);
-            let stored_crc = rd(stored_off);
-            let calc_crc = crypto::crc::CrcEngine::crc32(&staging[..crc_len]);
-            let (spi2_cr1, gpioa_moder) = {
-                #[cfg(target_arch = "arm")]
-                unsafe {
-                    (
-                        py32_hal::pac::spi::SPI2.cr1().read_volatile() as u16,
-                        (py32_hal::pac::gpio::GPIOA_BASE as *const u32).read_volatile(),
-                    )
-                }
-                #[cfg(not(target_arch = "arm"))]
-                {
-                    (0u16, 0u32)
-                }
-            };
-            let flags = (ok as u16)
-                | ((fc == 0x3253_464B) as u16) << 1
-                | ((stored_crc == calc_crc) as u16) << 2;
-            c.wr_u32(jedec);
-            c.wr_u16(spi2_cr1);
-            c.wr_u16(flags);
-            c.wr_u32(fc);
-            c.wr_u32(stored_crc);
-            c.wr_u32(calc_crc);
-            c.wr_u32(gpioa_moder);
-        }
         (DOMAIN_STORAGE, _) => {
             let s = hw.filesystem.stats();
             for v in [
@@ -535,6 +591,9 @@ fn handle_resource_set(
     c: &mut WireCursor<'_>,
     hw: &mut SystemHardware<'_>,
 ) -> Result<(), Status> {
+    if handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_DEBUG {
+        return handle_sys_debug(handle.instance, true, c, hw);
+    }
     if (handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_METRICS)
         || (handle.domain == DOMAIN_INPUT && handle.facet == FACET_INPUT_LOCK)
     {
@@ -735,8 +794,11 @@ fn handle_ui_stream(handle: ResourceHandle, c: &mut WireCursor<'_>) -> Result<()
                 }
             }
         }
-        c.out[8..10].copy_from_slice(&dirty_mask.to_le_bytes());
-        c.out[10..12].copy_from_slice(&sent_mask.to_le_bytes());
+        let end_pos = c.pos;
+        c.pos = 8;
+        c.wr_u16(dirty_mask);
+        c.wr_u16(sent_mask);
+        c.pos = end_pos;
         return Ok(());
     }
     let off = (offset as usize).min(flat.len());
@@ -745,7 +807,7 @@ fn handle_ui_stream(handle: ResourceHandle, c: &mut WireCursor<'_>) -> Result<()
         .min(flat.len() - off);
     c.wr_u32(off as u32);
     c.wr_u16(len as u16);
-    c.put(&flat[off..off + len]);
+    c.put(unsafe { core::slice::from_raw_parts(flat.as_ptr().add(off), len) });
     Ok(())
 }
 

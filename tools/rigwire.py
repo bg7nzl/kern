@@ -40,8 +40,26 @@ FLAG_ERR = 1 << 6
 FLAG_RESP = 1 << 7
 
 HEADER_LEN = 8
+AUTH_TAG_LEN = 16
 CRC_LEN = 2
 MIN_RECORD_LEN = 10
+
+
+def _ascon128_mac(key: bytes, nonce: bytes, data: bytes) -> bytes:
+    """Bit-exact Ascon-128 MAC matching `crypto::ascon::Ascon128::compute_mac`."""
+    try:
+        from kfw import ascon128_mac
+    except ImportError:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from kfw import ascon128_mac
+    return ascon128_mac(key, nonce, b"", data)
+
+
+def derive_uid_auth_key(uid_bytes: bytes) -> bytes:
+    """Derive the 16-byte RigWire device auth key from a 12-byte MCU UID."""
+    if len(uid_bytes) != 12:
+        raise ValueError(f"MCU UID must be 12 bytes (24 hex chars), got {len(uid_bytes)}")
+    return _ascon128_mac(uid_bytes + b"\x00\x00\x00\x00", b"KERN-RW2-UID-KEY", b"RIGWIRE2")
 MAX_WIRE_FILE_SIZE = 393216
 MAX_APP_PATH_LEN = 24
 
@@ -98,6 +116,11 @@ FACET_SYS_IDENTITY = 0x0001
 FACET_SYS_METRICS = 0x0002
 FACET_SYS_CALIBRATION = 0x0003
 FACET_SYS_AUDIO = 0x0004
+FACET_SYS_DEBUG = 0x0005
+
+DEBUG_SPACE_MCU = 0
+DEBUG_SPACE_FLASH = 1
+DEBUG_SPACE_RADIO = 2
 
 ACTION_SYS_REBOOT = 0x0001
 ACTION_SYS_FLASHLIGHT = 0x0002
@@ -152,10 +175,6 @@ FACET_APP_LIFECYCLE = 0x0002
 
 ACTION_APP_LAUNCH = 0x0001
 ACTION_APP_KILL = 0x0002
-
-# DOMAIN_STORAGE (0x06) Facets
-FACET_STORAGE_STATS = 0x0001
-FACET_STORAGE_DIAG = 0x0002
 
 MOD_NAMES = {
     0: "FM",
@@ -594,6 +613,12 @@ class RigWireClient:
         self._fb_cache: bytearray | None = None
         self._strip_crcs: list[int] = [0] * 16
         self._delta_supported: bool | None = None
+        self.authenticated = False
+        self.session_salt = b""
+        self.session_key = b""
+
+    def _frame_nonce(self, direction: int, service: int, seq: int) -> bytes:
+        return self.session_salt + struct.pack("<BBIH", direction, service, self.session_id, seq)
 
     def close(self):
         if self.ser and self.ser.is_open:
@@ -636,16 +661,24 @@ class RigWireClient:
             if self.sequence == 0:
                 self.sequence = 1
 
+        flags = FLAG_ACK_REQ
+        use_auth = self.authenticated and service != SERVICE_CORE
+        if use_auth:
+            flags |= FLAG_AUTH
+
         header = struct.pack(
             "<BBBBHH",
             WIRE_IDENT,
-            FLAG_ACK_REQ,
+            flags,
             service,
             opcode,
             seq,
             len(payload),
         )
         raw = header + payload
+        if use_auth:
+            nonce = self._frame_nonce(0, service, seq)
+            raw += _ascon128_mac(self.session_key, nonce, raw)
         crc = crc16_ccitt(raw)
         raw += struct.pack("<H", crc)
         return cobs_encode(raw) + b"\x00", seq
@@ -722,12 +755,26 @@ class RigWireClient:
             raise ValueError(f"Invalid wire identity: ident={ident:#04x}")
 
         payload_and_crc = decoded[HEADER_LEN:]
-        payload = payload_and_crc[:-CRC_LEN]
         recv_crc = struct.unpack("<H", payload_and_crc[-CRC_LEN:])[0]
 
         calc_crc = crc16_ccitt(decoded[:-CRC_LEN])
         if recv_crc != calc_crc:
             raise ValueError(f"CRC mismatch: expected {calc_crc:#06x}, received {recv_crc:#06x}")
+
+        has_auth = (flags & (FLAG_AUTH | FLAG_ENC)) != 0
+        if has_auth:
+            if len(payload_and_crc) < AUTH_TAG_LEN + CRC_LEN:
+                raise ValueError("Truncated authenticated RigWire frame")
+            payload = payload_and_crc[: -(AUTH_TAG_LEN + CRC_LEN)]
+            wire_tag = payload_and_crc[-(AUTH_TAG_LEN + CRC_LEN) : -CRC_LEN]
+            if not self.authenticated:
+                raise ValueError("Received FLAG_AUTH response on unauthenticated client")
+            nonce = self._frame_nonce(1, service, seq)
+            calc_tag = _ascon128_mac(self.session_key, nonce, decoded[: HEADER_LEN + len(payload)])
+            if calc_tag != wire_tag:
+                raise ValueError("Ascon-128 frame MAC verification failed on radio response")
+        else:
+            payload = payload_and_crc[:-CRC_LEN]
 
         if len(payload) != plen:
             raise ValueError(f"Payload length discrepancy: header says {plen}, got {len(payload)}")
@@ -750,6 +797,9 @@ class RigWireClient:
         port_s = str(getattr(self, "port", "")).lower()
         is_usb_cdc = ("ttyacm" in port_s) or ("usbmodem" in port_s)
         req_mtu = 264 if is_usb_cdc else 208
+        self.authenticated = False
+        self.session_salt = b""
+        self.session_key = b""
         req = struct.pack("<BBIH", 1, 1, self.session_id, req_mtu)
         self._ser_rx.clear()
         try:
@@ -779,6 +829,33 @@ class RigWireClient:
             "hardware_profile": hw_prof,
             "firmware_profile": fw_prof,
         }
+
+    def authenticate(self, auth_key: bytes | None = None, uid_hex: str | None = None) -> bool:
+        """Perform 2-step Ascon-128 RigWire v2 OP_CORE_AUTH challenge-response handshake."""
+        if auth_key is None:
+            if not uid_hex:
+                raise ValueError("authenticate() requires either auth_key (16B) or uid_hex (24 hex chars)")
+            auth_key = derive_uid_auth_key(bytes.fromhex(uid_hex.replace("-", "").strip()))
+        if len(auth_key) != 16:
+            raise ValueError(f"auth_key must be 16 bytes, got {len(auth_key)}")
+        client_nonce = os.urandom(8)
+        r0 = self.send_record(SERVICE_CORE, OP_CORE_AUTH, b"\x00" + client_nonce)
+        if len(r0) < 9 or r0[0] != 0:
+            raise ValueError(f"Invalid OP_CORE_AUTH challenge reply ({len(r0)} B)")
+        salt = r0[1:9]
+        chal_nonce = salt + struct.pack("<BBIH", 0xFE, 0, self.session_id, 1)
+        client_proof = _ascon128_mac(auth_key, chal_nonce, b"KERN-RW2-AUTH")
+        r1 = self.send_record(SERVICE_CORE, OP_CORE_AUTH, b"\x01" + client_proof)
+        if len(r1) < 17 or r1[0] != 1:
+            raise ValueError(f"Invalid OP_CORE_AUTH verify reply ({len(r1)} B)")
+        session_key = _ascon128_mac(auth_key, chal_nonce, b"KERN-RW2-SESS")
+        expected_proof = _ascon128_mac(session_key, chal_nonce, b"KERN-RW2-OK")
+        if r1[1:17] != expected_proof:
+            raise ValueError("Radio OP_CORE_AUTH server proof mismatch")
+        self.session_salt = salt
+        self.session_key = session_key
+        self.authenticated = True
+        return True
 
     def ping(self) -> dict:
         """Send PING and measure RTT (§5.3)."""
@@ -1181,6 +1258,28 @@ class RigWireClient:
             freq_hz, dur_ms = struct.unpack_from("<HH", raw, off)
             notes.append((freq_hz, dur_ms))
         return notes
+
+    def debug_read(self, space: int, addr: int, length: int) -> bytes:
+        """Authenticated universal debug read (space: 0=MCU/MMIO, 1=SPI Flash, 2=BK4829 regs)."""
+        if space == DEBUG_SPACE_FLASH and addr == 0xFFFFFFFF:
+            return self.handle_get(DOMAIN_SYSTEM, space, FACET_SYS_DEBUG, struct.pack("<IH", addr, 4))
+        out = bytearray()
+        max_chunk = max(16, (self.max_payload - 4) & ~3)
+        cur = addr
+        rem = length
+        while rem > 0:
+            take = min(rem, max_chunk)
+            chunk = self.handle_get(DOMAIN_SYSTEM, space, FACET_SYS_DEBUG, struct.pack("<IH", cur, take))
+            if not chunk:
+                break
+            out.extend(chunk)
+            cur += len(chunk) if space != DEBUG_SPACE_RADIO else (len(chunk) >> 1)
+            rem -= len(chunk)
+        return bytes(out)
+
+    def debug_write(self, space: int, addr: int, data: bytes):
+        """Authenticated universal debug write (space: 0=SRAM/MMIO/PPB, 2=BK4829 regs)."""
+        self.handle_set(DOMAIN_SYSTEM, space, FACET_SYS_DEBUG, struct.pack("<I", addr) + data)
 
     def set_keypad_lock(self, locked: bool):
         self.handle_set(DOMAIN_INPUT, INPUT_INSTANCE_KEYPAD, FACET_INPUT_LOCK, bytes([1 if locked else 0]))
@@ -1863,6 +1962,16 @@ def main():
         default=115200,
         help="Baud rate (default: 115200)",
     )
+    parser.add_argument(
+        "--auth-key",
+        default=None,
+        help="16-byte hex RigWire Ascon-128 auth key (runs OP_CORE_AUTH + FLAG_AUTH)",
+    )
+    parser.add_argument(
+        "--auth-uid",
+        default=None,
+        help="12-byte hex MCU UID (derives RigWire Ascon-128 auth key and runs OP_CORE_AUTH)",
+    )
 
     subparsers = parser.add_subparsers(dest="command", help="Command to execute")
 
@@ -1870,9 +1979,19 @@ def main():
     subparsers.add_parser("ping", help="Ping device and measure round-trip latency and uptime")
     subparsers.add_parser("caps", help="Query advertised hardware capabilities catalogue")
     subparsers.add_parser("tables", help="Query structured binary table descriptors (CORE::TABLES)")
-    diag_p = subparsers.add_parser("diag", help="Query live SPI2 flash & KernFS hardware diagnostics (FACET_STORAGE_DIAG)")
+    diag_p = subparsers.add_parser("diag", help="Query live SPI2 flash, MMIO, & KernFS diagnostics via FACET_SYS_DEBUG")
     diag_p.add_argument("--addr", type=lambda s: int(s, 0), default=None, help="Optional raw SPI flash byte address to read (32 B)")
     diag_p.add_argument("--page", type=lambda s: int(s, 0), default=None, help="Read a 256 B KernFS data/meta page at flash byte address and compare PageTag CRC-32")
+
+    peek_p = subparsers.add_parser("peek", help="Authenticated universal debug read (mem/mmio, flash, radio regs)")
+    peek_p.add_argument("space", choices=["mem", "flash", "radio"], help="Address space: mem (MCU/MMIO), flash (PY25Q16), radio (BK4829 regs)")
+    peek_p.add_argument("addr", type=lambda s: int(s, 0), help="Start address or register index (hex or dec)")
+    peek_p.add_argument("length", nargs="?", type=lambda s: int(s, 0), default=32, help="Byte length (or register count for radio, default: 32)")
+
+    poke_p = subparsers.add_parser("poke", help="Authenticated universal debug write (SRAM/MMIO or BK4829 regs)")
+    poke_p.add_argument("space", choices=["mem", "radio"], help="Address space: mem (SRAM/MMIO/PPB), radio (BK4829 regs)")
+    poke_p.add_argument("addr", type=lambda s: int(s, 0), help="Target address or register index (hex or dec)")
+    poke_p.add_argument("value", type=lambda s: int(s, 0), help="32-bit word (mem) or 16-bit value (radio)")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -1969,6 +2088,10 @@ def main():
     try:
         if args.command != "hello":
             client.hello()
+            if args.auth_key:
+                client.authenticate(auth_key=bytes.fromhex(args.auth_key.strip()))
+            elif args.auth_uid:
+                client.authenticate(uid_hex=args.auth_uid)
 
         if args.command == "hello":
             info = client.hello()
@@ -2005,24 +2128,60 @@ def main():
                 )
 
         elif args.command == "diag":
+            jedec = struct.unpack("<I", client.debug_read(DEBUG_SPACE_FLASH, 0xFFFFFFFF, 4)[:4])[0]
+            spi2_cr1 = struct.unpack("<I", client.debug_read(DEBUG_SPACE_MCU, 0x40003800, 4)[:4])[0] & 0xFFFF
+            gpioa_moder = struct.unpack("<I", client.debug_read(DEBUG_SPACE_MCU, 0x50000000, 4)[:4])[0]
             if args.page is not None:
-                raw = client.handle_get(DOMAIN_STORAGE, 1, FACET_STORAGE_DIAG, struct.pack("<I", args.page))
+                page = client.debug_read(DEBUG_SPACE_FLASH, args.page, 256)
+                tag_addr = (args.page & ~0xFFF) | ((args.page & 0xF00) >> 4)
+                tag = client.debug_read(DEBUG_SPACE_FLASH, tag_addr, 16)
+                fourcc = struct.unpack("<I", page[:4])[0]
+                stored_crc = struct.unpack("<I", tag[12:16])[0]
+                calc_crc = crc32_ieee(page)
+                label = f"Page {args.page:#07x}"
             else:
-                params = struct.pack("<I", args.addr) if args.addr is not None else b""
-                raw = client.handle_get(DOMAIN_STORAGE, 0, FACET_STORAGE_DIAG, params)
-            if len(raw) < 24:
-                raise ValueError(f"Short FACET_STORAGE_DIAG response: {len(raw)} bytes")
-            jedec, spi2_cr1, flags, fourcc, stored_crc, calc_crc, gpioa_moder = struct.unpack(
-                "<IHHIIII", raw[:24]
-            )
-            print("  Storage & SPI2 Hardware Diagnostics:")
+                addr = 0 if args.addr is None else args.addr
+                sb = client.debug_read(DEBUG_SPACE_FLASH, addr, 32)
+                fourcc = struct.unpack("<I", sb[:4])[0]
+                if args.addr is None and fourcc == 0xFFFFFFFF:
+                    addr = 0x1000
+                    sb = client.debug_read(DEBUG_SPACE_FLASH, addr, 32)
+                    fourcc = struct.unpack("<I", sb[:4])[0]
+                stored_crc = struct.unpack("<I", sb[28:32])[0]
+                calc_crc = crc32_ieee(sb[:28])
+                label = f"Flash {addr:#07x}"
+            print("  Storage & SPI2 Hardware Diagnostics (via FACET_SYS_DEBUG):")
             print(f"    Flash JEDEC ID : {jedec:#08x}")
             print(f"    SPI2 CR1       : {spi2_cr1:#06x} (SPE={(spi2_cr1 >> 6) & 1}, BR={(spi2_cr1 >> 3) & 7})")
             print(f"    GPIOA MODER    : {gpioa_moder:#010x} (PA0={gpioa_moder & 3}, PA1={(gpioa_moder >> 2) & 3}, PA2={(gpioa_moder >> 4) & 3}, PA3={(gpioa_moder >> 6) & 3})")
-            print(f"    SB0 FourCC     : {fourcc:#010x} ({'KFS2 OK' if (flags & 2) else 'MISMATCH'})")
-            print(f"    SB0 Stored CRC : {stored_crc:#010x}")
-            print(f"    SB0 Calc CRC   : {calc_crc:#010x} ({'MATCH' if (flags & 4) else 'MISMATCH'})")
-            print(f"    Read OK Flag   : {bool(flags & 1)}")
+            print(f"    {label:14s} : {fourcc:#010x} ({'KFS2 OK' if fourcc == 0x3253464B else 'raw'})")
+            print(f"    Stored CRC-32  : {stored_crc:#010x}")
+            print(f"    Calc CRC-32    : {calc_crc:#010x} ({'MATCH' if stored_crc == calc_crc else 'MISMATCH'})")
+
+        elif args.command == "peek":
+            sp_map = {"mem": DEBUG_SPACE_MCU, "flash": DEBUG_SPACE_FLASH, "radio": DEBUG_SPACE_RADIO}
+            sp = sp_map[args.space]
+            byte_len = args.length * 2 if sp == DEBUG_SPACE_RADIO else args.length
+            data = client.debug_read(sp, args.addr, byte_len)
+            if sp == DEBUG_SPACE_RADIO:
+                for i in range(0, len(data) - 1, 2):
+                    reg = args.addr + (i >> 1)
+                    val = struct.unpack_from("<H", data, i)[0]
+                    print(f"  REG_{reg:02X} = 0x{val:04X} ({val})")
+            else:
+                for off in range(0, len(data), 16):
+                    row = data[off : off + 16]
+                    hx = " ".join(f"{b:02x}" for b in row)
+                    asc = "".join(chr(b) if 32 <= b < 127 else "." for b in row)
+                    print(f"  {args.addr + off:08x}: {hx:<47s}  |{asc}|")
+
+        elif args.command == "poke":
+            if args.space == "radio":
+                client.debug_write(DEBUG_SPACE_RADIO, args.addr, struct.pack("<H", args.value & 0xFFFF))
+                print(f"  Wrote BK4829 REG_{args.addr:02X} = 0x{args.value & 0xFFFF:04X}")
+            else:
+                client.debug_write(DEBUG_SPACE_MCU, args.addr, struct.pack("<I", args.value & 0xFFFFFFFF))
+                print(f"  Wrote MCU 0x{args.addr:08X} = 0x{args.value & 0xFFFFFFFF:08X}")
 
         elif args.command in ("info", "status"):
             sys_t = client.get_system_telemetry()

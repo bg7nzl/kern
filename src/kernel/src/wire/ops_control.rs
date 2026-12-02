@@ -20,6 +20,8 @@ pub const FACET_SYS_IDENTITY: u16 = 0x0001;
 pub const FACET_SYS_METRICS: u16 = 0x0002;
 pub const FACET_SYS_CALIBRATION: u16 = 0x0003;
 pub const FACET_SYS_AUDIO: u16 = 0x0004;
+/// Authenticated universal hardware/memory/flash/RF debug read facet (`instance`: 0=MCU/MMIO, 1=SPI Flash, 2=BK4829).
+pub const FACET_SYS_DEBUG: u16 = 0x0005;
 
 pub const ACTION_SYS_REBOOT: u16 = 0x0001;
 pub const ACTION_SYS_FLASHLIGHT: u16 = 0x0002;
@@ -75,10 +77,6 @@ pub const FACET_APP_LIFECYCLE: u16 = 0x0002;
 
 pub const ACTION_APP_LAUNCH: u16 = 0x0001;
 pub const ACTION_APP_KILL: u16 = 0x0002;
-
-// ── DOMAIN_STORAGE (0x06) ─────────────────────────────────────────────────────
-pub const FACET_STORAGE_STATS: u16 = 0x0001;
-pub const FACET_STORAGE_DIAG: u16 = 0x0002;
 
 /// Universal 4-byte resource handle `(domain, instance, facet)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

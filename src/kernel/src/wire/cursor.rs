@@ -22,28 +22,81 @@ impl<'a> WireCursor<'a> {
     }
 
     #[inline(never)]
-    pub fn take(&mut self, n: usize) -> Result<&'a [u8], Status> {
+    fn take_raw(&mut self, n: usize) -> *const u8 {
         if self.inp.len() < n {
-            return Err(Status::BadLength);
+            return core::ptr::null();
         }
-        let head = unsafe { core::slice::from_raw_parts(self.inp.as_ptr(), n) };
-        self.inp =
-            unsafe { core::slice::from_raw_parts(self.inp.as_ptr().add(n), self.inp.len() - n) };
-        Ok(head)
+        let p = self.inp.as_ptr();
+        self.inp = unsafe { core::slice::from_raw_parts(p.add(n), self.inp.len() - n) };
+        p
     }
 
+    #[inline(always)]
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8], Status> {
+        let p = self.take_raw(n);
+        if p.is_null() {
+            Err(Status::BadLength)
+        } else {
+            Ok(unsafe { core::slice::from_raw_parts(p, n) })
+        }
+    }
+
+    /// Returns `value as u64` in `r0:r1` (`r1 == 0`) on success, or `1 << 32` (`r1 == 1`) on
+    /// `BadLength`, avoiding 8-byte stack `sret` boilerplate at every Cortex-M0+ call site.
     #[inline(never)]
-    pub fn rd_le(&mut self, n: usize) -> Result<u32, Status> {
-        let s = self.take(n)?;
+    fn rd_le_raw(&mut self, n: usize) -> u64 {
+        let p = self.take_raw(n);
+        if p.is_null() {
+            return 1u64 << 32;
+        }
         let mut v = 0u32;
         let mut i = n;
         while i > 0 {
             i -= 1;
-            v = (v << 8) | unsafe { *s.get_unchecked(i) } as u32;
+            v = (v << 8) | unsafe { *p.add(i) } as u32;
         }
-        Ok(v)
+        v as u64
     }
 
+    #[inline(always)]
+    pub fn rd_le(&mut self, n: usize) -> Result<u32, Status> {
+        let r = self.rd_le_raw(n);
+        if (r >> 32) != 0 {
+            Err(Status::BadLength)
+        } else {
+            Ok(r as u32)
+        }
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[inline(never)]
+    fn rd_path_raw(&mut self) -> u64 {
+        let Ok(len) = self.rd_u8() else {
+            return 0;
+        };
+        let Ok(bytes) = self.take(len as usize) else {
+            return 0;
+        };
+        let Some(s) = utils::format::ascii_str(bytes) else {
+            return 0;
+        };
+        (s.as_ptr() as usize as u64) | ((s.len() as u64) << 32)
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    #[inline(always)]
+    pub fn rd_path(&mut self) -> Result<&'a str, Status> {
+        let r = self.rd_path_raw();
+        let ptr = r as usize as *const u8;
+        if ptr.is_null() {
+            Err(Status::BadLength)
+        } else {
+            let bytes = unsafe { core::slice::from_raw_parts(ptr, (r >> 32) as usize) };
+            Ok(unsafe { core::str::from_utf8_unchecked(bytes) })
+        }
+    }
+
+    #[cfg(not(target_pointer_width = "32"))]
     #[inline(never)]
     pub fn rd_path(&mut self) -> Result<&'a str, Status> {
         let len = self.rd_u8()? as usize;

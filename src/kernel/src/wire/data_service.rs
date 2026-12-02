@@ -35,7 +35,7 @@ fn map_fs_err(e: kernfs::FsError) -> Status {
     ];
     let i = e as usize;
     if i < LUT.len() {
-        LUT[i]
+        unsafe { *LUT.get_unchecked(i) }
     } else {
         Status::IoError
     }
@@ -229,13 +229,20 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
                     if end > staging.len() {
                         return Err(Status::BadLength);
                     }
-                    staging[off..end].copy_from_slice(data);
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            data.as_ptr(),
+                            staging.as_mut_ptr().add(off),
+                            data.len(),
+                        );
+                    }
                 } else {
                     // Coalesce sequential chunks in the 512 B staging buffer into aligned
                     // 256/512 B full-page KernFS writes (3x less flash wear, ~5x fewer commits).
-                    let mut rem = data;
+                    let mut ptr = data.as_ptr();
+                    let mut left = data.len();
                     let mut cur_off = off;
-                    while !rem.is_empty() {
+                    while left > 0 {
                         let expected_off = (t.stage_off as usize) + (t.stage_len as usize);
                         if t.stage_len > 0 && cur_off != expected_off {
                             flush_write_stage(fs, t, host)?;
@@ -244,16 +251,17 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
                             t.stage_off = cur_off as u32;
                         }
                         let st_len = t.stage_len as usize;
-                        let take = rem.len().min(512 - st_len);
+                        let take = left.min(512 - st_len);
                         unsafe {
                             core::ptr::copy_nonoverlapping(
-                                rem.as_ptr(),
+                                ptr,
                                 host.staging_buf().as_mut_ptr().add(st_len),
                                 take,
                             );
+                            ptr = ptr.add(take);
                         }
                         t.stage_len = (st_len + take) as u16;
-                        rem = &rem[take..];
+                        left -= take;
                         cur_off += take;
                         if t.stage_len as usize == 512 {
                             flush_write_stage(fs, t, host)?;
@@ -266,9 +274,9 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
                 c.wr_u32(end as u32);
             } else {
                 let len = (length as usize).min(c.max_out.saturating_sub(8).min(256));
-                let n = fs
-                    .read_ino_at(t.ino, off, &mut c.out[8..8 + len])
-                    .unwrap_or(0);
+                let dst =
+                    unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(8), len) };
+                let n = fs.read_ino_at(t.ino, off, dst).unwrap_or(0);
                 c.wr_u16(tid);
                 c.wr_u32(off as u32);
                 c.wr_u16(n as u16);
@@ -554,7 +562,12 @@ mod tests {
     ) {
         let (st, resp) = call(
             OP_TRANSFER_OPEN,
-            &req_open(TRANSFER_MODE_WRITE, payload.len() as u32, chunk_sz as u16, path),
+            &req_open(
+                TRANSFER_MODE_WRITE,
+                payload.len() as u32,
+                chunk_sz as u16,
+                path,
+            ),
             fs,
             t,
             next_tid,
@@ -589,7 +602,15 @@ mod tests {
         assert_eq!(actual_crc, expected_crc);
 
         // Stat check
-        let (st, stat_resp) = call(OP_TRANSFER_STAT, &req_path(path), fs, t, next_tid, 100, host);
+        let (st, stat_resp) = call(
+            OP_TRANSFER_STAT,
+            &req_path(path),
+            fs,
+            t,
+            next_tid,
+            100,
+            host,
+        );
         assert_eq!(st, Status::Ok);
         assert_eq!(stat_resp[0], 1);
         assert_eq!(stat_resp[1], 0);
@@ -655,15 +676,33 @@ mod tests {
         let sizes = [0usize, 17, 100, 512, 1337];
         for (i, &sz) in sizes.iter().enumerate() {
             let payload: Vec<u8> = (0..sz).map(|k| ((k * 37 + i * 13) & 0xFF) as u8).collect();
-            push_and_pull_roundtrip(&mut fs, &mut t, &mut next_tid, &mut host, "/apps/t.bin", &payload, 200);
+            push_and_pull_roundtrip(
+                &mut fs,
+                &mut t,
+                &mut next_tid,
+                &mut host,
+                "/apps/t.bin",
+                &payload,
+                200,
+            );
         }
 
         // Verify sector hashes match per-256B page CRC-32
-        let expected_payload: Vec<u8> = (0..1337).map(|k| ((k * 37 + 4 * 13) & 0xFF) as u8).collect();
+        let expected_payload: Vec<u8> = (0..1337)
+            .map(|k| ((k * 37 + 4 * 13) & 0xFF) as u8)
+            .collect();
         let mut sh_req = Vec::new();
         sh_req.extend_from_slice(&0u16.to_le_bytes());
         sh_req.extend_from_slice(&req_path("/apps/t.bin"));
-        let (st, sh_resp) = call(OP_TRANSFER_SECTOR_HASH, &sh_req, &mut fs, &mut t, &mut next_tid, 200, &mut host);
+        let (st, sh_resp) = call(
+            OP_TRANSFER_SECTOR_HASH,
+            &sh_req,
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            200,
+            &mut host,
+        );
         assert_eq!(st, Status::Ok);
         let total_pages = u16::from_le_bytes([sh_resp[0], sh_resp[1]]) as usize;
         let count = sh_resp[2] as usize;
@@ -676,9 +715,25 @@ mod tests {
         }
 
         // Remove and confirm NOT_FOUND
-        let (st, _) = call(OP_TRANSFER_REMOVE, &req_path("/apps/t.bin"), &mut fs, &mut t, &mut next_tid, 200, &mut host);
+        let (st, _) = call(
+            OP_TRANSFER_REMOVE,
+            &req_path("/apps/t.bin"),
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            200,
+            &mut host,
+        );
         assert_eq!(st, Status::Ok);
-        let (st, _) = call(OP_TRANSFER_REMOVE, &req_path("/apps/t.bin"), &mut fs, &mut t, &mut next_tid, 200, &mut host);
+        let (st, _) = call(
+            OP_TRANSFER_REMOVE,
+            &req_path("/apps/t.bin"),
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            200,
+            &mut host,
+        );
         assert_eq!(st, Status::NotFound);
     }
 
@@ -692,7 +747,15 @@ mod tests {
         let mut host = TestHost::new();
 
         // Create an existing file so stat() would otherwise stream CRC through staging_buf
-        push_and_pull_roundtrip(&mut fs, &mut t, &mut next_tid, &mut host, "/apps/a.bin", &[0x5Au8; 64], 64);
+        push_and_pull_roundtrip(
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            &mut host,
+            "/apps/a.bin",
+            &[0x5Au8; 64],
+            64,
+        );
 
         // 32-byte path must be rejected cleanly as InvalidArg (KernFS max is 31 bytes)
         let path32 = "/apps/abcdefghijklmnopqrstuvwxyz";
@@ -739,20 +802,52 @@ mod tests {
         ch.extend_from_slice(&0u32.to_le_bytes());
         ch.extend_from_slice(&64u16.to_le_bytes());
         ch.extend_from_slice(&[0xA5u8; 64]);
-        let (st, _) = call(OP_TRANSFER_CHUNK, &ch, &mut fs, &mut t, &mut next_tid, 1_000, &mut host);
+        let (st, _) = call(
+            OP_TRANSFER_CHUNK,
+            &ch,
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            1_000,
+            &mut host,
+        );
         assert_eq!(st, Status::Ok);
 
         // Concurrent STAT / LIST / SECTOR_HASH must return Busy rather than clobbering staging_buf
-        let (st, _) = call(OP_TRANSFER_STAT, &req_path("/apps/a.bin"), &mut fs, &mut t, &mut next_tid, 1_100, &mut host);
+        let (st, _) = call(
+            OP_TRANSFER_STAT,
+            &req_path("/apps/a.bin"),
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            1_100,
+            &mut host,
+        );
         assert_eq!(st, Status::Busy);
         let mut ls_req = Vec::new();
         ls_req.extend_from_slice(&0u16.to_le_bytes());
         ls_req.extend_from_slice(&req_path("/apps"));
-        let (st, _) = call(OP_TRANSFER_LIST, &ls_req, &mut fs, &mut t, &mut next_tid, 1_100, &mut host);
+        let (st, _) = call(
+            OP_TRANSFER_LIST,
+            &ls_req,
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            1_100,
+            &mut host,
+        );
         assert_eq!(st, Status::Busy);
 
         // After 5s inactivity timeout, stale write transfer is automatically evicted
-        let (st, _) = call(OP_TRANSFER_LIST, &ls_req, &mut fs, &mut t, &mut next_tid, 6_500, &mut host);
+        let (st, _) = call(
+            OP_TRANSFER_LIST,
+            &ls_req,
+            &mut fs,
+            &mut t,
+            &mut next_tid,
+            6_500,
+            &mut host,
+        );
         assert_eq!(st, Status::Ok);
     }
 }
