@@ -94,6 +94,19 @@ impl<O: BacklightOutput> BacklightController<O> {
         }
     }
 
+    /// Initialize in-place on already-zeroed memory.
+    pub unsafe fn init_zeroed(ptr: *mut Self, output: O) {
+        unsafe {
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).output), output);
+            core::ptr::write(
+                core::ptr::addr_of_mut!((*ptr).mode),
+                BacklightMode::Auto(5000),
+            );
+            (*ptr).keypad_mode = 1;
+            (*ptr).backlight_max = 10;
+        }
+    }
+
     pub fn init(&mut self) {
         self.apply_hardware();
     }

@@ -790,6 +790,32 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         }
     }
 
+    /// Initialize in-place on already-zeroed memory (avoids 320 B stack shadow + memcpy).
+    pub unsafe fn init_zeroed(ptr: *mut Self, bus: B) {
+        unsafe {
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).bus), bus);
+            (*ptr).tone_gain = 96;
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).active_demod_af), AfType::Fm);
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).calib), None);
+            (*ptr).current_freq_hz = 144_000_000;
+            (*ptr).squelch_level = 4;
+            (*ptr).shadow[REG_GPIO as usize] = 0x9000;
+            (*ptr).shadow_valid[(REG_GPIO >> 5) as usize] = 1u32 << (REG_GPIO & 31);
+            core::ptr::write(
+                core::ptr::addr_of_mut!((*ptr).rx_subaudible),
+                kernel::service::radio::SubaudibleTone::None,
+            );
+            core::ptr::write(
+                core::ptr::addr_of_mut!((*ptr).tx_subaudible),
+                kernel::service::radio::SubaudibleTone::None,
+            );
+            core::ptr::write(
+                core::ptr::addr_of_mut!((*ptr).am_tracker),
+                kernel::service::radio::AmLinearityTracker::new(),
+            );
+        }
+    }
+
     pub fn init(&mut self) -> Result<(), ()> {
         let id = self.read_chip_id();
         if id != 0x4819 && id != 0x4829 {

@@ -52,6 +52,16 @@ impl<M: KeyMatrix> KeypadScanner<M> {
         }
     }
 
+    /// Initialize in-place on already-zeroed memory.
+    pub unsafe fn init_zeroed(ptr: *mut Self, matrix: M) {
+        unsafe {
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).matrix), matrix);
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).held_idx), None);
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).event_queue), Deque::new());
+            (*ptr).hold_delay_ms = 400;
+        }
+    }
+
     pub fn clear(&mut self) {
         self.raw_history = [0; 3];
         self.debounced = 0;

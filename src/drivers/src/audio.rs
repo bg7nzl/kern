@@ -57,6 +57,14 @@ impl<P: AudioPa> AudioAmplifier<P> {
         }
     }
 
+    /// Initialize in-place on already-zeroed memory.
+    pub unsafe fn init_zeroed(ptr: *mut Self, pa: P) {
+        unsafe {
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).pa), pa);
+            (*ptr).volume = 5;
+        }
+    }
+
     pub fn init(&mut self) {
         self.disable();
     }

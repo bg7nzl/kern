@@ -380,22 +380,22 @@ fn init_subsystems() -> (&'static mut SystemHardware<'static>, u32) {
             core::ptr::addr_of_mut!((*p).orchestrator),
             crate::apps::APP_ID_LAUNCHER,
         );
-        core::ptr::write(core::ptr::addr_of_mut!((*p).lcd), St7565::new(bsp::LcdBus));
-        core::ptr::write(
+        St7565::init_zeroed(core::ptr::addr_of_mut!((*p).lcd), bsp::LcdBus);
+        drivers::backlight::BacklightController::init_zeroed(
             core::ptr::addr_of_mut!((*p).backlight),
-            drivers::backlight::BacklightController::new(bsp::BspBacklight),
+            bsp::BspBacklight,
         );
-        core::ptr::write(
+        drivers::keyboard::KeypadScanner::init_zeroed(
             core::ptr::addr_of_mut!((*p).key_scanner),
-            drivers::keyboard::KeypadScanner::new(bsp::BspKeyMatrix),
+            bsp::BspKeyMatrix,
         );
-        core::ptr::write(
+        drivers::audio::AudioAmplifier::init_zeroed(
             core::ptr::addr_of_mut!((*p).audio),
-            drivers::audio::AudioAmplifier::new(bsp::BspAudioPa),
+            bsp::BspAudioPa,
         );
-        kernel::service::radio::Radio::init_in_place(
+        kernel::service::radio::Radio::init_zeroed_with(
             core::ptr::addr_of_mut!((*p).radio),
-            Bk4829::new(bsp::RadioBus),
+            |c| Bk4829::init_zeroed(c, bsp::RadioBus),
         );
         core::ptr::write(core::ptr::addr_of_mut!((*p).filesystem), filesystem);
         #[cfg(feature = "usb")]

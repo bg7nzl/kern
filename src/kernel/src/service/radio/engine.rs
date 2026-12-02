@@ -156,7 +156,14 @@ impl<R> Radio<R> {
     pub unsafe fn init_in_place(ptr: *mut Self, chip: R) {
         unsafe {
             core::ptr::write_bytes(ptr as *mut u8, 0, core::mem::size_of::<Self>());
-            core::ptr::write(core::ptr::addr_of_mut!((*ptr).chip), chip);
+            Self::init_zeroed_with(ptr, |c| core::ptr::write(c, chip));
+        }
+    }
+
+    /// Initialize in-place on already-zeroed memory, constructing `chip` in-place via `init_chip`.
+    pub unsafe fn init_zeroed_with(ptr: *mut Self, init_chip: impl FnOnce(*mut R)) {
+        unsafe {
+            init_chip(core::ptr::addr_of_mut!((*ptr).chip));
             let s = &mut *ptr;
             const INIT_CH: [(u32, RfPowerLevel, Bandwidth); 3] = [
                 (433_500_000, RfPowerLevel::High, Bandwidth::Narrow12k5),

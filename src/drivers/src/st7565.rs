@@ -43,6 +43,14 @@ impl<B: CommandDisplayBus> St7565<B> {
         }
     }
 
+    /// Initialize in-place on already-zeroed memory (avoids stack construction + memcpy).
+    pub unsafe fn init_zeroed(ptr: *mut Self, bus: B) {
+        unsafe {
+            core::ptr::write(core::ptr::addr_of_mut!((*ptr).bus), bus);
+            (*ptr).shading_mode = 1;
+        }
+    }
+
     #[inline(always)]
     fn write_cmd(&mut self, cmd: u8) {
         self.bus.dc_low();
