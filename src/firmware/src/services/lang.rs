@@ -10,8 +10,6 @@ use gfx::media::{
     FontGlyphCache, FontPackHeader, LANG_FONT_CJK_JA, LANG_FONT_CJK_ZH, LangPackHeader, fnv1a_32,
     fnv1a_32_short, lookup_lang_hash_streaming,
 };
-#[cfg(feature = "text_input")]
-use gfx::media::{LANG_KEY_KM_LABEL, lang_km_key_bytes};
 
 /// Power-of-two 32-byte RAM cache slot for hot UI translations (eliminates repeated SPI Flash
 /// binary searches during 10 Hz marquee and kinetic scroll frames).
@@ -568,42 +566,6 @@ pub fn translate<'a>(
     out: &'a mut [u8],
 ) -> &'a str {
     translate_opt(storage, key, prefer_short, out).unwrap_or(key)
-}
-
-/// Populate `km` from the active OS `.lng` pack's optional `[keymap]` entries (`__KM_LABEL__`, `__KM_0__..__KM_9__`).
-#[cfg(feature = "text_input")]
-pub fn load_locale_keymap(
-    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    km: &mut gfx::views::LocaleKeymap,
-) {
-    unsafe { core::ptr::write_bytes(km as *mut _ as *mut u8, 0, core::mem::size_of_val(km)) };
-    let st = state_mut();
-    let Some(hdr) = st.os_hdr else {
-        return;
-    };
-    let ino = st.os_ino;
-    if ino < 2 {
-        return;
-    }
-    let mut buf = [0u8; 24];
-    let mut any_key = false;
-    for i in 0..11usize {
-        let kb = lang_km_key_bytes(i.saturating_sub(1) as u8);
-        let key: &[u8] = if i == 0 {
-            LANG_KEY_KM_LABEL.as_bytes()
-        } else {
-            &kb
-        };
-        let res = lookup_lang_slot(storage, &hdr, ino, fnv1a_32(key), None, &mut buf);
-        if i == 0 {
-            let Some(lbl) = res else { return };
-            km.set_label(lbl);
-        } else if let Some(seq) = res {
-            km.set_key(i - 1, seq);
-            any_key = true;
-        }
-    }
-    km.active = any_key;
 }
 
 #[cfg(test)]

@@ -8,16 +8,6 @@ fn modal_mut() -> &'static mut crate::orchestrator::compositor::ModalCompositor 
     crate::orchestrator::compositor::active_modal_mut()
 }
 
-#[cfg(feature = "text_input")]
-static mut MODAL_TEXT: utils::format::InlineStr<31> = utils::format::InlineStr::new();
-
-pub fn store_modal_text(_text: &str) {
-    #[cfg(feature = "text_input")]
-    unsafe {
-        (*core::ptr::addr_of_mut!(MODAL_TEXT)).set(_text);
-    }
-}
-
 pub fn set_tray_icon(icon_id: u8) -> u8 {
     let slot = crate::runtime::native_runner::slot_ref();
     let pid = slot.pid;
@@ -43,27 +33,7 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
         return;
     };
     if r.kind == 2 {
-        let t_str = unsafe { str_or_default(r.title, r.t_len as usize, "Input") };
-        let init_str = unsafe { str_or_default(r.msg, r.m_len as usize, "") };
-        #[cfg(feature = "text_input")]
-        {
-            let flags = r.o_len;
-            let digits_only = (flags & ::abi::TEXT_FLAG_DIGITS_ONLY) != 0;
-            if (flags & ::abi::TEXT_FLAG_PASSCODE) != 0 {
-                let m = modal_mut().prompt_passcode(
-                    r.tag,
-                    t_str,
-                    r.max_len as usize,
-                    digits_only,
-                    (flags & ::abi::TEXT_FLAG_EXPOSE_LEN) != 0,
-                );
-                m.is_k1 = crate::services::config().is_k1();
-            } else {
-                modal_mut().prompt_text(r.tag, t_str, init_str, r.max_len as usize, digits_only);
-            }
-        }
-        #[cfg(not(feature = "text_input"))]
-        let _ = (t_str, init_str);
+        // TextInput is modularized in /apps/textinput.mod (hook = "os.textinput").
         return;
     }
     if r.kind == 3 {
@@ -158,24 +128,7 @@ pub unsafe fn op_ui_modal(a0: usize, a1: usize, a2: usize) -> usize {
             }
             0
         }
-        ui_modal::GET_TEXT => {
-            #[cfg(feature = "text_input")]
-            {
-                let max_len = a2 as u8 as usize;
-                let Some(dst) = (unsafe { super::ptr_slice_mut(a1 as *mut u8, max_len) }) else {
-                    return 0;
-                };
-                let m = unsafe { &*core::ptr::addr_of!(MODAL_TEXT) };
-                let copy_len = m.len().min(max_len);
-                dst[..copy_len].copy_from_slice(&m.buf[..copy_len]);
-                copy_len
-            }
-            #[cfg(not(feature = "text_input"))]
-            {
-                let _ = (a1, a2);
-                0
-            }
-        }
+        ui_modal::GET_TEXT => 0,
         ui_modal::SET_BAR => {
             if a1 == 0 || super::guest_range_valid(a1, 64, false) {
                 crate::runtime::native_runner::set_slot_status_bar(a1 as *const KrxStatusBar);

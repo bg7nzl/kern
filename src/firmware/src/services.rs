@@ -19,13 +19,6 @@ pub mod lang {
     pub fn bind_app<D: kernfs::BlockDevice>(_storage: &mut kernfs::KernFS<'_, D>, _path: &str) {}
     #[inline(always)]
     pub fn unbind_app() {}
-    #[cfg(feature = "text_input")]
-    #[inline(always)]
-    pub fn load_locale_keymap<D: kernfs::BlockDevice, T>(
-        _storage: &mut kernfs::KernFS<'_, D>,
-        _km: &mut T,
-    ) {
-    }
 }
 pub mod melody;
 pub mod power;

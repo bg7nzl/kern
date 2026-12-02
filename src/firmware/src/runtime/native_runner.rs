@@ -880,13 +880,8 @@ pub unsafe fn native_on_modal_result(r: &ModalResult<'_>) -> EventResult {
     let (tag, flags, payload) = match r {
         ModalResult::Dismissed(tag) => (*tag, kernel::proc::abi::MODAL_RESULT_DISMISSED, 0),
         ModalResult::Confirmed(tag) => (*tag, kernel::proc::abi::MODAL_RESULT_CONFIRMED, 0),
-        ModalResult::TextInputDone { tag, text } => {
-            super::syscall::store_modal_text(text);
-            (
-                *tag,
-                kernel::proc::abi::MODAL_RESULT_TEXT_DONE,
-                text.len() as u32,
-            )
+        ModalResult::TextInputDone { tag, .. } => {
+            (*tag, kernel::proc::abi::MODAL_RESULT_CANCELED, 0)
         }
         ModalResult::SheetSelected { tag, index } => (
             *tag,

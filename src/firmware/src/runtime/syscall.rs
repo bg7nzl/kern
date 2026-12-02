@@ -19,7 +19,7 @@ pub use service::{
     ServiceRegistry, active_caller_pid, ipc_channel_mut, live_prop_get, live_prop_set,
     service_registry_mut,
 };
-pub use ui::{set_tray_icon, store_modal_text};
+pub use ui::set_tray_icon;
 
 #[inline(always)]
 pub fn active_canvas_mut() -> &'static mut Canvas {

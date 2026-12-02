@@ -31,7 +31,6 @@ default = [
     "krx_paged",
     "animations",
     "overclock_72mhz",
-    "text_input",
 ]
 
 # ⚙️ Optional Tuning
@@ -58,8 +57,7 @@ usb_msc_fat = ["usb_msc", "drivers/usb_msc_fat"]
 # 💾 Storage & Cryptographic Security
 filesystem = ["drivers/filesystem"]
 secure_fs = ["kernfs/secure_fs", "kernel/secure_fs"]
-passcode = ["secure_fs", "text_input", "gfx/passcode"]
-text_input = []
+passcode = ["secure_fs", "gfx/passcode"]
 i18n = ["filesystem"]
 app_hibernation = ["filesystem"]
 

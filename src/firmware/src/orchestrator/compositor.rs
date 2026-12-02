@@ -2,8 +2,6 @@
 //! Automatically composites application graphics workspace, status bar overlays, and system modal dialogs.
 
 use gfx::Canvas;
-#[cfg(feature = "text_input")]
-use gfx::views::{Charset, TextPromptState, TextPromptView};
 use gfx::views::{
     DialogState, DialogView, KeyRepeater, MarqueeScroller, OptionSheet, SheetResult, SheetView,
     ShortString, ToastBanner, ToastState, TransitionProgress, View,
@@ -17,8 +15,6 @@ use super::keypad_lock::KeypadLockManager;
 pub enum ActiveModal {
     None = 0,
     Dialog(DialogState) = 1,
-    #[cfg(feature = "text_input")]
-    TextInput(TextPromptState) = 2,
     Sheet(
         core::cell::Cell<u8>,
         TransitionProgress,
@@ -138,63 +134,6 @@ impl ModalCompositor {
         self.show_confirm(tag, title, message, "", "");
     }
 
-    #[cfg(feature = "text_input")]
-    fn init_text_prompt(
-        &mut self,
-        tag: u8,
-        title: &str,
-        max_len: usize,
-        digits_only: bool,
-        is_passcode: bool,
-    ) -> &mut TextPromptState {
-        unsafe { self.reset_slot(tag, 2) };
-        let ActiveModal::TextInput(model) = &mut self.modal else {
-            unreachable!()
-        };
-        model.is_k1 = true;
-        model.max_len = max_len;
-        model.hold_ticks = 24;
-        model.custom_title.set(title);
-        model.is_passcode = is_passcode;
-        model.digits_only = digits_only;
-        model.show_header = true;
-        if digits_only {
-            model.charset = Charset::Numbers;
-        }
-        model
-    }
-
-    #[cfg(feature = "text_input")]
-    pub fn prompt_text(
-        &mut self,
-        tag: u8,
-        title: &str,
-        initial: &str,
-        max_len: usize,
-        digits_only: bool,
-    ) {
-        let m = self.init_text_prompt(tag, title, max_len, digits_only, false);
-        let _ = m.buffer.push_str(initial);
-        #[cfg(all(feature = "filesystem", not(test)))]
-        if !digits_only {
-            crate::services::lang::load_locale_keymap(crate::kern_fs(), &mut m.locale_keymap);
-        }
-    }
-
-    #[cfg(feature = "text_input")]
-    pub fn prompt_passcode(
-        &mut self,
-        tag: u8,
-        title: &str,
-        max_len: usize,
-        digits_only: bool,
-        expose_len: bool,
-    ) -> &mut TextPromptState {
-        let m = self.init_text_prompt(tag, title, max_len, digits_only, true);
-        m.expose_len = expose_len;
-        m
-    }
-
     pub fn show_sheet(&mut self, tag: u8, sheet: OptionSheet) {
         unsafe { self.reset_slot(tag, 3) };
         if let ActiveModal::Sheet(_, anim, _, rep, slot_sheet) = &mut self.modal {
@@ -244,20 +183,6 @@ impl ModalCompositor {
                     None
                 }
             }
-            #[cfg(feature = "text_input")]
-            ActiveModal::TextInput(model) => {
-                TextPromptView::new().on_event(model, event);
-                if model.is_done {
-                    Some(ModalResult::TextInputDone {
-                        tag,
-                        text: model.buffer.as_str(),
-                    })
-                } else if model.is_canceled {
-                    Some(ModalResult::Canceled(tag))
-                } else {
-                    None
-                }
-            }
             ActiveModal::Sheet(hover_ov, anim, marquee, repeater, sheet) => {
                 let prev_hover = sheet.hover;
                 if let Event::Tick = event {
@@ -296,10 +221,6 @@ impl ModalCompositor {
             ActiveModal::None => {}
             ActiveModal::Dialog(model) => {
                 DialogView.render(canvas, model);
-            }
-            #[cfg(feature = "text_input")]
-            ActiveModal::TextInput(model) => {
-                TextPromptView::new().render(canvas, model);
             }
             ActiveModal::Sheet(hover_ov, anim, marquee, _, sheet) => {
                 let animated = crate::master_config_ref().display.animations_enabled();
@@ -597,10 +518,6 @@ impl OsCompositor {
         let modal_ref = active_modal_mut();
         let has_modal = modal_ref.is_active();
         let has_blocking_modal = !matches!(modal_ref.modal, ActiveModal::None);
-        #[cfg(feature = "text_input")]
-        let is_text_input = matches!(modal_ref.modal, ActiveModal::TextInput(_));
-        #[cfg(not(feature = "text_input"))]
-        let is_text_input = false;
 
         canvas.clear();
 
@@ -608,20 +525,16 @@ impl OsCompositor {
         crate::AppRegistry::render(active_app_id, canvas, &mut sb_cfg);
         let sb_visible = sb_cfg.visible;
 
-        if sb_visible && !is_text_input {
+        if sb_visible {
             Self::render_status_bar(active_app_id, canvas, &sb_cfg);
         }
 
         // Render OS modal overlay on top of screen if active
         if has_modal {
-            if has_blocking_modal && !is_text_input {
+            if has_blocking_modal {
                 canvas.dim_backdrop(if sb_visible { 9 } else { 0 });
             }
             modal_ref.render_overlay(canvas);
-            #[cfg(feature = "text_input")]
-            if is_text_input {
-                crate::services::draw_status_bar_right_mode(canvas, true, true);
-            }
         } else {
             let cfg = crate::services::config();
             if lock_mgr.should_show_f_drawer() && cfg.keys.f_drawer != 0 {

@@ -131,9 +131,102 @@ pub fn handle_unlock_failure(
     flash_error_and_pause(radio);
 }
 
+struct PinPrompt {
+    buf: [u8; 16],
+    len: u8,
+    max_len: u8,
+    expose_len: bool,
+    done: bool,
+    ticks: u32,
+}
+
+impl PinPrompt {
+    fn new(max_len: usize, expose_len: bool) -> Self {
+        Self {
+            buf: [0; 16],
+            len: 0,
+            max_len: max_len.clamp(1, 16) as u8,
+            expose_len,
+            done: false,
+            ticks: 0,
+        }
+    }
+
+    fn on_key(&mut self, code: kernel::event::KeyCode) {
+        use kernel::event::KeyCode;
+        match code {
+            KeyCode::Key0
+            | KeyCode::Key1
+            | KeyCode::Key2
+            | KeyCode::Key3
+            | KeyCode::Key4
+            | KeyCode::Key5
+            | KeyCode::Key6
+            | KeyCode::Key7
+            | KeyCode::Key8
+            | KeyCode::Key9 => {
+                if self.len < self.max_len {
+                    let digit = match code {
+                        KeyCode::Key0 => b'0',
+                        KeyCode::Key1 => b'1',
+                        KeyCode::Key2 => b'2',
+                        KeyCode::Key3 => b'3',
+                        KeyCode::Key4 => b'4',
+                        KeyCode::Key5 => b'5',
+                        KeyCode::Key6 => b'6',
+                        KeyCode::Key7 => b'7',
+                        KeyCode::Key8 => b'8',
+                        _ => b'9',
+                    };
+                    self.buf[self.len as usize] = digit;
+                    self.len += 1;
+                    if self.expose_len && self.len == self.max_len {
+                        self.done = true;
+                    }
+                }
+            }
+            KeyCode::Exit => {
+                if self.len > 0 {
+                    self.len -= 1;
+                }
+            }
+            KeyCode::Menu => {
+                if self.len > 0 {
+                    self.done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&self, canvas: &mut gfx::Canvas) {
+        use gfx::assets::{Font, TextStyle};
+        canvas.clear();
+        canvas.fill_rect(0, 0, 128, 10, true);
+        canvas.draw_text(3, 2, "Enter Passcode", TextStyle::new(Font::TomThumb).inverted());
+        let slots = if self.expose_len { self.max_len } else { self.len.max(4) };
+        let w = (slots as i16) * 10;
+        let x0 = (128 - w) / 2;
+        for i in 0..slots {
+            let x = x0 + (i as i16) * 10;
+            if i < self.len {
+                canvas.fill_rect(x + 2, 28, 6, 6, true);
+            } else {
+                canvas.draw_rect_i(x + 2, 28, 6, 6, true);
+            }
+        }
+        canvas.draw_text(
+            18,
+            52,
+            "0-9:PIN  MENU:OK  EXIT:DEL",
+            TextStyle::new(Font::TomThumb),
+        );
+    }
+}
+
 fn process_unlock_submission(
     hw: &mut crate::hardware::SystemHardware,
-    text_model: &mut gfx::views::TextPromptState,
+    pin: &mut PinPrompt,
     passcode_state: &mut PasscodeState,
     master_cfg: &MasterConfig,
     stealth: bool,
@@ -141,7 +234,7 @@ fn process_unlock_submission(
     let hook = lcd_verify_progress_hook(&mut hw.lcd);
     let res = crate::security::passcode::verify_passcode(
         hw.filesystem,
-        text_model.buffer.as_bytes(),
+        &pin.buf[..pin.len as usize],
         passcode_state,
         Some(hook),
     );
@@ -157,8 +250,8 @@ fn process_unlock_submission(
         }
         _ => {}
     }
-    text_model.buffer.clear();
-    text_model.is_done = false;
+    pin.len = 0;
+    pin.done = false;
     unlocked
 }
 
@@ -168,8 +261,6 @@ pub fn run_boot_unlock_prompt(
     master_cfg: &MasterConfig,
     adc: &py32_hal::adc::Adc,
 ) {
-    use gfx::views::{TextPromptView, View};
-
     let cfg = crate::security::passcode::get_passcode_config(hw.filesystem);
     if !cfg.is_set {
         return;
@@ -203,17 +294,7 @@ pub fn run_boot_unlock_prompt(
     } else {
         16
     };
-    let modal =
-        unsafe { &mut *core::ptr::addr_of_mut!(crate::orchestrator::compositor::ACTIVE_MODAL) };
-    let text_model = modal.prompt_passcode(
-        0,
-        "Enter Passcode",
-        input_len,
-        cfg.digits_only,
-        cfg.expose_len,
-    );
-    text_model.is_k1 = master_cfg.is_k1();
-    let mut text_view = TextPromptView::new();
+    let mut pin = PinPrompt::new(input_len, cfg.expose_len);
 
     loop {
         py32_hal::wdt::Watchdog::feed();
@@ -223,31 +304,32 @@ pub fn run_boot_unlock_prompt(
 
         // 1. Scan keyboard (10ms polling)
         if let Some((code, state)) = hw.key_scanner.scan() {
-            let ev = kernel::event::Event::Key { code, state };
-            let _ = text_view.on_event(text_model, &ev);
-            if !stealth && state == kernel::event::KeyState::Pressed {
-                hw.backlight.wake();
-                if master_cfg.audio.key_beep != 0 {
-                    hw.radio
-                        .chip_mut()
-                        .play_beep(crate::services::melody::BeepType::from_u8(
-                            master_cfg.audio.key_beep,
-                        ));
+            if state == kernel::event::KeyState::Pressed {
+                pin.on_key(code);
+                if !stealth {
+                    hw.backlight.wake();
+                    if master_cfg.audio.key_beep != 0 {
+                        hw.radio
+                            .chip_mut()
+                            .play_beep(crate::services::melody::BeepType::from_u8(
+                                master_cfg.audio.key_beep,
+                            ));
+                    }
                 }
             }
         }
-        let _ = text_view.on_event(text_model, &kernel::event::Event::Tick);
+        pin.ticks = pin.ticks.wrapping_add(1);
         if !stealth {
             hw.backlight.tick(10);
         }
 
-        if (text_model.ticks & 63) == 0 {
+        if (pin.ticks & 63) == 0 {
             crate::services::telemetry::sample_battery_and_system(adc, false);
         }
 
         // 2. Render input screen with inverted right status bar items on header
         let canvas = crate::system_canvas();
-        text_view.render(canvas, text_model);
+        pin.render(canvas);
         #[cfg(feature = "usb")]
         let is_usb = hw.usb.is_connected();
         #[cfg(not(feature = "usb"))]
@@ -256,13 +338,12 @@ pub fn run_boot_unlock_prompt(
         hw.lcd.blit(canvas);
 
         // 3. Process submission
-        if text_model.is_done && !text_model.buffer.is_empty() {
-            if process_unlock_submission(hw, text_model, passcode_state, master_cfg, stealth) {
+        if pin.done && pin.len > 0 {
+            if process_unlock_submission(hw, &mut pin, passcode_state, master_cfg, stealth) {
                 break;
             }
         }
 
         py32_hal::delay::delay_ms(10);
     }
-    modal.close();
 }
