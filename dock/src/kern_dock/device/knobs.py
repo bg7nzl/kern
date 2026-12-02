@@ -38,8 +38,8 @@ class PowerPotentiometer:
     """
 
     STRIPE_PITCH_DEG = 15.0  # 24 knurl ribs around 360° -> 45° switch travel = 3 stripes
-    SWITCH_ANGLE_DEG = 45.0  # Datasheet R097/RV09 switch actuation angle (40°–50°)
-    SWEEP_ANGLE_DEG = 240.0  # Remaining resistive track (total 285° ≈ 3/4 turn)
+    SWITCH_ANGLE_DEG = 45.0  # Initial switch actuation travel (3 stripes left of center)
+    SWEEP_ANGLE_DEG = 270.0  # Continuous resistive track (total 315° = 90+90+90+45)
     TOTAL_ROTATION_DEG = SWITCH_ANGLE_DEG + SWEEP_ANGLE_DEG
 
     BREAKAWAY_ON_PX = 34.0   # ~3 stripes right-to-left drag before cam snaps ON

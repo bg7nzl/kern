@@ -1859,8 +1859,8 @@ class HandsetRenderer:
                 cr.move_to(sx, top_y + 2.0)
                 cr.line_to(sx, top_y + kh - 6.0)
                 cr.stroke()
-            # Machined D-flat dark facet rolling RIGHT -> LEFT
-            flat_th = (math.radians(48.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+            # Machined D-flat dark facet starts dead-center at OFF (0°), rolls LEFT & around back
+            flat_th = (-rad_rot + math.pi) % (2.0 * math.pi) - math.pi
             if abs(flat_th) <= 1.38:
                 fx = cx + math.sin(flat_th) * (shw * 0.78)
                 fw = max(2.2, 6.2 * math.cos(flat_th))
@@ -1936,8 +1936,8 @@ class HandsetRenderer:
                 cr.line_to(sx - rib_w * 0.5, barrel_top + barrel_h - 4.5)
                 cr.stroke()
 
-        # Rotating primary index feature (rolls RIGHT -> LEFT around the cylinder!)
-        idx_th = (math.radians(52.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+        # Rotating primary index feature: dead-center (0°) at OFF, moves LEFT -> around back (315° total)
+        idx_th = (-rad_rot + math.pi) % (2.0 * math.pi) - math.pi
         if style == "k1-metal":
             ar, ag, ab = k_accent or accent_fallback
             if abs(idx_th) <= 1.45:
@@ -1998,7 +1998,7 @@ class HandsetRenderer:
                 cr.fill()
             # Symmetric secondary molded side lobes at ±120° around the knob cap
             for lobe_off in (-120.0, 120.0):
-                lth = (math.radians(52.0 + lobe_off) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+                lth = (math.radians(lobe_off) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
                 if abs(lth) <= 1.44:
                     lx = cx + math.sin(lth) * r_cyl
                     lvis = max(0.22, math.cos(lth))
