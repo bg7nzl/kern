@@ -214,6 +214,11 @@ KEY_CODES = {
     "*": 18,
     "hash": 19,
     "#": 19,
+    "side3": 20,
+    "aprs": 20,
+    "ab": 21,
+    "vm": 22,
+    "band": 23,
 }
 
 KEY_STATES = {
@@ -1992,6 +1997,9 @@ def main():
     poke_p.add_argument("space", choices=["mem", "radio"], help="Address space: mem (SRAM/MMIO/PPB), radio (BK4829 regs)")
     poke_p.add_argument("addr", type=lambda s: int(s, 0), help="Target address or register index (hex or dec)")
     poke_p.add_argument("value", type=lambda s: int(s, 0), help="32-bit word (mem) or 16-bit value (radio)")
+
+    insp_p = subparsers.add_parser("inspect", help="Zero-Flash live PY32F071 + BK4829 silicon inspector via FACET_SYS_DEBUG")
+    insp_p.add_argument("target", nargs="?", default="all", choices=["cpu", "radio", "dma", "gpio", "all"], help="Hardware block to inspect (default: all)")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -2182,6 +2190,52 @@ def main():
             else:
                 client.debug_write(DEBUG_SPACE_MCU, args.addr, struct.pack("<I", args.value & 0xFFFFFFFF))
                 print(f"  Wrote MCU 0x{args.addr:08X} = 0x{args.value & 0xFFFFFFFF:08X}")
+
+        elif args.command == "inspect":
+            def _rd32(addr: int) -> int:
+                return struct.unpack("<I", client.debug_read(DEBUG_SPACE_MCU, addr, 4)[:4])[0]
+
+            want = {"cpu", "radio", "dma", "gpio"} if args.target == "all" else {args.target}
+            if "cpu" in want:
+                cpuid, icsr, vtor = struct.unpack("<3I", client.debug_read(DEBUG_SPACE_MCU, 0xE000ED00, 12))
+                syst_csr, syst_rvr, syst_cvr = struct.unpack("<3I", client.debug_read(DEBUG_SPACE_MCU, 0xE000E010, 12))
+                nvic_iser = _rd32(0xE000E100)
+                rcc_cr = _rd32(0x40021000)
+                rcc_cfgr = _rd32(0x40021008)
+                rcc_ahb = _rd32(0x40021038)
+                rcc_csr = _rd32(0x40021060)
+                sws = (rcc_cfgr >> 2) & 7
+                sws_name = {0: "HSISYS", 1: "HSE", 2: "PLL", 3: "LSI", 4: "LSE"}.get(sws, f"#{sws}")
+                print("  [CPU / Cortex-M0+ & RCC]")
+                print(f"    CPUID={cpuid:#010x}  VTOR={vtor:#010x}  ICSR={icsr:#010x}  NVIC_ISER={nvic_iser:#010x}")
+                print(f"    SysTick: EN={syst_csr & 1} TICKINT={(syst_csr >> 1) & 1} RVR={syst_rvr} CVR={syst_cvr}")
+                print(f"    RCC: SWS={sws_name} CR={rcc_cr:#010x} AHBENR={rcc_ahb:#010x} (DMA={rcc_ahb & 1}, DIV={(rcc_ahb >> 24) & 1}) CSR={rcc_csr:#010x}")
+            if "radio" in want:
+                r00 = struct.unpack("<H", client.debug_read(DEBUG_SPACE_RADIO, 0x00, 2))[0]
+                r30 = struct.unpack("<H", client.debug_read(DEBUG_SPACE_RADIO, 0x30, 2))[0]
+                r36 = struct.unpack("<H", client.debug_read(DEBUG_SPACE_RADIO, 0x36, 2))[0]
+                r38, r39 = struct.unpack("<2H", client.debug_read(DEBUG_SPACE_RADIO, 0x38, 4))
+                r63, _, r65, r66, r67 = struct.unpack("<5H", client.debug_read(DEBUG_SPACE_RADIO, 0x63, 10))
+                freq_hz = ((r39 << 16) | r38) * 10
+                rssi_dbm = ((r67 & 0x1FF) / 2.0) - 160.0
+                print("  [BK4829 RF Transceiver]")
+                print(f"    CHIP_ID={r00:#06x}  FREQ={freq_hz / 1e6:.6f} MHz  RSSI={rssi_dbm:.1f} dBm (raw={r67 & 0x1FF})")
+                print(f"    REG_30={r30:#06x} (TX_VCO={(r30 >> 15) & 1}, RX_DSP={(r30 >> 13) & 1}, PA={(r30 >> 3) & 1})  PA_BIAS={r36:#06x}")
+                print(f"    GLITCH={r63 & 0xFF}  NOISE={r65 & 0x7F}  RSSI_EX={r66 & 0xFF}")
+            if "dma" in want:
+                print("  [PY32F071 DMA1 Channels]")
+                for ch in range(1, 8):
+                    base = 0x40020008 + (ch - 1) * 20
+                    ccr, cndtr, cpar, cmar = struct.unpack("<4I", client.debug_read(DEBUG_SPACE_MCU, base, 16))
+                    if ccr != 0 or cndtr != 0:
+                        print(f"    CH{ch}: EN={ccr & 1} CIRC={(ccr >> 5) & 1} DIR={(ccr >> 4) & 1} CNDTR={cndtr:<5d} P={cpar:#010x} M={cmar:#010x}")
+            if "gpio" in want:
+                print("  [PY32F071 GPIO Ports]")
+                for name, base in (("GPIOA", 0x50000000), ("GPIOB", 0x50000400), ("GPIOC", 0x50000800), ("GPIOF", 0x50001400)):
+                    moder = _rd32(base)
+                    idr = _rd32(base + 0x10) & 0xFFFF
+                    odr = _rd32(base + 0x14) & 0xFFFF
+                    print(f"    {name}: MODER={moder:#010x}  IDR={idr:#06x}  ODR={odr:#06x}")
 
         elif args.command in ("info", "status"):
             sys_t = client.get_system_telemetry()
