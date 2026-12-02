@@ -153,6 +153,10 @@ FACET_APP_LIFECYCLE = 0x0002
 ACTION_APP_LAUNCH = 0x0001
 ACTION_APP_KILL = 0x0002
 
+# DOMAIN_STORAGE (0x06) Facets
+FACET_STORAGE_STATS = 0x0001
+FACET_STORAGE_DIAG = 0x0002
+
 MOD_NAMES = {
     0: "FM",
     1: "AM",
@@ -1856,6 +1860,7 @@ def main():
     subparsers.add_parser("ping", help="Ping device and measure round-trip latency and uptime")
     subparsers.add_parser("caps", help="Query advertised hardware capabilities catalogue")
     subparsers.add_parser("tables", help="Query structured binary table descriptors (CORE::TABLES)")
+    subparsers.add_parser("diag", help="Query live SPI2 flash & KernFS hardware diagnostics (FACET_STORAGE_DIAG)")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -1986,6 +1991,22 @@ def main():
                     f"    - {t['tag']}  rec={t['record_size']}B  cap={t['capacity']}  "
                     f"v{t['schema_ver']}  flags={t['flags']:#04x}"
                 )
+
+        elif args.command == "diag":
+            raw = client.handle_get(DOMAIN_STORAGE, 0, FACET_STORAGE_DIAG)
+            if len(raw) < 24:
+                raise ValueError(f"Short FACET_STORAGE_DIAG response: {len(raw)} bytes")
+            jedec, spi2_cr1, flags, fourcc, stored_crc, calc_crc, gpioa_moder = struct.unpack(
+                "<IHHIIII", raw[:24]
+            )
+            print("  Storage & SPI2 Hardware Diagnostics:")
+            print(f"    Flash JEDEC ID : {jedec:#08x}")
+            print(f"    SPI2 CR1       : {spi2_cr1:#06x} (SPE={(spi2_cr1 >> 6) & 1}, BR={(spi2_cr1 >> 3) & 7})")
+            print(f"    GPIOA MODER    : {gpioa_moder:#010x} (PA0={gpioa_moder & 3}, PA1={(gpioa_moder >> 2) & 3}, PA2={(gpioa_moder >> 4) & 3}, PA3={(gpioa_moder >> 6) & 3})")
+            print(f"    SB0 FourCC     : {fourcc:#010x} ({'KFS2 OK' if (flags & 2) else 'MISMATCH'})")
+            print(f"    SB0 Stored CRC : {stored_crc:#010x}")
+            print(f"    SB0 Calc CRC   : {calc_crc:#010x} ({'MATCH' if (flags & 4) else 'MISMATCH'})")
+            print(f"    Read OK Flag   : {bool(flags & 1)}")
 
         elif args.command in ("info", "status"):
             sys_t = client.get_system_telemetry()

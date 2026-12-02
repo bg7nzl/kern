@@ -76,6 +76,10 @@ pub const FACET_APP_LIFECYCLE: u16 = 0x0002;
 pub const ACTION_APP_LAUNCH: u16 = 0x0001;
 pub const ACTION_APP_KILL: u16 = 0x0002;
 
+// ── DOMAIN_STORAGE (0x06) ─────────────────────────────────────────────────────
+pub const FACET_STORAGE_STATS: u16 = 0x0001;
+pub const FACET_STORAGE_DIAG: u16 = 0x0002;
+
 /// Universal 4-byte resource handle `(domain, instance, facet)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]

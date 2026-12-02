@@ -460,6 +460,37 @@ fn on_handle_get(
             }
             c.put(crate::master_config_ref().config_bytes(handle.instance as usize));
         }
+        (DOMAIN_STORAGE, FACET_STORAGE_DIAG) => {
+            let jedec = hw.filesystem.dev.read_jedec_id();
+            let mut sb = [0u8; 32];
+            let read_ok = hw.filesystem.dev.read_data(0, &mut sb).is_ok();
+            let fourcc = u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]);
+            let stored_crc = u32::from_le_bytes([sb[28], sb[29], sb[30], sb[31]]);
+            let calc_crc = crypto::crc::CrcEngine::crc32(&sb[..28]);
+            let (spi2_cr1, gpioa_moder) = {
+                #[cfg(target_arch = "arm")]
+                unsafe {
+                    (
+                        py32_hal::pac::spi::SPI2.cr1().read_volatile() as u16,
+                        (py32_hal::pac::gpio::GPIOA_BASE as *const u32).read_volatile(),
+                    )
+                }
+                #[cfg(not(target_arch = "arm"))]
+                {
+                    (0u16, 0u32)
+                }
+            };
+            let flags = (read_ok as u16)
+                | ((fourcc == 0x3253_464B) as u16) << 1
+                | ((stored_crc == calc_crc) as u16) << 2;
+            c.wr_u32(jedec);
+            c.wr_u16(spi2_cr1);
+            c.wr_u16(flags);
+            c.wr_u32(fourcc);
+            c.wr_u32(stored_crc);
+            c.wr_u32(calc_crc);
+            c.wr_u32(gpioa_moder);
+        }
         (DOMAIN_STORAGE, _) => {
             let s = hw.filesystem.stats();
             for v in [
