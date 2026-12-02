@@ -122,7 +122,8 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         let _ = call_page(api, PAGE_DEVICE, st, CMD_DEV_TEXT_APPLY, tag);
         api.show_toast(b"Saved", 900);
     }
-    0
+    // Pre-scan all /apps/* hooks ONCE during Settings startup so opening categories/submenus has 0 flash I/O
+    chain_page(PAGE_HOOKS, 0, 0)
 }
 
 krx_entry!(page_entry);

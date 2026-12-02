@@ -9,9 +9,34 @@ mod shared;
 
 use kern_sdk::{
     KrxApiTable, MODAL_RESULT_CONFIRMED, MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE,
-    krx_entry, nth_packed_slice,
+    hook_id, krx_entry, nth_packed_slice,
 };
 use shared::*;
+
+const CAT_HAS_CHOICES: u16 = 0x002F; // Display, Audio, Buttons, Battery, Apps
+
+const CAT_HOOK_IDS: [u16; 9] = [
+    hook_id(b"settings.display"),
+    hook_id(b"settings.audio"),
+    hook_id(b"settings.buttons"),
+    hook_id(b"settings.battery"),
+    hook_id(b"settings.device"),
+    hook_id(b"settings.apps"),
+    hook_id(b"settings.language"),
+    hook_id(b"settings.system"),
+    hook_id(b"settings.security"),
+];
+
+#[inline(never)]
+fn enter_cat(api: &KrxApiTable, st: &mut SharedState, slide: i8, ret_no_ch: u32) -> u32 {
+    scroll_adjust(st, st.sel, st.slice_count + st.hook_count, false);
+    enter_view(api, st, VIEW_CATEGORY, nth_packed_slice(CAT_NAMES, st.cat_idx), slide);
+    if (CAT_HAS_CHOICES & (1u16 << (st.cat_idx & 15))) != 0 {
+        chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, ret_no_ch as u8)
+    } else {
+        ret_no_ch
+    }
+}
 
 #[inline(never)]
 fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
@@ -36,7 +61,7 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             st.sel = 0;
             st.top_row = 0;
             scroll_adjust(st, 0, c, false);
-            enter_view(_api, st, VIEW_SUBMENU, nth_packed_slice(SUB_TITLES, idx as u8), 16);
+            enter_view(_api, st, VIEW_SUBMENU, nth_packed_slice(SUB_TITLES, idx as u8), 8);
             chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0)
         }
         ACT_RESET_SETTINGS => chain_page(PAGE_SYSTEM, CMD_SYS_REQ_RESET, 0),
@@ -67,12 +92,21 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(8)) };
             st.slice_start = s;
             st.slice_count = c;
-            st.hook_count = 0;
             st.sel = 0;
             st.top_row = 0;
-            scroll_adjust(st, 0, c, false);
-            enter_view(api, st, VIEW_CATEGORY, nth_packed_slice(CAT_NAMES, st.cat_idx), 16);
-            chain_page(PAGE_HOOKS, 0, 0)
+            let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(8)) };
+            let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
+            let mut matched = 0usize;
+            let mut i = 0usize;
+            while i < all {
+                if unsafe { st.hooks.get_unchecked(i) }.hook_id == target {
+                    unsafe { *st.cat_hook_map.get_unchecked_mut(matched) = i as u8 };
+                    matched += 1;
+                }
+                i += 1;
+            }
+            st.hook_count = matched as u8;
+            enter_cat(api, st, 8, 0)
         }
         VIEW_CATEGORY | VIEW_SUBMENU => {
             if st.editing != 0 {
@@ -153,9 +187,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             st.slice_count = c;
             st.sel = st.saved_cat_sel;
             st.top_row = st.saved_cat_top;
-            scroll_adjust(st, st.sel, c + st.hook_count, false);
-            enter_view(api, st, VIEW_CATEGORY, nth_packed_slice(CAT_NAMES, st.cat_idx), -16);
-            chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 1)
+            enter_cat(api, st, -8, 1)
         }
     }
 }

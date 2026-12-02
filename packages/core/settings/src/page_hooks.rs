@@ -31,6 +31,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         st.all_hook_count = scan_hooks(api, 0, &mut st.hooks) as u8;
         st.hooks_scanned = 1;
     }
+    if st.view == VIEW_HOME {
+        return 0;
+    }
     let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(8)) };
     let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
     let mut matched = 0usize;
