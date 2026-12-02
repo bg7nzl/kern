@@ -213,6 +213,90 @@ impl AdaptiveSquelchTracker {
     }
 }
 
+/// Dynamic Anti-Picket-Fence / Fade-Hysteresis Squelch Debouncer (`8 B`).
+///
+/// - Rejects brief `<20 ms` ignition/ESD clicks before opening audio.
+/// - Uses a crisp `80 ms` hang time on steady stationary signals, and automatically extends
+///   hang time up to `240 ms` when rapid mobile multipath flutter is detected, then decays
+///   smoothly back to `80 ms` once the carrier stabilizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SquelchHysteresisGuard {
+    pub open: bool,
+    pub flutter_level: u8, // 0..=4 (each step adds +40 ms hang time -> 80..=240 ms)
+    pub confirm_ms: u16,
+    pub hang_rem_ms: u16,
+    pub steady_open_ms: u16,
+}
+
+impl SquelchHysteresisGuard {
+    pub const OPEN_CONFIRM_MS: u16 = 20;
+    pub const BASE_HANG_MS: u16 = 80;
+    pub const FLUTTER_STEP_MS: u16 = 40;
+    pub const MAX_FLUTTER_LEVEL: u8 = 4;
+
+    pub const fn new() -> Self {
+        Self {
+            open: false,
+            flutter_level: 0,
+            confirm_ms: 0,
+            hang_rem_ms: 0,
+            steady_open_ms: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn active_hang_ms(&self) -> u16 {
+        Self::BASE_HANG_MS + (self.flutter_level as u16) * Self::FLUTTER_STEP_MS
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Advance debouncer by `dt_ms` with raw `carrier_raw` state. Returns gated audio-open state.
+    pub fn update(&mut self, dt_ms: u16, carrier_raw: bool) -> bool {
+        if !self.open {
+            if carrier_raw {
+                self.confirm_ms = self.confirm_ms.saturating_add(dt_ms);
+                if self.confirm_ms >= Self::OPEN_CONFIRM_MS {
+                    self.open = true;
+                    self.confirm_ms = 0;
+                    self.hang_rem_ms = self.active_hang_ms();
+                    self.steady_open_ms = 0;
+                }
+            } else {
+                self.confirm_ms = 0;
+            }
+            return self.open;
+        }
+
+        if carrier_raw {
+            // If carrier returned mid-hang (multipath fade/picket-fence), boost flutter hang!
+            if self.hang_rem_ms < self.active_hang_ms() {
+                self.flutter_level = (self.flutter_level + 1).min(Self::MAX_FLUTTER_LEVEL);
+                self.steady_open_ms = 0;
+            } else {
+                self.steady_open_ms = self.steady_open_ms.saturating_add(dt_ms);
+                if self.steady_open_ms >= 1500 && self.flutter_level > 0 {
+                    self.flutter_level -= 1;
+                    self.steady_open_ms = 0;
+                }
+            }
+            self.hang_rem_ms = self.active_hang_ms();
+        } else {
+            self.steady_open_ms = 0;
+            if dt_ms >= self.hang_rem_ms {
+                self.open = false;
+                self.hang_rem_ms = 0;
+                self.confirm_ms = 0;
+            } else {
+                self.hang_rem_ms -= dt_ms;
+            }
+        }
+        self.open
+    }
+}
+
 /// Declarative interface for RF squelch supervision, hysteresis, and telemetry metrics.
 pub trait RfSquelch {
     /// Set coarse squelch level (0 = open/monitor, 1..9 = progressive attenuation).
@@ -286,5 +370,32 @@ mod tests {
         assert!(adapted.open_rssi > base.open_rssi);
         assert!(adapted.open_noise > base.open_noise);
         assert!(adapted.close_noise > adapted.open_noise);
+    }
+
+    #[test]
+    fn test_squelch_hysteresis_guard_rejects_clicks_and_adapts_to_picket_fencing() {
+        let mut g = SquelchHysteresisGuard::new();
+        // 10 ms ignition spike must NOT open squelch
+        assert!(!g.update(10, true));
+        assert!(!g.update(10, false));
+        // 20 ms real carrier opens cleanly with 80 ms baseline hang
+        assert!(!g.update(10, true));
+        assert!(g.update(10, true));
+        assert_eq!(g.active_hang_ms(), 80);
+
+        // Two short 40 ms multipath fades boost hang time automatically (80 -> 120 -> 160 ms)
+        assert!(g.update(40, false));
+        assert!(g.update(20, true));
+        assert_eq!(g.active_hang_ms(), 120);
+        assert!(g.update(40, false));
+        assert!(g.update(20, true));
+        assert_eq!(g.active_hang_ms(), 160);
+
+        // 1500 ms steady reception decays flutter back down smoothly
+        assert!(g.update(1500, true));
+        assert_eq!(g.active_hang_ms(), 120);
+        // Full drop closes cleanly once hang elapses
+        assert!(g.update(60, false));
+        assert!(!g.update(60, false));
     }
 }

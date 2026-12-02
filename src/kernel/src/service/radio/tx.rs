@@ -242,3 +242,108 @@ pub fn eval_thermal(env: &RadioEnv, current_power: u8, already_folded: bool) -> 
         ThermalAction::None
     }
 }
+
+/// Hysteresis-latched dynamic TX power derating governor (`4 B`).
+///
+/// Smoothly folds TX power (`High -> Mid -> Low`) before hard thermal (`85.0 °C`) or
+/// brownout (`2.85 V`) cutoffs, with `3.0 °C` cooldown hysteresis so PA bias never
+/// oscillates when hovering near a thermal threshold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TxPowerGovernor {
+    /// Active power cap: `2` = unlimited (High), `1` = Mid max, `0` = Low max.
+    pub max_allowed_power: u8,
+    pub thermal_folded: bool,
+    pub battery_folded: bool,
+    _pad: u8,
+}
+
+impl TxPowerGovernor {
+    pub const fn new() -> Self {
+        Self {
+            max_allowed_power: 2,
+            thermal_folded: false,
+            battery_folded: false,
+            _pad: 0,
+        }
+    }
+
+    /// Evaluate live environment and return `(effective_power_level, derated)`.
+    pub fn evaluate(&mut self, env: &RadioEnv, requested_power: u8) -> (u8, bool) {
+        let req = requested_power.min(2);
+        let vdda_valid = env.vdda_mv >= 1800;
+
+        // Thermal ceiling with 3.0 °C hysteresis bands:
+        // Enter Low @ >= 78.0 °C (clears <= 75.0 °C)
+        // Enter Mid @ >= 70.0 °C (clears <= 67.0 °C)
+        let thermal_cap = if env.mcu_temp_deci_c >= 780
+            || (self.max_allowed_power == 0 && self.thermal_folded && env.mcu_temp_deci_c > 750)
+        {
+            self.thermal_folded = true;
+            0u8
+        } else if env.mcu_temp_deci_c >= 700
+            || (self.thermal_folded && env.mcu_temp_deci_c > 670)
+        {
+            self.thermal_folded = true;
+            1u8
+        } else {
+            self.thermal_folded = false;
+            2u8
+        };
+
+        // Supply / battery-sag cap (protects against mid-TX voltage collapse)
+        let supply_cap = if vdda_valid && env.vdda_mv < 2950 {
+            self.battery_folded = true;
+            0u8
+        } else if env.battery_low || (vdda_valid && env.vdda_mv < 3050) {
+            self.battery_folded = true;
+            1u8
+        } else {
+            self.battery_folded = false;
+            2u8
+        };
+
+        self.max_allowed_power = thermal_cap.min(supply_cap);
+        let eff = req.min(self.max_allowed_power);
+        (eff, eff < req)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tx_power_governor_progressive_foldback_and_hysteresis() {
+        let mut gov = TxPowerGovernor::new();
+        let mut env = RadioEnv::NOMINAL;
+
+        // Nominal -> full requested High power
+        assert_eq!(gov.evaluate(&env, 2), (2, false));
+
+        // 71.0 °C -> folds High to Mid
+        env.mcu_temp_deci_c = 710;
+        assert_eq!(gov.evaluate(&env, 2), (1, true));
+        // 68.5 °C stays latched at Mid (3.0 °C hysteresis prevents flapping!)
+        env.mcu_temp_deci_c = 685;
+        assert_eq!(gov.evaluate(&env, 2), (1, true));
+        // 79.0 °C -> folds further to Low
+        env.mcu_temp_deci_c = 790;
+        assert_eq!(gov.evaluate(&env, 2), (0, true));
+        // 76.0 °C stays latched at Low
+        env.mcu_temp_deci_c = 760;
+        assert_eq!(gov.evaluate(&env, 2), (0, true));
+        // 74.0 °C recovers from Low -> Mid (still > 67.0 °C)
+        env.mcu_temp_deci_c = 740;
+        assert_eq!(gov.evaluate(&env, 2), (1, true));
+        // 66.0 °C recovers cleanly to full High
+        env.mcu_temp_deci_c = 660;
+        assert_eq!(gov.evaluate(&env, 2), (2, false));
+
+        // Low battery folds High -> Mid; severe rail droop folds to Low
+        env.battery_low = true;
+        assert_eq!(gov.evaluate(&env, 2), (1, true));
+        assert_eq!(gov.evaluate(&env, 1), (1, false));
+        env.vdda_mv = 2900;
+        assert_eq!(gov.evaluate(&env, 2), (0, true));
+    }
+}

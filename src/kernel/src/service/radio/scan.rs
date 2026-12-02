@@ -3,6 +3,49 @@
 //! Zero-heap, deterministic scanner engine usable by the microkernel coordinator,
 //! background sweep services, and external `.krx` scanner applications.
 
+use super::squelch::SignalMetrics;
+
+/// Dynamic scan dwell decision computed from live channel telemetry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanDwellAction {
+    /// Channel is dead-quiet well below threshold; safe to advance early (`~2x` scan speed).
+    SkipEarly,
+    /// Keep normal dwell timer.
+    Normal,
+    /// Marginal / weak-voice activity detected; extend dwell time to avoid missing weak signals.
+    ExtendProbe(u16),
+}
+
+/// Adaptive Scan Dwell Evaluator (zero-state, deterministic).
+pub struct AdaptiveScanDwell;
+
+impl AdaptiveScanDwell {
+    /// Evaluate whether a scanning step at `elapsed_ms` should skip early, continue normally,
+    /// or extend dwell to confirm a marginal weak-voice carrier.
+    pub fn evaluate(
+        metrics: &SignalMetrics,
+        floor_dbm: i16,
+        base_dwell_ms: u16,
+        elapsed_ms: u16,
+    ) -> ScanDwellAction {
+        if metrics.carrier_open {
+            return ScanDwellAction::Normal;
+        }
+        let fast_ms = (base_dwell_ms / 2).max(15);
+        let voice_p = metrics.voice_probability();
+        if voice_p >= 40 || metrics.rssi_dbm >= floor_dbm.saturating_add(6) {
+            return ScanDwellAction::ExtendProbe((base_dwell_ms.saturating_mul(2)).min(250));
+        }
+        if elapsed_ms >= fast_ms
+            && metrics.rssi_dbm <= floor_dbm.saturating_add(2)
+            && metrics.noise >= 70
+        {
+            return ScanDwellAction::SkipEarly;
+        }
+        ScanDwellAction::Normal
+    }
+}
+
 /// Resume policy after a carrier is detected during scanning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -198,5 +241,36 @@ mod tests {
         assert_eq!(plan.tick(5, true), ScanStepResult::HitStopped(430_025_000));
         assert_eq!(plan.state, ScanState::Locked);
         assert!(!plan.is_active());
+    }
+
+    #[test]
+    fn adaptive_scan_dwell_skips_dead_channels_and_extends_marginal_voice() {
+        let dead = SignalMetrics {
+            rssi_dbm: -120,
+            snr: 0,
+            noise: 120,
+            glitch: 140,
+            carrier_open: false,
+        };
+        assert_eq!(
+            AdaptiveScanDwell::evaluate(&dead, -120, 40, 10),
+            ScanDwellAction::Normal
+        );
+        assert_eq!(
+            AdaptiveScanDwell::evaluate(&dead, -120, 40, 20),
+            ScanDwellAction::SkipEarly
+        );
+
+        let weak_voice = SignalMetrics {
+            rssi_dbm: -112,
+            snr: 18,
+            noise: 42,
+            glitch: 20,
+            carrier_open: false,
+        };
+        assert_eq!(
+            AdaptiveScanDwell::evaluate(&weak_voice, -120, 40, 20),
+            ScanDwellAction::ExtendProbe(80)
+        );
     }
 }
