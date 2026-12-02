@@ -207,21 +207,18 @@ fn handle_core_service(
                 .session
                 .handle_auth_step(inp, py32_hal::delay::micros(), auth_out)?;
         }
-        OP_CORE_PING => {
-            let tok = c.rd_u32()?;
-            c.wr_u32(tok);
-            c.wr_u32(now);
-        }
-        OP_CORE_TIME_SYNC => {
-            let tok = c.rd_u32()?;
-            let us = py32_hal::delay::micros();
-            c.wr_u32(tok);
-            c.wr_u32(us);
-            c.wr_u32(us);
-            c.wr_u32(now);
-        }
-        OP_CORE_GET_TIME => {
-            c.wr_u32(py32_hal::delay::micros());
+        OP_CORE_PING | OP_CORE_TIME_SYNC | OP_CORE_GET_TIME => {
+            if op != OP_CORE_GET_TIME {
+                let tok = c.rd_u32()?;
+                c.wr_u32(tok);
+            }
+            if op != OP_CORE_PING {
+                let us = py32_hal::delay::micros();
+                c.wr_u32(us);
+                if op == OP_CORE_TIME_SYNC {
+                    c.wr_u32(us);
+                }
+            }
             c.wr_u32(now);
         }
         OP_CORE_RUNLEVEL => {
@@ -436,13 +433,13 @@ fn handle_sys_debug(
             if addr == 0xFFFF_FFFF {
                 c.wr_u32(hw.filesystem.dev.read_jedec_id());
             } else {
-                let dst =
-                    unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(c.pos), len) };
+                let dst = c.out_slice_mut(len);
+                let n = dst.len();
                 hw.filesystem
                     .dev
                     .read_data(addr, dst)
                     .map_err(|_| Status::IoError)?;
-                c.pos += len;
+                c.pos += n;
             }
         }
         #[cfg(feature = "radio")]
@@ -520,9 +517,7 @@ fn on_handle_get(
             c.wr_u16(calib.battery_calib_const());
         }
         (DOMAIN_SYSTEM, FACET_SYS_AUDIO) => {
-            let rem = c.max_out.saturating_sub(c.pos).min(64);
-            let dst =
-                unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(c.pos), rem) };
+            let dst = c.out_slice_mut(64);
             c.pos += crate::system::drain_headless_notes(dst);
         }
         (DOMAIN_SYSTEM, FACET_SYS_DEBUG) => handle_sys_debug(handle.instance, false, c, hw)?,
@@ -556,11 +551,17 @@ fn on_handle_get(
             let modal = crate::orchestrator::compositor::active_modal_mut();
             c.put(&[modal.is_active() as u8, modal.tag]);
         }
-        (DOMAIN_UI, FACET_UI_VIEW) | (DOMAIN_APP, FACET_APP_LIFECYCLE) => {
-            c.wr_u8(hw.orchestrator.active_app_id() as u8);
+        (DOMAIN_UI, FACET_UI_VIEW)
+        | (DOMAIN_APP, FACET_APP_LIFECYCLE)
+        | (DOMAIN_INPUT, FACET_INPUT_LOCK)
+        | (DOMAIN_APP, FACET_APP_REGISTRY) => {
+            let v = match (handle.domain, handle.facet) {
+                (DOMAIN_INPUT, _) => hw.orchestrator.is_keypad_locked() as u8,
+                (DOMAIN_APP, FACET_APP_REGISTRY) => crate::AppRegistry::app_count() as u8,
+                _ => hw.orchestrator.active_app_id() as u8,
+            };
+            c.wr_u8(v);
         }
-        (DOMAIN_INPUT, FACET_INPUT_LOCK) => c.wr_u8(hw.orchestrator.is_keypad_locked() as u8),
-        (DOMAIN_APP, FACET_APP_REGISTRY) => c.wr_u8(crate::AppRegistry::app_count() as u8),
         (DOMAIN_CONFIG, _) => {
             if handle.instance > 5 {
                 return Err(Status::InvalidArg);
@@ -569,14 +570,12 @@ fn on_handle_get(
         }
         (DOMAIN_STORAGE, _) => {
             let s = hw.filesystem.stats();
-            for v in [
+            c.put_u16s(&[
                 s.active_files,
                 s.used_sectors,
                 s.free_sectors,
                 s.deleted_sectors,
-            ] {
-                c.wr_u16(v);
-            }
+            ]);
             c.wr_u32(s.wear_cycles);
             c.wr_u16(s.total_sectors);
         }
@@ -766,52 +765,6 @@ fn handle_resource_invoke(
 }
 
 #[inline(never)]
-fn handle_ui_stream(handle: ResourceHandle, c: &mut WireCursor<'_>) -> Result<(), Status> {
-    let offset = c.rd_u32()?;
-    let length = c.rd_u16()?;
-    if handle.domain != DOMAIN_UI || handle.facet != FACET_UI_SURFACE {
-        return Err(Status::Unsupported);
-    }
-    let flat = crate::system_canvas().buffer_flat();
-    if (offset & 0x8000_0000) != 0 {
-        let prev = c.inp;
-        c.wr_u32(0x8000_0000);
-        c.zeroes(4);
-        let mut dirty_mask = 0u16;
-        let mut sent_mask = 0u16;
-        for s in 0..16usize {
-            let strip = &flat[s * 64..(s + 1) * 64];
-            let crc = crypto::crc::CrcEngine::crc16_ccitt(strip);
-            let p_off = s * 2;
-            let same = prev.len() >= p_off + 2
-                && u16::from_le_bytes([prev[p_off], prev[p_off + 1]]) == crc;
-            if !same {
-                dirty_mask |= 1 << s;
-                if c.pos + 65 <= c.max_out.saturating_sub(12) {
-                    c.wr_u8(64);
-                    c.put(strip);
-                    sent_mask |= 1 << s;
-                }
-            }
-        }
-        let end_pos = c.pos;
-        c.pos = 8;
-        c.wr_u16(dirty_mask);
-        c.wr_u16(sent_mask);
-        c.pos = end_pos;
-        return Ok(());
-    }
-    let off = (offset as usize).min(flat.len());
-    let len = (length as usize)
-        .min(c.max_out.saturating_sub(10).min(248))
-        .min(flat.len() - off);
-    c.wr_u32(off as u32);
-    c.wr_u16(len as u16);
-    c.put(unsafe { core::slice::from_raw_parts(flat.as_ptr().add(off), len) });
-    Ok(())
-}
-
-#[inline(never)]
 fn handle_control_service(
     opcode: u8,
     c: &mut WireCursor<'_>,
@@ -837,7 +790,13 @@ fn handle_control_service(
         OP_HANDLE_INVOKE => {
             require_write_auth(hw).and_then(|()| handle_resource_invoke(handle, c, hw))
         }
-        OP_HANDLE_STREAM => handle_ui_stream(handle, c),
+        OP_HANDLE_STREAM => {
+            if handle.domain != DOMAIN_UI || handle.facet != FACET_UI_SURFACE {
+                Err(Status::Unsupported)
+            } else {
+                stream_framebuffer(crate::system_canvas().buffer_flat(), c)
+            }
+        }
         _ => return None,
     };
     Some(res.err().unwrap_or(Status::Ok))

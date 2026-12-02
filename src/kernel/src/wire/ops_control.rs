@@ -119,6 +119,48 @@ impl ResourceHandle {
     }
 }
 
+/// Portable RigWire v2 `OP_HANDLE_STREAM` framebuffer transfer (16-strip CRC16 delta or linear).
+#[inline(never)]
+pub fn stream_framebuffer(flat: &[u8], c: &mut super::cursor::WireCursor<'_>) -> Result<(), Status> {
+    let offset = c.rd_u32()?;
+    let length = c.rd_u16()?;
+    if (offset & 0x8000_0000) != 0 {
+        let prev = c.inp;
+        c.wr_u32(0x8000_0000);
+        c.zeroes(4);
+        let mut dirty_mask = 0u16;
+        let mut sent_mask = 0u16;
+        for s in 0..16usize {
+            let strip = &flat[s * 64..(s + 1) * 64];
+            let crc = crypto::crc::CrcEngine::crc16_ccitt(strip);
+            let p_off = s * 2;
+            let same = prev.len() >= p_off + 2
+                && u16::from_le_bytes([prev[p_off], prev[p_off + 1]]) == crc;
+            if !same {
+                dirty_mask |= 1 << s;
+                if c.pos + 65 <= c.max_out.saturating_sub(12) {
+                    c.wr_u8(64);
+                    c.put(strip);
+                    sent_mask |= 1 << s;
+                }
+            }
+        }
+        let end_pos = c.pos;
+        c.pos = 8;
+        c.put_u16s(&[dirty_mask, sent_mask]);
+        c.pos = end_pos;
+        return Ok(());
+    }
+    let off = (offset as usize).min(flat.len());
+    let len = (length as usize)
+        .min(c.max_out.saturating_sub(10).min(248))
+        .min(flat.len() - off);
+    c.wr_u32(off as u32);
+    c.wr_u16(len as u16);
+    c.put(&flat[off..off + len]);
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HandleGetReq<'a> {
     pub handle: ResourceHandle,
