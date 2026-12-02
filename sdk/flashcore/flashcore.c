@@ -125,3 +125,118 @@ uint32_t fc_crc32_ieee(const uint8_t *data, size_t len) {
     }
     return ~crc;
 }
+
+static const uint8_t FC_QS_FW_XOR[128] = {
+    0x47,0x22,0xC0,0x52,0x5D,0x57,0x48,0x94,0xB1,0x60,0x60,0xDB,0x6F,0xE3,0x4C,0x7C,
+    0xD8,0x4A,0xD6,0x8B,0x30,0xEC,0x25,0xE0,0x4C,0xD9,0x00,0x7F,0xBF,0xE3,0x54,0x05,
+    0xE9,0x3A,0x97,0x6B,0xB0,0x6E,0x0C,0xFB,0xB1,0x1A,0xE2,0xC9,0xC1,0x56,0x47,0xE9,
+    0xBA,0xF1,0x42,0xB6,0x67,0x5F,0x0F,0x96,0xF7,0xC9,0x3C,0x84,0x1B,0x26,0xE1,0x4E,
+    0x3B,0x6F,0x66,0xE6,0xA0,0x6A,0xB0,0xBF,0xC6,0xA5,0x70,0x3A,0xBA,0x18,0x9E,0x27,
+    0x1A,0x53,0x5B,0x71,0xB1,0x94,0x1E,0x18,0xF2,0xD6,0x81,0x02,0x22,0xFD,0x5A,0x28,
+    0x91,0xDB,0xBA,0x5D,0x64,0xC6,0xFE,0x86,0x83,0x9C,0x50,0x1C,0x73,0x03,0x11,0xD6,
+    0xAF,0x30,0xF4,0x2C,0x77,0xB2,0x7D,0xBB,0x3F,0x29,0x28,0x57,0x22,0xD6,0x92,0x8B
+};
+
+void fc_qs_xor_apply(uint8_t *buf, size_t len, uint32_t file_offset) {
+    size_t i;
+    if (!buf) {
+        return;
+    }
+    for (i = 0u; i < len; i++) {
+        buf[i] ^= FC_QS_FW_XOR[(file_offset + (uint32_t)i) & 127u];
+    }
+}
+
+FcStatus fc_uf2_parse_block(
+    const uint8_t *block512,
+    uint32_t expected_family_id,
+    uint32_t *out_addr,
+    uint16_t *out_len,
+    uint8_t *out_data
+) {
+    uint32_t flags, addr, nbytes, fam;
+    size_t i;
+    if (!block512 || !out_addr || !out_len || !out_data) {
+        return FC_ERR_BAD_FORMAT;
+    }
+    if (fc_rd32_le(block512) != 0x0A324655u ||
+        fc_rd32_le(block512 + 4) != 0x9E5D5157u ||
+        fc_rd32_le(block512 + 508) != 0x0AB16F30u) {
+        return FC_ERR_BAD_FORMAT;
+    }
+    flags  = fc_rd32_le(block512 + 8);
+    addr   = fc_rd32_le(block512 + 12);
+    nbytes = fc_rd32_le(block512 + 16);
+    fam    = fc_rd32_le(block512 + 28);
+    if (nbytes > 476u) {
+        return FC_ERR_BAD_FORMAT;
+    }
+    if (expected_family_id != 0u && (flags & 0x00002000u) != 0u && fam != expected_family_id) {
+        return FC_ERR_WRONG_BOARD;
+    }
+    *out_addr = addr;
+    *out_len = (uint16_t)nbytes;
+    for (i = 0u; i < (size_t)nbytes; i++) {
+        out_data[i] = block512[32u + i];
+    }
+    return FC_OK;
+}
+
+static int fc_hex_nib(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int fc_hex_byte(const char *p) {
+    int hi = fc_hex_nib(p[0]);
+    int lo = fc_hex_nib(p[1]);
+    if (hi < 0 || lo < 0) return -1;
+    return (hi << 4) | lo;
+}
+
+FcStatus fc_ihex_parse_line(
+    const char *line,
+    size_t line_len,
+    uint8_t *out_type,
+    uint16_t *out_addr,
+    uint8_t *out_len,
+    uint8_t *out_data
+) {
+    int bc, ah, al, rt, cks, b;
+    uint8_t sum;
+    size_t i;
+    if (!line || line_len < 11u || line[0] != ':' || !out_type || !out_addr || !out_len) {
+        return FC_ERR_BAD_FORMAT;
+    }
+    bc = fc_hex_byte(line + 1);
+    ah = fc_hex_byte(line + 3);
+    al = fc_hex_byte(line + 5);
+    rt = fc_hex_byte(line + 7);
+    if (bc < 0 || ah < 0 || al < 0 || rt < 0) {
+        return FC_ERR_BAD_FORMAT;
+    }
+    if (line_len < (size_t)(11 + bc * 2)) {
+        return FC_ERR_BAD_FORMAT;
+    }
+    sum = (uint8_t)(bc + ah + al + rt);
+    for (i = 0u; i < (size_t)bc; i++) {
+        b = fc_hex_byte(line + 9u + i * 2u);
+        if (b < 0) {
+            return FC_ERR_BAD_FORMAT;
+        }
+        sum = (uint8_t)(sum + (uint8_t)b);
+        if (out_data) {
+            out_data[i] = (uint8_t)b;
+        }
+    }
+    cks = fc_hex_byte(line + 9u + (size_t)bc * 2u);
+    if (cks < 0 || (uint8_t)(sum + (uint8_t)cks) != 0u) {
+        return FC_ERR_CRC_MISMATCH;
+    }
+    *out_len = (uint8_t)bc;
+    *out_addr = (uint16_t)(((uint16_t)ah << 8) | (uint16_t)al);
+    *out_type = (uint8_t)rt;
+    return FC_OK;
+}

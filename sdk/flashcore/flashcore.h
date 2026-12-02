@@ -72,6 +72,29 @@ uint16_t fc_crc16_xmodem(const uint8_t *data, size_t len);
 /* IEEE 802.3 CRC-32 (reflected poly 0xEDB88320). */
 uint32_t fc_crc32_ieee(const uint8_t *data, size_t len);
 
+/* Apply Quansheng stock firmware XOR obfuscation stream at `file_offset`. */
+void fc_qs_xor_apply(uint8_t *buf, size_t len, uint32_t file_offset);
+
+/* Parse a 512-byte UF2 block; validates flags & optional family_id (0 = wildcard).
+ * Writes target address, payload length (<= 476), and copies payload into `out_data`. */
+FcStatus fc_uf2_parse_block(
+    const uint8_t *block512,
+    uint32_t expected_family_id,
+    uint32_t *out_addr,
+    uint16_t *out_len,
+    uint8_t *out_data
+);
+
+/* Parse one Intel HEX record line (":LLAAAATT...CC"), verifying its 8-bit checksum. */
+FcStatus fc_ihex_parse_line(
+    const char *line,
+    size_t line_len,
+    uint8_t *out_type,
+    uint16_t *out_addr,
+    uint8_t *out_len,
+    uint8_t *out_data
+);
+
 #ifdef __cplusplus
 }
 #endif

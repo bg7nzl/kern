@@ -59,6 +59,49 @@ int main(void) {
     assert(fc_crc32_ieee((const uint8_t *)"123456789", 9u) == 0xCBF43926u);
     assert(fc_crc16_xmodem((const uint8_t *)"123456789", 9u) == 0x31C3u);
 
+    /* 4. Quansheng XOR stream roundtrip */
+    {
+        uint8_t buf[16];
+        size_t i;
+        for (i = 0u; i < 16u; i++) buf[i] = (uint8_t)(0xA0u + i);
+        fc_qs_xor_apply(buf, 16u, 120u);
+        assert(buf[0] != 0xA0u);
+        fc_qs_xor_apply(buf, 16u, 120u);
+        assert(buf[0] == 0xA0u && buf[15] == 0xAFu);
+    }
+
+    /* 5. UF2 block decode + family_id enforcement */
+    {
+        uint8_t blk[512];
+        uint8_t out[476];
+        uint32_t addr = 0u;
+        uint16_t len = 0u;
+        memset(blk, 0, sizeof(blk));
+        /* Magic0, Magic1, Flags (familyID present), Addr, NumBytes=4, FamilyID, MagicEnd */
+        blk[0]=0x55; blk[1]=0x46; blk[2]=0x32; blk[3]=0x0A;
+        blk[4]=0x57; blk[5]=0x51; blk[6]=0x5D; blk[7]=0x9E;
+        blk[8]=0x00; blk[9]=0x20; blk[10]=0x00; blk[11]=0x00;
+        blk[12]=0x00; blk[13]=0x28; blk[14]=0x00; blk[15]=0x08;
+        blk[16]=0x04; blk[17]=0x00; blk[18]=0x00; blk[19]=0x00;
+        blk[28]=0x71; blk[29]=0xF0; blk[30]=0x32; blk[31]=0x50;
+        blk[32]=0xDE; blk[33]=0xAD; blk[34]=0xBE; blk[35]=0xEF;
+        blk[508]=0x30; blk[509]=0x6F; blk[510]=0xB1; blk[511]=0x0A;
+        assert(fc_uf2_parse_block(blk, 0x5032F071u, &addr, &len, out) == FC_OK);
+        assert(addr == 0x08002800u && len == 4u && out[0] == 0xDEu && out[3] == 0xEFu);
+        assert(fc_uf2_parse_block(blk, 0x11111111u, &addr, &len, out) == FC_ERR_WRONG_BOARD);
+    }
+
+    /* 6. Intel HEX line decode + checksum check */
+    {
+        const char *line = ":020000040800F2";
+        const char *bad  = ":020000040800F3";
+        uint8_t rtype = 0u, rlen = 0u, rdata[16];
+        uint16_t raddr = 0u;
+        assert(fc_ihex_parse_line(line, 15u, &rtype, &raddr, &rlen, rdata) == FC_OK);
+        assert(rtype == 0x04u && raddr == 0u && rlen == 2u && rdata[0] == 0x08u && rdata[1] == 0x00u);
+        assert(fc_ihex_parse_line(bad, 15u, &rtype, &raddr, &rlen, rdata) == FC_ERR_CRC_MISMATCH);
+    }
+
     puts("flashcore tests: PASS");
     return 0;
 }
