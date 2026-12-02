@@ -223,40 +223,21 @@ fn boot_stage_security_check(
     false
 }
 
-/// Pre-splash check for required core `.krx` packages (IJV-style missing-module guard).
-/// Runs in <1 ms when `/apps/settings.krx` is valid; otherwise pauses on a recovery screen
-/// with USB/keypad active until the user presses MENU to continue anyway.
+/// Non-blocking check for corrupt/incompatible `/apps/settings.krx` after storage & services init.
 #[cfg(all(feature = "filesystem", feature = "krx_native"))]
 #[inline(never)]
 fn boot_stage_core_modules_check(hw: &mut SystemHardware) {
-    let status: &str =
-        match crate::runtime::read_krx_summary_in_scratch(hw.filesystem, "/apps/settings.krx") {
-            Ok((_, s)) if s.abi == ::abi::VERSION => return,
-            Ok(_) => "settings.krx ABI",
-            Err(kernel::runtime::KrxLaunchError::FileNotFound) => "settings.krx missing",
-            Err(_) => "settings.krx corrupt",
-        };
-
-    hw.backlight.wake();
-    let canvas = crate::system_canvas();
-    gfx::views::dialog::draw_dialog(canvas, "Core Modules", status, "M: Continue", false);
-    hw.lcd.turn_on();
-    hw.lcd.blit(canvas);
-
-    hw.key_scanner.clear();
-    let mut dummy = false;
-    loop {
-        bsp::Board::wdt_feed();
-        crate::system::poll_usb_and_wire(hw, py32_hal::delay::millis(), &mut dummy);
-        if let Some((
-            code @ (kernel::event::KeyCode::Menu | kernel::event::KeyCode::Exit),
-            kernel::event::KeyState::Pressed,
-        )) = hw.key_scanner.scan()
-        {
-            crate::orchestrator::sink_key(code);
-            return;
-        }
-        py32_hal::delay::delay_ms(10);
+    match crate::runtime::read_krx_summary_in_scratch(hw.filesystem, "/apps/settings.krx") {
+        Ok((_, s)) if s.abi == ::abi::VERSION => {}
+        Err(kernel::runtime::KrxLaunchError::FileNotFound) => {}
+        Ok(_) => crate::orchestrator::compositor::queue_system_alert(
+            "Core Modules",
+            "settings.krx ABI mismatch.\nUpdate via RigWire.",
+        ),
+        Err(_) => crate::orchestrator::compositor::queue_system_alert(
+            "Core Modules",
+            "settings.krx corrupted.\nReinstall via RigWire.",
+        ),
     }
 }
 
@@ -293,16 +274,17 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
         );
     }
 
-    // ── STAGE 2.5: Core Modules Verification (IJV-style missing-package guard) ──
-    #[cfg(all(feature = "filesystem", feature = "krx_native"))]
-    if !passcode_state.is_locked {
-        boot_stage_core_modules_check(hw);
-    }
-
     // ── STAGE 3: Instant Boot Splash & Concurrent System Bring-up ───
     // Skip slow boot splash & jingle when continuing directly from the panic screen.
     if !showed_panic {
         run_boot_splash(hw, master_cfg, passcode_state, &adc);
+    } else {
+        init_system_services(hw, master_cfg, passcode_state, &adc);
+    }
+
+    #[cfg(all(feature = "filesystem", feature = "krx_native"))]
+    if !passcode_state.is_locked {
+        boot_stage_core_modules_check(hw);
     }
 
     #[cfg(feature = "usb")]

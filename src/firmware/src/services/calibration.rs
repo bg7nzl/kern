@@ -300,26 +300,27 @@ pub fn load_active_calib<D: BlockDevice>(
             fill_default_calibration(staging);
         }
         let _ = write_protected_sys_file(vfs, CALIB_FILE_PATH, staging);
-        sign_and_save_sig(vfs, staging, mcu_uid);
     }
 
     const _: () = {
         assert!(core::mem::offset_of!(CalibSignature, hardware_serial) == 8);
         assert!(core::mem::offset_of!(CalibSignature, auth_tag) == 16);
     };
-    let mut sig_buf = [0u8; 32];
-    let mut sig_present = false;
-    let mut bound = !loaded;
-    if let Ok(n) = vfs.read_file(CALIB_SIG_PATH, &mut sig_buf) {
-        sig_present = true;
-        if n >= 32 && &sig_buf[..4] == CALIB_SIG_IDENT {
-            let computed = compute_device_signature(staging, mcu_uid);
-            bound = ct_eq_bytes(&sig_buf[8..32], &computed.as_bytes()[8..32]);
+    let mut bound = false;
+    if loaded {
+        let mut sig_buf = [0u8; 32];
+        let mut sig_present = false;
+        if let Ok(n) = vfs.read_file(CALIB_SIG_PATH, &mut sig_buf) {
+            sig_present = true;
+            if n >= 32 && &sig_buf[..4] == CALIB_SIG_IDENT {
+                let computed = compute_device_signature(staging, mcu_uid);
+                bound = ct_eq_bytes(&sig_buf[8..32], &computed.as_bytes()[8..32]);
+            }
         }
-    }
-    if !sig_present && loaded {
-        sign_and_save_sig(vfs, staging, mcu_uid);
-        bound = true;
+        if !sig_present {
+            sign_and_save_sig(vfs, staging, mcu_uid);
+            bound = true;
+        }
     }
 
     active.load_from_block(
