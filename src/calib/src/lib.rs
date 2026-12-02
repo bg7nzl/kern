@@ -200,6 +200,167 @@ pub fn calculate_battery_mv(raw_adc: u16, calib_const: u16) -> u16 {
     ((raw_adc as u32 * 7600) / cal).clamp(0, 15000) as u16
 }
 
+/// Calibrationless battery millivolt calculation anchored to silicon `VREFINT` (`vdda_mv`).
+/// Compensates automatically for LDO rail droop (`2400..=3600 mV`) even when `/sys/calib.dat` is blank.
+#[inline]
+pub fn calculate_battery_mv_vrefint(raw_adc: u16, vdda_mv: u16) -> u16 {
+    if raw_adc == 0 {
+        return 0;
+    }
+    let vdda = if (2400..=3600).contains(&vdda_mv) {
+        vdda_mv as u32
+    } else {
+        3300
+    };
+    // 7600 mV @ 2227 counts @ 3300 mV VDDA => divider ratio 4.235 (exact integer 4235 / 4_095_000)
+    let num = (raw_adc as u64) * (vdda as u64) * 4235 + 2_047_500;
+    (num / 4_095_000).min(15_000) as u16
+}
+
+/// Single live BK4829 receiver noise-floor reading (`REG_67` RSSI, `REG_65` Noise, `REG_63` Glitch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoiseFloorSample {
+    pub rssi: u16,
+    pub noise: u8,
+    pub glitch: u8,
+}
+
+/// Failure reasons for autonomous noise-floor squelch self-calibration (`Auto-SQL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoSqlError {
+    /// Fewer than 8 samples provided (insufficient statistical confidence).
+    TooFewSamples,
+    /// Active carrier or unstable fading signal detected (refuses to corrupt squelch).
+    SignalPresent,
+}
+
+/// Result of autonomous noise-floor squelch & S-meter self-calibration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoSqlResult {
+    pub squelch: SquelchBandTable,
+    pub rssi_th: [u16; 4],
+    pub floor_rssi: u16,
+    pub floor_noise: u8,
+    pub floor_glitch: u8,
+}
+
+fn insertion_sort_u16(slice: &mut [u16]) {
+    let mut i = 1;
+    while i < slice.len() {
+        let key = slice[i];
+        let mut j = i;
+        while j > 0 && slice[j - 1] > key {
+            slice[j] = slice[j - 1];
+            j -= 1;
+        }
+        slice[j] = key;
+        i += 1;
+    }
+}
+
+fn insertion_sort_u8(slice: &mut [u8]) {
+    let mut i = 1;
+    while i < slice.len() {
+        let key = slice[i];
+        let mut j = i;
+        while j > 0 && slice[j - 1] > key {
+            slice[j] = slice[j - 1];
+            j -= 1;
+        }
+        slice[j] = key;
+        i += 1;
+    }
+}
+
+/// Autonomous noise-floor squelch & S-meter self-calibration (`Auto-SQL`).
+///
+/// Uses order-statistic (trimmed median / IQR) filtering over up to 32 live BK4829 samples so:
+/// - Impulsive EMI spikes (up to ~25% of samples) are rejected cleanly.
+/// - Strong carriers (`floor_rssi > 150`) or unstable fading signals (`IQR > 24`) are rejected
+///   with `Err(AutoSqlError::SignalPresent)` so squelch is never corrupted on an active channel.
+/// - Adapts automatically to both 2025 (~74 floor) and 2026 (+8 dB LNA, ~90 floor) PCB revisions.
+pub fn calibrate_squelch_from_noise_floor(
+    samples: &[NoiseFloorSample],
+    default_open0: u8,
+) -> Result<AutoSqlResult, AutoSqlError> {
+    let n = samples.len().min(32);
+    if n < 8 {
+        return Err(AutoSqlError::TooFewSamples);
+    }
+    let mut rssi = [0u16; 32];
+    let mut noise = [0u8; 32];
+    let mut glitch = [0u8; 32];
+    for i in 0..n {
+        rssi[i] = samples[i].rssi.min(511);
+        noise[i] = samples[i].noise;
+        glitch[i] = samples[i].glitch;
+    }
+    insertion_sort_u16(&mut rssi[..n]);
+    insertion_sort_u8(&mut noise[..n]);
+    insertion_sort_u8(&mut glitch[..n]);
+
+    let p25 = rssi[n / 4];
+    let p75 = rssi[(n * 3) / 4];
+    // Reject active carrier or heavy fading (IQR > 12 dB or median > -85 dBm)
+    let floor_rssi = rssi[(n * 3) / 8]; // robust lower-median (rejects upward EMI bursts)
+    if p75.saturating_sub(p25) > 24 || floor_rssi > 150 {
+        return Err(AutoSqlError::SignalPresent);
+    }
+
+    let floor_noise = noise[n / 2].clamp(12, 110);
+    let floor_glitch = glitch[n / 2].clamp(4, 120);
+
+    let mut sq = SquelchBandTable {
+        open_rssi: [0xFF; 16],
+        close_rssi: [0xFF; 16],
+        open_noise: [0xFF; 16],
+        close_noise: [0xFF; 16],
+        close_glitch: [0xFF; 16],
+        open_glitch: [0xFF; 16],
+    };
+
+    // Level 0 = squelch open
+    sq.open_rssi[0] = default_open0;
+    sq.close_rssi[0] = default_open0.saturating_sub(5);
+    sq.open_noise[0] = 90;
+    sq.close_noise[0] = 100;
+    sq.open_glitch[0] = 90;
+    sq.close_glitch[0] = 100;
+
+    let base_rssi = floor_rssi.min(200) as u8;
+    for lvl in 1..=9usize {
+        let l = lvl as u8;
+        // Monotonic +3 count (1.5 dB) per squelch step with guaranteed 3-count open/close hysteresis
+        let open_r = base_rssi.saturating_add(4).saturating_add(l * 3).min(245);
+        sq.open_rssi[lvl] = open_r;
+        sq.close_rssi[lvl] = open_r.saturating_sub(3);
+
+        // Lower noise/glitch threshold = stricter squelch; close threshold slightly higher for hysteresis
+        let open_n = floor_noise.saturating_sub(l * 3).max(8);
+        sq.open_noise[lvl] = open_n;
+        sq.close_noise[lvl] = open_n.saturating_add(4).min(125);
+
+        let open_g = floor_glitch.saturating_sub(l * 2).max(2);
+        sq.open_glitch[lvl] = open_g;
+        sq.close_glitch[lvl] = open_g.saturating_add(3).min(125);
+    }
+
+    let rssi_th = [
+        floor_rssi.saturating_add(6),
+        floor_rssi.saturating_add(22),
+        floor_rssi.saturating_add(46),
+        floor_rssi.saturating_add(76),
+    ];
+
+    Ok(AutoSqlResult {
+        squelch: sq,
+        rssi_th,
+        floor_rssi,
+        floor_noise,
+        floor_glitch,
+    })
+}
+
 pub const CALIB_REPAIR_UHF_SQL: u8 = 1 << 0;
 pub const CALIB_REPAIR_VHF_SQL: u8 = 1 << 1;
 pub const CALIB_REPAIR_TX_POWER: u8 = 1 << 2;
@@ -838,5 +999,53 @@ mod tests {
         assert_eq!(blank.battery_curve[3], 2210);
         assert_eq!(blank.volume_gain, 55);
         assert_eq!(blank.dac_gain, 14);
+    }
+
+    #[test]
+    fn test_vrefint_calibrationless_battery_and_auto_sql_self_calibration() {
+        // 1. Calibrationless VREFINT-anchored battery voltage compensates for LDO rail droop
+        assert_eq!(calculate_battery_mv_vrefint(2227, 3300), 7600);
+        let under_droop = calculate_battery_mv_vrefint(2371, 3100);
+        assert!((7595..=7605).contains(&under_droop), "expected ~7600 mV, got {under_droop}");
+        assert_eq!(calculate_battery_mv_vrefint(0, 3300), 0);
+
+        // 2. Auto-SQL adapts cleanly to both 2025 (~74 floor) and 2026 (+8 dB LNA, ~90 floor) boards
+        //    AND rejects 3 huge impulsive EMI spikes out of 16 readings
+        let mut samples_2025 = [NoiseFloorSample { rssi: 74, noise: 48, glitch: 22 }; 16];
+        samples_2025[2].rssi = 230; // EMI spike
+        samples_2025[9].rssi = 210; // EMI spike
+        samples_2025[14].rssi = 240; // EMI spike
+        let res25 = calibrate_squelch_from_noise_floor(&samples_2025, 0x0A).unwrap();
+        assert_eq!(res25.floor_rssi, 74);
+        assert_eq!(res25.squelch.open_rssi[1], 81);
+        assert_eq!(res25.squelch.close_rssi[1], 78);
+        assert_eq!(res25.squelch.open_rssi[9], 105);
+        assert_eq!(res25.squelch.close_rssi[9], 102);
+
+        let samples_2026 = [NoiseFloorSample { rssi: 90, noise: 46, glitch: 20 }; 16];
+        let res26 = calibrate_squelch_from_noise_floor(&samples_2026, 0x0A).unwrap();
+        assert_eq!(res26.floor_rssi, 90);
+        assert_eq!(res26.squelch.open_rssi[1], 97);
+        assert_eq!(res26.squelch.open_rssi[9], 121);
+        assert!(res26.squelch.open_rssi[5] > res25.squelch.open_rssi[5]);
+
+        // 3. Refuses to calibrate on an active strong carrier or fading signal
+        let carrier = [NoiseFloorSample { rssi: 180, noise: 10, glitch: 4 }; 16];
+        assert_eq!(
+            calibrate_squelch_from_noise_floor(&carrier, 0x0A),
+            Err(AutoSqlError::SignalPresent)
+        );
+        let mut fading = [NoiseFloorSample { rssi: 70, noise: 45, glitch: 20 }; 16];
+        for s in fading.iter_mut().skip(8) {
+            s.rssi = 115;
+        }
+        assert_eq!(
+            calibrate_squelch_from_noise_floor(&fading, 0x0A),
+            Err(AutoSqlError::SignalPresent)
+        );
+        assert_eq!(
+            calibrate_squelch_from_noise_floor(&samples_2026[..4], 0x0A),
+            Err(AutoSqlError::TooFewSamples)
+        );
     }
 }
