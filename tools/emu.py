@@ -216,6 +216,7 @@ class KernEmulator:
         self,
         *,
         firmware: Path | str | None = None,
+        bootloader: Path | str | None = None,
         flash: Path | str | None = None,
         serial_port: int = DEFAULT_SERIAL_PORT,
         ctl_port: int = DEFAULT_CTL_PORT,
@@ -228,6 +229,7 @@ class KernEmulator:
         state_file: Path = DEFAULT_STATE_FILE,
     ) -> None:
         self.firmware_arg = firmware
+        self.bootloader_arg = Path(bootloader) if bootloader else None
         self.flash = Path(flash) if flash else DEFAULT_FLASH_IMG
         self.serial_port = int(serial_port)
         self.ctl_port = int(ctl_port)
@@ -263,6 +265,8 @@ class KernEmulator:
             "--flash-mode",
             self.flash_mode,
         ]
+        if self.bootloader_arg is not None:
+            cmd.extend(["--bootloader", str(self.bootloader_arg)])
         if self.ephemeral_flash:
             cmd.append("--ephemeral")
         else:
@@ -430,15 +434,24 @@ class KernEmulator:
     def set_battery_mv(self, mv: int) -> None:
         self.ctl.call("set_battery_mv", mv=int(mv))
 
+    def set_usb(self, connected: bool = True, charging: bool = False) -> None:
+        self.ctl.call("set_usb", connected=bool(connected), charging=bool(charging))
+
     def set_rf_signal(self, rssi_dbm: int, carrier: bool = True) -> None:
         self.ctl.call("set_rf", rssi_dbm=int(rssi_dbm), carrier=bool(carrier))
+
+    def press_chord(self, keys: str, *, hold_ms: int = 1200) -> None:
+        self.ctl.call("press_chord", keys=str(keys), hold_ms=int(hold_ms))
 
     def set_turbo(self, enabled: bool) -> None:
         self.ctl.call("set_turbo", turbo=bool(enabled))
 
-    def reset(self, *, warm: bool = False) -> None:
+    def reset(self, *, warm: bool = False, chord: str | None = None, hold_ms: int = 1500) -> dict[str, Any]:
         self.release_wire()
-        self.ctl.call("reset", warm=warm)
+        kwargs: dict[str, Any] = {"warm": warm, "hold_ms": int(hold_ms)}
+        if chord:
+            kwargs["chord"] = str(chord)
+        return self.ctl.call("reset", **kwargs)
 
     def stop(self) -> None:
         self.release_wire()

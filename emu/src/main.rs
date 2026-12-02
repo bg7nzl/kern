@@ -26,10 +26,12 @@ enum CtlReq {
     Status,
     Framebuffer,
     PressKey { key: String, hold_ms: u64 },
+    PressChord { keys: String, hold_ms: u64 },
     SetKey { key: String, down: bool },
     ReleaseAll,
-    Reset { warm: bool },
+    Reset { warm: bool, chord: Option<String>, chord_ms: u64 },
     SetBatteryMv { mv: u16 },
+    SetUsb { connected: bool, charging: bool },
     SetRf { rssi_dbm: i16, carrier: bool },
     SetTurbo { turbo: bool },
     SerialLog,
@@ -115,6 +117,10 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
                 key: json_str(trimmed, "key").unwrap_or("menu").to_string(),
                 hold_ms: json_i64(trimmed, "hold_ms").unwrap_or(120).max(20) as u64,
             },
+            "press_chord" | "chord" => CtlReq::PressChord {
+                keys: json_str(trimmed, "keys").unwrap_or("ptt+side2").to_string(),
+                hold_ms: json_i64(trimmed, "hold_ms").unwrap_or(1200).max(45) as u64,
+            },
             "set_key" => CtlReq::SetKey {
                 key: json_str(trimmed, "key").unwrap_or("menu").to_string(),
                 down: json_bool(trimmed, "down").unwrap_or(false),
@@ -122,9 +128,15 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
             "release_all" => CtlReq::ReleaseAll,
             "reset" => CtlReq::Reset {
                 warm: json_bool(trimmed, "warm").unwrap_or(false),
+                chord: json_str(trimmed, "chord").map(|s| s.to_string()),
+                chord_ms: json_i64(trimmed, "hold_ms").unwrap_or(1500).max(100) as u64,
             },
             "set_battery_mv" => CtlReq::SetBatteryMv {
                 mv: json_i64(trimmed, "mv").unwrap_or(7600).clamp(5800, 8500) as u16,
+            },
+            "set_usb" => CtlReq::SetUsb {
+                connected: json_bool(trimmed, "connected").unwrap_or(true),
+                charging: json_bool(trimmed, "charging").unwrap_or(false),
             },
             "set_rf" => CtlReq::SetRf {
                 rssi_dbm: json_i64(trimmed, "rssi_dbm").unwrap_or(-120) as i16,
@@ -155,6 +167,7 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
 
 struct Config {
     firmware: PathBuf,
+    bootloader: Option<PathBuf>,
     flash: Option<PathBuf>,
     ephemeral: bool,
     flash_mode: FlashInitMode,
@@ -167,6 +180,7 @@ struct Config {
 
 fn parse_args() -> Result<Config, String> {
     let mut firmware: Option<PathBuf> = None;
+    let mut bootloader: Option<PathBuf> = None;
     let mut flash: Option<PathBuf> = None;
     let mut ephemeral = false;
     let mut flash_mode = FlashInitMode::Normal;
@@ -181,6 +195,9 @@ fn parse_args() -> Result<Config, String> {
         match a.as_str() {
             "--firmware" | "--elf" | "--bin" => {
                 firmware = Some(PathBuf::from(args.next().ok_or("missing path after --firmware")?));
+            }
+            "--bootloader" | "--bl" => {
+                bootloader = Some(PathBuf::from(args.next().ok_or("missing path after --bootloader")?));
             }
             "--flash" => {
                 flash = Some(PathBuf::from(args.next().ok_or("missing path after --flash")?));
@@ -234,6 +251,7 @@ fn parse_args() -> Result<Config, String> {
     let fw = firmware.ok_or("missing --firmware <elf|bin>")?;
     Ok(Config {
         firmware: fw,
+        bootloader,
         flash,
         ephemeral,
         flash_mode,
@@ -243,6 +261,20 @@ fn parse_args() -> Result<Config, String> {
         boot_key_ms,
         turbo,
     })
+}
+
+fn apply_key_chord(soc: &mut Py32Soc, chord: &str, hold_ms: u64, now_ms: u64) -> usize {
+    let mut pressed = 0usize;
+    for part in chord.split(|c| c == '+' || c == ',') {
+        let name = part.trim();
+        if !name.is_empty()
+            && let Some(bit) = key_name_to_bit(name)
+        {
+            soc.keypad.press_for_ms(bit, hold_ms, now_ms);
+            pressed += 1;
+        }
+    }
+    pressed
 }
 
 fn main() {
@@ -262,7 +294,24 @@ fn main() {
         }
     };
 
-    let mut soc = match Py32Soc::new(&fw_bytes, cfg.flash.as_deref(), cfg.ephemeral, cfg.flash_mode) {
+    let bl_bytes = match cfg.bootloader {
+        Some(ref p) => match fs::read(p) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                eprintln!("kern-emu: failed to read bootloader {}: {e}", p.display());
+                std::process::exit(1);
+            }
+        },
+        None => None,
+    };
+
+    let mut soc = match Py32Soc::new_with_bootloader(
+        &fw_bytes,
+        bl_bytes.as_deref(),
+        cfg.flash.as_deref(),
+        cfg.ephemeral,
+        cfg.flash_mode,
+    ) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("kern-emu: failed to initialize SoC: {e}");
@@ -271,10 +320,9 @@ fn main() {
     };
     let mut cpu = CortexM0Plus::new(&mut soc);
 
-    if let Some(ref k) = cfg.boot_key
-        && let Some(bit) = key_name_to_bit(k)
-    {
-        soc.keypad.press_for_ms(bit, cfg.boot_key_ms, 0);
+    if let Some(ref k) = cfg.boot_key {
+        apply_key_chord(&mut soc, k, cfg.boot_key_ms, 0);
+        soc.evaluate_boot_mode();
     }
 
     let serial_listener = match TcpListener::bind(("127.0.0.1", cfg.serial_port)) {
@@ -352,7 +400,8 @@ fn main() {
                     let wall_s = started_wall.elapsed().as_secs_f64().max(0.001);
                     let mips = (cpu.total_insns as f64 / 1_000_000.0) / wall_s;
                     format!(
-                        "{{\"ok\":true,\"powered\":true,\"running\":true,\"turbo\":{},\"pc\":{},\"lr\":{},\"ipsr\":{},\"primask\":{},\"sysclk_hz\":{},\"virtual_ms\":{},\"mips\":{:.1},\"backlight\":{},\"flashlight\":{},\"audio_pa\":{},\"led\":\"{}\",\"tuned_hz\":{},\"panel\":{{\"display\":{},\"contrast\":{},\"invert\":{},\"frame_seq\":{}}}}}",
+                        "{{\"ok\":true,\"powered\":true,\"running\":true,\"boot_mode\":\"{}\",\"turbo\":{},\"pc\":{},\"lr\":{},\"ipsr\":{},\"primask\":{},\"sysclk_hz\":{},\"virtual_ms\":{},\"mips\":{:.1},\"battery_mv\":{},\"usb_vbus\":{},\"charging\":{},\"rssi_dbm\":{},\"carrier\":{},\"backlight\":{},\"flashlight\":{},\"audio_pa\":{},\"led\":\"{}\",\"tuned_hz\":{},\"panel\":{{\"display\":{},\"contrast\":{},\"invert\":{},\"frame_seq\":{}}}}}",
+                        soc.boot_mode_str(),
                         turbo,
                         cpu.pc,
                         cpu.lr,
@@ -361,6 +410,11 @@ fn main() {
                         soc.sysclk_hz,
                         soc.virtual_us / 1000,
                         mips,
+                        soc.battery_mv,
+                        soc.usb_vbus,
+                        soc.charging,
+                        soc.rssi_dbm,
+                        soc.carrier,
                         soc.backlight_on(),
                         soc.flashlight_on(),
                         soc.audio_pa_on(),
@@ -393,6 +447,16 @@ fn main() {
                     }
                     None => format!("{{\"ok\":false,\"error\":\"unknown key {}\"}}", json_escape(&key)),
                 },
+                CtlReq::PressChord { keys, hold_ms } => {
+                    let now_ms = soc.virtual_us / 1000;
+                    let n = apply_key_chord(&mut soc, &keys, hold_ms, now_ms);
+                    if n > 0 {
+                        cpu.halted_wfi = false;
+                        "{\"ok\":true}".to_string()
+                    } else {
+                        format!("{{\"ok\":false,\"error\":\"unknown chord {}\"}}", json_escape(&keys))
+                    }
+                }
                 CtlReq::SetKey { key, down } => match key_name_to_bit(&key) {
                     Some(bit) => {
                         soc.keypad.set_held(bit, down);
@@ -405,7 +469,12 @@ fn main() {
                     soc.keypad.release_all();
                     "{\"ok\":true}".to_string()
                 }
-                CtlReq::Reset { warm } => {
+                CtlReq::Reset { warm, chord, chord_ms } => {
+                    if let Some(ref c) = chord {
+                        soc.keypad.release_all();
+                        let now_ms = soc.virtual_us / 1000;
+                        apply_key_chord(&mut soc, c, chord_ms, now_ms);
+                    }
                     if warm {
                         soc.warm_reset_peripherals();
                     } else {
@@ -414,15 +483,22 @@ fn main() {
                         soc.rtc_bkp[1] = 1 << 5;
                         soc.rcc_csr = 1 << 27;
                         soc.lcd.reset();
+                        soc.evaluate_boot_mode();
                     }
                     cpu.reset(&mut soc);
-                    "{\"ok\":true}".to_string()
+                    format!("{{\"ok\":true,\"boot_mode\":\"{}\"}}", soc.boot_mode_str())
                 }
                 CtlReq::SetBatteryMv { mv } => {
                     soc.set_battery_mv(mv);
                     "{\"ok\":true}".to_string()
                 }
+                CtlReq::SetUsb { connected, charging } => {
+                    soc.set_usb_state(connected, charging);
+                    "{\"ok\":true}".to_string()
+                }
                 CtlReq::SetRf { rssi_dbm, carrier } => {
+                    soc.rssi_dbm = rssi_dbm;
+                    soc.carrier = carrier;
                     soc.bk4829.set_rf_signal(rssi_dbm, carrier);
                     "{\"ok\":true}".to_string()
                 }
@@ -463,13 +539,20 @@ fn main() {
             1_000
         };
         let target_us = soc.virtual_us.wrapping_add(slice_us);
-        let mut guard = 0u32;
-        while soc.virtual_us < target_us && guard < 300_000 {
-            cpu.step(&mut soc, effective_turbo);
-            guard += 1;
-            if has_wire_traffic && !soc.uart_tx_fifo.is_empty() && (guard & 0x3F) == 0 {
-                // Flush response bytes out to TCP socket immediately!
-                break;
+        if soc.stock_dfu_active {
+            if soc.step_stock_bootloader(slice_us) {
+                soc.warm_reset_peripherals();
+                cpu.reset(&mut soc);
+            }
+        } else {
+            let mut guard = 0u32;
+            while soc.virtual_us < target_us && guard < 300_000 {
+                cpu.step(&mut soc, effective_turbo);
+                guard += 1;
+                if has_wire_traffic && !soc.uart_tx_fifo.is_empty() && (guard & 0x3F) == 0 {
+                    // Flush response bytes out to TCP socket immediately!
+                    break;
+                }
             }
         }
         soc.keypad.tick_ms(soc.virtual_us / 1000);

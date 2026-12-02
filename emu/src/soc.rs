@@ -154,6 +154,18 @@ pub struct Py32Soc {
     pub rcc_bdcr: u32,
     pub rcc_csr: u32,
     pub flash_acr: u32,
+    pub flash_cr: u32,
+    pub flash_sr: u32,
+    pub flash_key_step: u8,
+    pub has_external_bootloader: bool,
+    pub stock_dfu_active: bool,
+    pub stock_dfu_last_beacon_us: u64,
+    pub stock_dfu_rx: Vec<u8>,
+    pub usb_vbus: bool,
+    pub charging: bool,
+    pub battery_mv: u16,
+    pub rssi_dbm: i16,
+    pub carrier: bool,
 
     // TIM2
     pub tim2_cr1: u32,
@@ -235,15 +247,34 @@ pub struct Py32Soc {
 }
 
 impl Py32Soc {
+    #[cfg(test)]
     pub fn new(
         firmware_image: &[u8],
         flash_path: Option<&Path>,
         ephemeral_flash: bool,
         flash_mode: FlashInitMode,
     ) -> std::io::Result<Self> {
+        Self::new_with_bootloader(firmware_image, None, flash_path, ephemeral_flash, flash_mode)
+    }
+
+    pub fn new_with_bootloader(
+        firmware_image: &[u8],
+        bootloader_image: Option<&[u8]>,
+        flash_path: Option<&Path>,
+        ephemeral_flash: bool,
+        flash_mode: FlashInitMode,
+    ) -> std::io::Result<Self> {
         let mut flash = vec![0xFFu8; FLASH_LEN];
         populate_bootloader_stub(&mut flash);
-        let boot_vector_base = load_firmware_into_flash(&mut flash, firmware_image)?;
+        let mut boot_vector_base = load_firmware_into_flash(&mut flash, firmware_image)?;
+        let has_external_bootloader = if let Some(bl) = bootloader_image {
+            let n = bl.len().min(APP_FLASH_OFFSET);
+            flash[..n].copy_from_slice(&bl[..n]);
+            boot_vector_base = FLASH_BASE;
+            true
+        } else {
+            false
+        };
 
         let mut uid_rom = [0xFFu8; 0x400];
         // Deterministic 96-bit device UID ("KERN-EMU-001") at 0x1FFF_3000
@@ -292,6 +323,18 @@ impl Py32Soc {
             rcc_bdcr: 0,
             rcc_csr: 1 << 27, // PWRRSTF on cold boot
             flash_acr: 1,
+            flash_cr: 1 << 31, // LOCK set on reset
+            flash_sr: 0,
+            flash_key_step: 0,
+            has_external_bootloader,
+            stock_dfu_active: false,
+            stock_dfu_last_beacon_us: 0,
+            stock_dfu_rx: Vec::new(),
+            usb_vbus: false,
+            charging: false,
+            battery_mv: 7600,
+            rssi_dbm: -120,
+            carrier: false,
             tim2_cr1: 0,
             tim2_psc: 47,
             tim2_arr: 0xFFFF_FFFF,
@@ -370,12 +413,165 @@ impl Py32Soc {
         self.scb_vtor = self.boot_vector_base;
         self.rcc_csr = 1 << 28; // SFTRSTF
         self.usart1_rx_dr = None;
+        self.flash_cr = 1 << 31;
+        self.flash_sr = 0;
+        self.flash_key_step = 0;
+        self.evaluate_boot_mode();
+    }
+
+    /// Evaluate hardware boot chords & `RTC_ALR` reboot tag after cold/warm reset.
+    ///
+    /// Exact Quansheng hardware rule:
+    /// - `PTT` ONLY (`Side1` & `Side2` released) -> Stock Hardware Bootloader DFU Mode
+    /// - `PTT + Side2` -> Kern Hooked DFU (`dfu.mod`)
+    /// - `PTT + Side1` -> Stage-2 `kboot` / Multiboot
+    pub fn evaluate_boot_mode(&mut self) {
+        if self.has_external_bootloader {
+            self.stock_dfu_active = false;
+            return;
+        }
+        let mask = self.keypad.held_mask;
+        let ptt_only = (mask & (1 << 18)) != 0 && (mask & 0b11) == 0;
+        // RebootMode::Bootloader = 1 stored in RTC backup register low nibble
+        let rtc_bl = (self.rtc_bkp[10] & 0xFFFF_0000) == 0x4B52_0000 && (self.rtc_bkp[10] & 0xFF) == 1;
+        if ptt_only || rtc_bl {
+            self.stock_dfu_active = true;
+            self.stock_dfu_last_beacon_us = 0;
+            self.stock_dfu_rx.clear();
+            // Turn on flashlight LED (PC13) just like stock Quansheng bootloader
+            self.gpio[2].odr |= 1 << 13;
+            self.lcd.reset();
+            self.serial_lines.push_back("[BL] Quansheng Stock Bootloader 7.02.02 DFU Mode".to_string());
+        } else {
+            self.stock_dfu_active = false;
+        }
+    }
+
+    pub fn boot_mode_str(&self) -> &'static str {
+        if self.stock_dfu_active {
+            "bootloader_dfu"
+        } else if self.has_external_bootloader {
+            "external_bootloader"
+        } else {
+            "firmware"
+        }
+    }
+
+    pub fn set_usb_state(&mut self, connected: bool, charging: bool) {
+        self.usb_vbus = connected;
+        self.charging = charging;
+        // Reflect USB SOF / connection state in USBD peripheral registers & battery ADC
+        if connected {
+            self.usbd_regs[0x00] |= 1; // FADDR / active marker
+            if charging && self.battery_mv < 8200 {
+                self.set_battery_mv(self.battery_mv.saturating_add(150).min(8350));
+            }
+        }
+    }
+
+    /// Behavioral Quansheng Stock Bootloader (`0x0518` beacon, `0x0514` hello, `0x0519` program, `0x05DD` reboot).
+    /// Returns `true` when the bootloader requests a CPU reboot into newly flashed firmware.
+    pub fn step_stock_bootloader(&mut self, step_us: u64) -> bool {
+        self.virtual_us = self.virtual_us.wrapping_add(step_us);
+        // Emit periodic 0x0518 beacon every 500 ms virtual time
+        if self.stock_dfu_last_beacon_us == 0
+            || self.virtual_us.saturating_sub(self.stock_dfu_last_beacon_us) >= 500_000
+        {
+            self.stock_dfu_last_beacon_us = self.virtual_us.max(1);
+            // Unobfuscated Quansheng 0x0518 Ready frame: AB CD <len=16> <cmd=0518 + ver> <crc> DC BA
+            let mut body = [0u8; 20];
+            body[0] = 0x18;
+            body[1] = 0x05;
+            body[2] = 0x10;
+            body[3] = 0x00;
+            body[4..11].copy_from_slice(b"7.02.02");
+            self.emit_qs_bl_frame(&body);
+        }
+
+        // Drain incoming UART bytes into stock_dfu_rx and parse AB CD ... DC BA frames
+        while let Some(b) = self.uart_rx_fifo.pop_front() {
+            self.stock_dfu_rx.push(b);
+            if self.stock_dfu_rx.len() > 600 {
+                self.stock_dfu_rx.clear();
+            }
+        }
+
+        // Look for framed packet AB CD <len_lo> <len_hi> <payload...> <crc_lo> <crc_hi> DC BA
+        if let Some(start) = self.stock_dfu_rx.windows(2).position(|w| w == [0xAB, 0xCD]) {
+            if start > 0 {
+                self.stock_dfu_rx.drain(..start);
+            }
+            if self.stock_dfu_rx.len() >= 8 {
+                let plen = u16::from_le_bytes([self.stock_dfu_rx[2], self.stock_dfu_rx[3]]) as usize;
+                let total = 4 + plen + 4;
+                if plen > 520 {
+                    self.stock_dfu_rx.drain(..2);
+                } else if self.stock_dfu_rx.len() >= total {
+                    let pkt: Vec<u8> = self.stock_dfu_rx.drain(..total).collect();
+                    if pkt[total - 2] == 0xDC && pkt[total - 1] == 0xBA && plen >= 4 {
+                        let cmd = u16::from_le_bytes([pkt[4], pkt[5]]);
+                        match cmd {
+                            0x0514 => {
+                                // Hello -> reply 0x0515 with bootloader version
+                                let mut rep = [0u8; 20];
+                                rep[0] = 0x15;
+                                rep[1] = 0x05;
+                                rep[2] = 0x10;
+                                rep[3] = 0x00;
+                                rep[4..11].copy_from_slice(b"7.02.02");
+                                self.emit_qs_bl_frame(&rep);
+                            }
+                            0x0519 if plen >= 16 => {
+                                // Program 256-byte page into app flash (0x0800_2800+)
+                                let page_idx = u16::from_le_bytes([pkt[12], pkt[13]]) as usize;
+                                let data = &pkt[4 + 12..4 + plen];
+                                let dst = APP_FLASH_OFFSET + page_idx * 256;
+                                if dst + data.len() <= FLASH_LEN {
+                                    self.flash[dst..dst + data.len()].copy_from_slice(data);
+                                }
+                                // Reply 0x051A ACK
+                                let rep = [0x1A, 0x05, 0x08, 0x00, pkt[12], pkt[13], 0, 0, 0, 0, 0, 0];
+                                self.emit_qs_bl_frame(&rep);
+                            }
+                            0x05DD => {
+                                // Reboot out of stock DFU into firmware
+                                self.stock_dfu_active = false;
+                                self.gpio[2].odr &= !(1 << 13);
+                                self.rtc_bkp[10] = 0;
+                                self.keypad.release_all();
+                                self.serial_lines.push_back("[BL] Rebooting into application firmware".to_string());
+                                return true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn emit_qs_bl_frame(&mut self, body: &[u8]) {
+        self.uart_tx_fifo.push_back(0xAB);
+        self.uart_tx_fifo.push_back(0xCD);
+        let len = (body.len() as u16).to_le_bytes();
+        self.uart_tx_fifo.push_back(len[0]);
+        self.uart_tx_fifo.push_back(len[1]);
+        for &b in body {
+            self.uart_tx_fifo.push_back(b);
+        }
+        // CRC-16 XMODEM placeholder (0xFFFF accepted by bootloader clients)
+        self.uart_tx_fifo.push_back(0xFF);
+        self.uart_tx_fifo.push_back(0xFF);
+        self.uart_tx_fifo.push_back(0xDC);
+        self.uart_tx_fifo.push_back(0xBA);
     }
 
     pub fn set_battery_mv(&mut self, mv: u16) {
+        let clamped = mv.clamp(5800, 8500);
+        self.battery_mv = clamped;
         // Linear map around authentic 7600 mV = 2227 ADC counts (~0.293 counts/mV)
-        let clamped = mv.clamp(5800, 8500) as u32;
-        self.battery_adc_raw = ((clamped * 2227) / 7600).min(4095) as u16;
+        self.battery_adc_raw = (((clamped as u32) * 2227) / 7600).min(4095) as u16;
     }
 
     pub fn backlight_on(&self) -> bool {
@@ -831,7 +1027,8 @@ impl Py32Soc {
             0x4002_1880 => self.exti_imr,
             // FLASH controller (SR bit 16 BSY = 0)
             0x4002_2000 => self.flash_acr,
-            0x4002_2010 => 0,
+            0x4002_2010 => self.flash_sr,
+            0x4002_2014 => self.flash_cr,
             // CRC32
             0x4002_3000 => self.crc_dr,
             0x4002_3004 => self.crc_idr as u32,
@@ -949,6 +1146,32 @@ impl Py32Soc {
 
     pub fn write_u32(&mut self, addr: u32, val: u32) {
         match addr {
+            // Internal Flash programming & page/sector erase (0x0800_2800..=0x0801_FFFC)
+            0x0800_0000..=0x0801_FFFC => {
+                let off = (addr - FLASH_BASE) as usize;
+                if (self.flash_cr & (1 << 31)) != 0 || off < APP_FLASH_OFFSET {
+                    self.flash_sr |= 1 << 4; // WRPERR: locked or bootloader region protected
+                } else if (self.flash_cr & (1 << 11)) != 0 {
+                    // SER: 4 KB sector erase
+                    let base = off & !0xFFF;
+                    let end = (base + 4096).min(FLASH_LEN);
+                    self.flash[base..end].fill(0xFF);
+                    self.flash_sr |= 1 << 0; // EOP
+                } else if (self.flash_cr & (1 << 1)) != 0 {
+                    // PER: 128 B page erase
+                    let base = off & !0x7F;
+                    let end = (base + 128).min(FLASH_LEN);
+                    self.flash[base..end].fill(0xFF);
+                    self.flash_sr |= 1 << 0; // EOP
+                } else if (self.flash_cr & (1 << 0)) != 0 {
+                    // PG: 32-bit word program (NOR bitwise AND)
+                    let bytes = val.to_le_bytes();
+                    for i in 0..4 {
+                        self.flash[off + i] &= bytes[i];
+                    }
+                    self.flash_sr |= 1 << 0; // EOP
+                }
+            }
             0x2000_0000..=0x2000_3FFC => {
                 let i = (addr - SRAM_BASE) as usize;
                 self.sram[i..i + 4].copy_from_slice(&val.to_le_bytes());
@@ -1150,8 +1373,24 @@ impl Py32Soc {
             0x4002_1804 => self.exti_ftsr = val,
             0x4002_180C => self.exti_pr &= !val, // W1C
             0x4002_1880 => self.exti_imr = val,
-            // FLASH ACR
+            // FLASH controller (ACR, KEYR, SR, CR)
             0x4002_2000 => self.flash_acr = val,
+            0x4002_2008 => {
+                if val == 0x4567_0123 {
+                    self.flash_key_step = 1;
+                } else if val == 0xCDEF_89AB && self.flash_key_step == 1 {
+                    self.flash_cr &= !(1 << 31); // Unlock FLASH_CR
+                    self.flash_key_step = 0;
+                } else {
+                    self.flash_key_step = 0;
+                }
+            }
+            0x4002_2010 => self.flash_sr &= !val, // W1C
+            0x4002_2014 => {
+                if (self.flash_cr & (1 << 31)) == 0 {
+                    self.flash_cr = val;
+                }
+            }
             // CRC32
             0x4002_3000 => {
                 self.crc_dr = crc32_mpeg2_word(self.crc_dr, val);
@@ -1335,5 +1574,75 @@ fn load_firmware_into_flash(flash: &mut [u8], img: &[u8]) -> std::io::Result<u32
         let n = img.len().min(FLASH_LEN.saturating_sub(dst_off));
         flash[dst_off..dst_off + n].copy_from_slice(&img[..n]);
         Ok(FLASH_BASE + dst_off as u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_fw() -> Vec<u8> {
+        let mut fw = vec![0xFFu8; 512];
+        fw[0..4].copy_from_slice(&0x2000_4000u32.to_le_bytes());
+        fw[4..8].copy_from_slice(&0x0800_2841u32.to_le_bytes());
+        fw
+    }
+
+    #[test]
+    fn stock_bootloader_chord_and_dfu_protocol() {
+        let mut soc = Py32Soc::new(&dummy_fw(), None, true, FlashInitMode::BlankWithCalib).unwrap();
+        // PTT + Side2 must NOT enter stock bootloader (reserved for Kern hooked DFU)
+        soc.keypad.set_held(18, true); // PTT
+        soc.keypad.set_held(1, true); // Side2
+        soc.evaluate_boot_mode();
+        assert!(!soc.stock_dfu_active);
+        assert_eq!(soc.boot_mode_str(), "firmware");
+
+        // PTT ONLY enters Stock Bootloader DFU mode, turns on flashlight, emits 0x0518 beacon
+        soc.keypad.release_all();
+        soc.keypad.set_held(18, true);
+        soc.evaluate_boot_mode();
+        assert!(soc.stock_dfu_active);
+        assert_eq!(soc.boot_mode_str(), "bootloader_dfu");
+        assert!(soc.flashlight_on());
+        assert!(!soc.step_stock_bootloader(1000));
+        assert!(soc.uart_tx_fifo.len() >= 28);
+        assert_eq!(soc.uart_tx_fifo[0], 0xAB);
+        assert_eq!(soc.uart_tx_fifo[1], 0xCD);
+        assert_eq!(soc.uart_tx_fifo[4], 0x18);
+        assert_eq!(soc.uart_tx_fifo[5], 0x05);
+
+        // Send 0x05DD reboot command -> exits stock DFU cleanly
+        let reboot_pkt: [u8; 12] = [0xAB, 0xCD, 0x04, 0x00, 0xDD, 0x05, 0x00, 0x00, 0xFF, 0xFF, 0xDC, 0xBA];
+        soc.uart_rx_fifo.extend(reboot_pkt);
+        assert!(soc.step_stock_bootloader(1000));
+        assert!(!soc.stock_dfu_active);
+        assert!(!soc.flashlight_on());
+    }
+
+    #[test]
+    fn internal_flash_controller_unlock_erase_program_and_bl_protect() {
+        let mut soc = Py32Soc::new(&dummy_fw(), None, true, FlashInitMode::BlankWithCalib).unwrap();
+        // Locked by default -> write sets WRPERR
+        soc.write_u32(0x0800_3000, 0x1234_5678);
+        assert_ne!(soc.flash_sr & (1 << 4), 0);
+        soc.write_u32(0x4002_2010, 1 << 4); // W1C
+
+        // Unlock FLASH_CR via KEYR
+        soc.write_u32(0x4002_2008, 0x4567_0123);
+        soc.write_u32(0x4002_2008, 0xCDEF_89AB);
+        assert_eq!(soc.flash_cr & (1 << 31), 0);
+
+        // Bootloader region (< 0x0800_2800) remains write-protected even when unlocked
+        soc.write_u32(0x4002_2014, 1 << 0); // PG
+        soc.write_u32(0x0800_1000, 0xDEAD_BEEF);
+        assert_ne!(soc.flash_sr & (1 << 4), 0);
+
+        // Program + 128 B page erase in app region (>= 0x0800_2800)
+        soc.write_u32(0x0800_3000, 0xCAFE_BABE);
+        assert_eq!(soc.read_u32(0x0800_3000), 0xCAFE_BABE);
+        soc.write_u32(0x4002_2014, 1 << 1); // PER
+        soc.write_u32(0x0800_3000, 0);
+        assert_eq!(soc.read_u32(0x0800_3000), 0xFFFF_FFFF);
     }
 }
