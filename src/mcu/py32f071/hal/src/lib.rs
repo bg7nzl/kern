@@ -29,6 +29,7 @@ pub mod flash;
 pub mod gpio;
 pub mod i2c;
 pub mod lptim;
+pub mod mem;
 pub mod pwr;
 pub mod rcc;
 pub mod rtc;
