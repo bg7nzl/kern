@@ -207,7 +207,27 @@ pub const fn hash_app_action(path: &[u8], action_id: u16) -> u16 {
     ((h ^ (h >> 15)) as u16) | 0x8000
 }
 
-/// Where a declared action (`SECTION_ACTIONS`) is surfaced by the OS.
+/// Canonical 16-bit FNV-1a extension-point identifier for generic inter-app hooks
+/// (`scope::HOOK`).
+///
+/// Any app defines its own extension points purely by name (e.g. `"settings.battery"`,
+/// `"vfo.menu"`, `"explorer.open"`) with zero central registry and zero resident Flash overhead.
+/// Stored in `KrxActionDecl.action_id` when `scope_mask` includes `scope::HOOK`.
+#[inline(always)]
+pub const fn hook_id(point: &[u8]) -> u16 {
+    let mut h = 2_166_136_261u32;
+    let mut i = 0usize;
+    let ptr = point.as_ptr();
+    while i < point.len() {
+        h ^= unsafe { *ptr.add(i) } as u32;
+        h = h.wrapping_mul(16_777_619);
+        i += 1;
+    }
+    let folded = (h ^ (h >> 16)) as u16;
+    if folded == 0 { 1 } else { folded }
+}
+
+/// Where a declared action (`SECTION_ACTIONS`) is surfaced by the OS or host apps.
 pub mod scope {
     ids! {
         /// Bindable to a programmable key.
@@ -218,6 +238,8 @@ pub mod scope {
         SYSTEM_PAGE = 4,
         /// Runs in place as a Settings -> System maintenance button.
         SYSTEM_ACTION = 8,
+        /// Generic inter-app extension hook (`action_id = hook_id(point)`, `flags = arg/slot`).
+        HOOK = 16,
     }
 }
 
@@ -234,5 +256,16 @@ mod tests {
         assert_ne!(act1 & 0x8000, 0);
         assert_ne!(base, act1);
         assert_ne!(base, other);
+    }
+
+    #[test]
+    fn hook_id_is_nonzero_and_distinct() {
+        let batt = hook_id(b"settings.battery");
+        let sys = hook_id(b"settings.system");
+        let vfo = hook_id(b"vfo.menu");
+        assert_ne!(batt, 0);
+        assert_ne!(batt, sys);
+        assert_ne!(batt, vfo);
+        assert_ne!(sys, vfo);
     }
 }

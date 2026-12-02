@@ -957,8 +957,13 @@ impl KrxApiTable {
 
     #[inline(always)]
     pub fn launch_pkg(&self, path: &[u8]) -> bool {
+        self.launch_pkg_arg(path, 0)
+    }
+
+    #[inline(always)]
+    pub fn launch_pkg_arg(&self, path: &[u8], start_arg: usize) -> bool {
         let a0 = (crate::sub::proc_ctl::LAUNCH_PKG as usize) | ((path.len().min(31)) << 8);
-        self.call_op(Op::ProcCtl, a0, path.as_ptr() as usize, 0) == 0
+        self.call_op(Op::ProcCtl, a0, path.as_ptr() as usize, start_arg) == 0
     }
 
     #[inline(always)]

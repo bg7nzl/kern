@@ -9,6 +9,7 @@ root = "main.rs"
 
 [[action]]
 scope = ["SYSTEM_PAGE"]
+hook = "settings.system"
 label = "Calibration"
 
 icon_8 = """

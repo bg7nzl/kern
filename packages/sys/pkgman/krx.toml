@@ -21,6 +21,7 @@ blocks = [
 
 [[action]]
 scope = ["SYSTEM_PAGE"]
+hook = "settings.apps"
 label = "Packages"
 
 icon_8 = """

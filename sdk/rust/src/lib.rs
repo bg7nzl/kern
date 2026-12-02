@@ -5,6 +5,8 @@
 //! relocatable `.krx` applications, services, and system modules.
 #![no_std]
 
+pub mod hooks;
+pub use hooks::{KrxHookEntry, scan_hooks};
 pub use abi::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_DARK_GRAY, COLOR_FILL, COLOR_INVERT,
     COLOR_LIGHT_GRAY, Cap, CapabilitySet, FONT_MUMATRIX, FONT_TOMTHUMB, INTERFACE_SVC_AX25,
@@ -30,7 +32,8 @@ pub use abi::{
     MODAL_RESULT_NUMBER_DONE, MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE, Op,
     SEC_FLAG_AVAILABLE, SEC_FLAG_DIGITS_ONLY, SEC_FLAG_EXPOSE_LEN, SEC_FLAG_IS_SET,
     SEC_FLAG_STEALTH, Status, TEXT_FLAG_DIGITS_ONLY, TEXT_FLAG_EXPOSE_LEN, TEXT_FLAG_PASSCODE,
-    VERSION, domain, hash_app_action, icon, idx, ipc_flags, ipc_msg_type, ipc_target, pack_xy,
+    VERSION, domain, hash_app_action, hook_id, icon, idx, ipc_flags, ipc_msg_type, ipc_target,
+    pack_xy,
     prop, scope, sub, types,
 };
 

@@ -224,9 +224,28 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
                 f"{rel_name}: P1 root ({len(builder.payload)} B) exceeds page_size ({builder.page_size} B) without explicit `blocks`"
             )
         builder.auto_page = True
+    def hook_id(point: str) -> int:
+        h = 2166136261
+        for b in point.encode("utf-8"):
+            h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+        folded = (h ^ (h >> 16)) & 0xFFFF
+        return 1 if folded == 0 else folded
+
     for action in m.get("action", []):
-        scope = pack_krx.resolve_mask("KRX_SCOPE", action["scope"])
-        builder.add_action(action.get("id", 0), scope, action["label"], action.get("flags", 0))
+        raw_scope = action.get("scope", 0)
+        action_id = action.get("id", 0)
+        flags = action.get("flags", action.get("arg", 0))
+        hook = action.get("hook")
+        if isinstance(raw_scope, str) and raw_scope.strip().upper() == "HOOK":
+            scope = 16
+        elif raw_scope == 0 and hook is not None:
+            scope = 16
+        else:
+            scope = pack_krx.resolve_mask("KRX_SCOPE", raw_scope)
+        if hook is not None:
+            action_id = hook_id(str(hook).strip())
+            scope |= 16
+        builder.add_action(action_id, scope, action["label"], flags)
     if "icon_8" in m:
         builder.add_icon_ascii(1, 8, 8, m["icon_8"])
     if "icon_16" in m:

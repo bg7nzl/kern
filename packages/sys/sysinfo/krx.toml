@@ -16,7 +16,8 @@ blocks = [
 # Placement in Settings -> System.
 [[action]]
 scope = ["SYSTEM_PAGE"]
-label = "Info"
+hook = "settings.system"
+label = "System Info"
 
 icon_8 = """
 ..####..

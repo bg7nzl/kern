@@ -25,6 +25,7 @@ max = 2304
 # Placement in Settings -> System.
 [[action]]
 scope = ["SYSTEM_ACTION"]
+hook = "settings.system"
 label = "DFU Update"
 
 icon_8 = """
