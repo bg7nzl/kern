@@ -98,7 +98,8 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                 }
                 KIND_CHOICE => chain_page(PAGE_CHOICES, CMD_CH_OPEN, 0),
                 KIND_HOOK => {
-                    let h = (st.sel_meta as usize).min(MAX_CAT_HOOKS - 1);
+                    let slot = (st.sel_meta as usize).min(MAX_CAT_HOOKS - 1);
+                    let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize).min(MAX_CAT_HOOKS - 1);
                     st.saved_cat_sel = st.sel;
                     st.saved_cat_top = st.top_row;
                     if !st.hooks[h].invoke(api) {

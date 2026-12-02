@@ -26,7 +26,7 @@ const CAT_ICONS: [u8; 9] = [
     icon::SECURITY,
 ];
 
-static mut STATE: SharedState = SharedState::new();
+static mut STATE: core::mem::MaybeUninit<SharedState> = core::mem::MaybeUninit::uninit();
 
 #[inline(never)]
 fn cur_count(st: &SharedState) -> u8 {
@@ -42,10 +42,15 @@ fn cur_count(st: &SharedState) -> u8 {
 
 #[inline(never)]
 fn key_dir(k: u8, nav: u8, editing: bool) -> i8 {
-    if k == key::UP || k == key::KEY2 {
-        if editing || nav != 0 { 1 } else { -1 }
-    } else if k == key::DOWN || k == key::KEY8 {
-        if editing || nav != 0 { -1 } else { 1 }
+    let flip = nav != 0;
+    if k == key::UP {
+        if editing ^ flip { 1 } else { -1 }
+    } else if k == key::DOWN {
+        if editing ^ flip { -1 } else { 1 }
+    } else if k == key::KEY2 {
+        if editing { 1 } else { -1 }
+    } else if k == key::KEY8 {
+        if editing { -1 } else { 1 }
     } else if k == key::KEY4 {
         -1
     } else if k == key::KEY6 {
@@ -219,7 +224,7 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
 }
 
 fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
-    let st = unsafe { &mut *core::ptr::addr_of_mut!(STATE) };
+    let st = unsafe { (*core::ptr::addr_of_mut!(STATE)).assume_init_mut() };
     match op {
         KRX_OP_START => {
             let raw = unsafe {

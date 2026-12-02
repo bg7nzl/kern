@@ -100,7 +100,7 @@ pub const KIND_CHOICE: u8 = 2;
 pub const KIND_ACTION: u8 = 3;
 pub const KIND_HOOK: u8 = 4;
 
-pub const MAX_CAT_HOOKS: usize = 6;
+pub const MAX_CAT_HOOKS: usize = 8;
 
 pub const CH_BL_TIME: u8 = 0;
 pub const CH_SHADING: u8 = 1;
@@ -321,6 +321,9 @@ pub struct SharedState {
     pub arg0: u8,
     pub pin_len: u8,
     pub hook_count: u8,
+    pub all_hook_count: u8,
+    pub hooks_scanned: u8,
+    pub cat_hook_map: [u8; MAX_CAT_HOOKS],
     /// `[0]=Splash, [1]=Roger, [2]=Jingle, [3]=Lang, [4]=Model, [5]=Owner, [6]=Tag, [7]=RadioID`
     pub str_fields: [[u8; 12]; 8],
     pub sheet_title: [u8; 20],
@@ -386,6 +389,9 @@ impl SharedState {
             arg0: 0,
             pin_len: 0,
             hook_count: 0,
+            all_hook_count: 0,
+            hooks_scanned: 0,
+            cat_hook_map: [0; MAX_CAT_HOOKS],
             str_fields: [[0; 12]; 8],
             sheet_title: [0; 20],
             sheet_buf: [0; 140],

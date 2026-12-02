@@ -216,7 +216,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         let y = ROW_START_Y + (idx as i16) * ROW_STEP_Y - sy;
         if idx >= count {
             if y > -ROW_STEP_Y && y < 64 {
-                let h = (idx - count) as usize;
+                let slot = (idx - count) as usize;
+                let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize).min(MAX_CAT_HOOKS - 1);
                 let hook = unsafe { st.hooks.get_unchecked(h) };
                 let is_sel = idx == sel;
                 let flags = u8::from(is_sel) | if is_sel { FLAG_CHEVRON } else { 0 };

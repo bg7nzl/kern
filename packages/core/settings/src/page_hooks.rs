@@ -1,7 +1,7 @@
-//! P1 v2 Block 11 (`PAGE_HOOKS`): Dynamic Inter-App Extension Hook Scanner (`scope::HOOK`).
+//! P1 v2 Block 11 (`PAGE_HOOKS`): One-Time Cached Inter-App Extension Hook Discovery (`scope::HOOK`).
 //!
-//! Discovers any installed `/apps/*.krx` or `/apps/*.mod` package declaring
-//! `[[action]] hook = "settings.<category>"` with zero hardcoded paths.
+//! Scans `/apps` ONCE per Settings session into `st.hooks[0..all_hook_count]`, then filters
+//! per-category in SRAM in O(N) with zero SPI flash I/O on category/submenu transitions.
 #![no_std]
 #![no_main]
 
@@ -27,9 +27,22 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
+    if st.hooks_scanned == 0 {
+        st.all_hook_count = scan_hooks(api, 0, &mut st.hooks) as u8;
+        st.hooks_scanned = 1;
+    }
     let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(8)) };
-    let n = scan_hooks(api, target, &mut st.hooks);
-    st.hook_count = n as u8;
+    let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
+    let mut matched = 0usize;
+    let mut i = 0usize;
+    while i < all {
+        if unsafe { st.hooks.get_unchecked(i) }.hook_id == target {
+            unsafe { *st.cat_hook_map.get_unchecked_mut(matched) = i as u8 };
+            matched += 1;
+        }
+        i += 1;
+    }
+    st.hook_count = matched as u8;
     let total = st.slice_count + st.hook_count;
     scroll_adjust(st, st.sel.min(total.saturating_sub(1)), total, false);
     chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0)
