@@ -168,6 +168,13 @@ pub struct Py25q16Flash {
     backing_path: Option<PathBuf>,
     ephemeral: bool,
     pub dirty: bool,
+    /// Cumulative 4 KB/32 KB/64 KB/chip erase count for wear-leveling tests.
+    pub erases: u64,
+    /// Cumulative bytes programmed via SPI `0x02` for write-amplification tests.
+    pub program_bytes: u64,
+    /// Deterministic power-cut fault injector: drops writes/erases once remaining ops hit `0`.
+    pub power_cut_after_writes: Option<u32>,
+    pub power_cut_triggered: bool,
     wel: bool,
     power_down: bool,
     cs_low: bool,
@@ -222,11 +229,38 @@ impl Py25q16Flash {
             },
             ephemeral,
             dirty: false,
+            erases: 0,
+            program_bytes: 0,
+            power_cut_after_writes: None,
+            power_cut_triggered: false,
             wel: false,
             power_down: false,
             cs_low: false,
             state: FlashSpiState::Idle,
         })
+    }
+
+    /// Arm deterministic battery-pull simulation after `writes_before_cut` byte programs/erases.
+    pub fn arm_power_cut(&mut self, writes_before_cut: u32) {
+        self.power_cut_after_writes = Some(writes_before_cut);
+        self.power_cut_triggered = false;
+    }
+
+    pub fn clear_power_cut(&mut self) {
+        self.power_cut_after_writes = None;
+        self.power_cut_triggered = false;
+    }
+
+    #[inline(always)]
+    fn consume_write_budget(&mut self) -> bool {
+        if let Some(rem) = self.power_cut_after_writes {
+            if rem == 0 {
+                self.power_cut_triggered = true;
+                return false;
+            }
+            self.power_cut_after_writes = Some(rem - 1);
+        }
+        true
     }
 
     pub fn set_cs(&mut self, low: bool) {
@@ -315,35 +349,38 @@ impl Py25q16Flash {
                         0x03 => self.state = FlashSpiState::Reading { addr: next_addr },
                         0x02 => self.state = FlashSpiState::Programming { addr: next_addr },
                         0x20 => {
-                            if self.wel {
+                            if self.wel && self.consume_write_budget() {
                                 let base = (next_addr as usize) & !(SECTOR_SIZE - 1);
                                 if base + SECTOR_SIZE <= self.data.len() {
                                     self.data[base..base + SECTOR_SIZE].fill(0xFF);
                                     self.dirty = true;
+                                    self.erases += 1;
                                 }
                                 self.wel = false;
                             }
                             self.state = FlashSpiState::Idle;
                         }
                         0x52 => {
-                            if self.wel {
+                            if self.wel && self.consume_write_budget() {
                                 let base = (next_addr as usize) & !(32768 - 1);
                                 let end = (base + 32768).min(self.data.len());
                                 if base < end {
                                     self.data[base..end].fill(0xFF);
                                     self.dirty = true;
+                                    self.erases += 1;
                                 }
                                 self.wel = false;
                             }
                             self.state = FlashSpiState::Idle;
                         }
                         0xD8 => {
-                            if self.wel {
+                            if self.wel && self.consume_write_budget() {
                                 let base = (next_addr as usize) & !(65536 - 1);
                                 let end = (base + 65536).min(self.data.len());
                                 if base < end {
                                     self.data[base..end].fill(0xFF);
                                     self.dirty = true;
+                                    self.erases += 1;
                                 }
                                 self.wel = false;
                             }
@@ -363,11 +400,12 @@ impl Py25q16Flash {
                 b
             }
             FlashSpiState::Programming { addr } => {
-                if self.wel {
+                if self.wel && self.consume_write_budget() {
                     let idx = addr as usize;
                     if idx < self.data.len() {
                         self.data[idx] &= tx;
                         self.dirty = true;
+                        self.program_bytes += 1;
                     }
                     // Page program wraps within 256-byte page
                     let next_in_page = (addr & !0xFF) | (addr.wrapping_add(1) & 0xFF);
@@ -395,6 +433,8 @@ impl Py25q16Flash {
 /// BK4829 / BK4819 3-wire serial transceiver model (`CSN`, `SCL`, `SDA`).
 pub struct Bk4829Chip {
     pub regs: [u16; 128],
+    /// Pending hardware interrupt bits latched into `REG_02` on write-0 (per BK4829 silicon).
+    pending_irq: u16,
     csn: bool,
     scl: bool,
     bit_idx: u8,
@@ -407,11 +447,13 @@ pub struct Bk4829Chip {
 impl Bk4829Chip {
     pub fn new() -> Self {
         let mut regs = [0u16; 128];
+        regs[0x00] = 0x4829; // Chip ID
         regs[0x33] = 0x9000; // GPIO output latch default (LEDs off)
         regs[0x67] = 72;     // Quiet noise floor RSSI (~ -124 dBm)
         regs[0x65] = 0x2A18; // High noise/glitch when squelched
         Self {
             regs,
+            pending_irq: 0,
             csn: true,
             scl: true,
             bit_idx: 0,
@@ -456,7 +498,15 @@ impl Bk4829Chip {
                 self.bit_idx += 1;
                 if self.bit_idx == 24 {
                     let reg = (self.cmd_byte & 0x7F) as usize;
-                    self.regs[reg] = self.write_val;
+                    if reg == 0x02 && self.write_val == 0 {
+                        // BK4829 silicon: writing 0 to REG_02 latches pending IRQs for readback
+                        // and clears REG_0C[0] interrupt indicator.
+                        self.regs[0x02] = self.pending_irq;
+                        self.pending_irq = 0;
+                        self.regs[0x0C] &= !0x0001;
+                    } else {
+                        self.regs[reg] = self.write_val;
+                    }
                 }
             }
         }
@@ -482,17 +532,63 @@ impl Bk4829Chip {
         ((hi << 16) | lo) * 10
     }
 
-    pub fn set_rf_signal(&mut self, rssi_dbm: i16, carrier: bool) {
+    /// Physical RF injection: RSSI, carrier/squelch, and CTCSS/DCS subaudible match + IRQ latching.
+    pub fn set_rf_signal_full(
+        &mut self,
+        rssi_dbm: i16,
+        carrier: bool,
+        ctcss_match: bool,
+        dcs_match: bool,
+    ) {
         // BK4829 RSSI register = (dBm + 160) * 2
         let raw = ((rssi_dbm.clamp(-155, -20) + 160) * 2) as u16;
         self.regs[0x67] = raw & 0x01FF;
+        let was_open = (self.regs[0x0C] & (1 << 1)) != 0;
         if carrier {
             self.regs[0x65] = 0x0402;
             self.regs[0x0C] |= 1 << 1;
+            if !was_open {
+                self.raise_irq(1 << 2); // INT_SQUELCH_LOST (squelch opened)
+            }
         } else {
             self.regs[0x65] = 0x2A18;
             self.regs[0x0C] &= !(1 << 1);
+            if was_open {
+                self.raise_irq(1 << 3); // INT_SQUELCH_FOUND (squelch closed)
+            }
         }
+        if ctcss_match {
+            self.regs[0x0C] |= 1 << 10;
+            self.raise_irq(1 << 11);
+        } else {
+            self.regs[0x0C] &= !(1 << 10);
+        }
+        if dcs_match {
+            self.regs[0x0C] |= 1 << 14;
+            self.raise_irq(1 << 13);
+        } else {
+            self.regs[0x0C] &= !(1 << 14);
+        }
+    }
+
+    pub fn raise_irq(&mut self, mask: u16) {
+        self.pending_irq |= mask;
+        self.regs[0x0C] |= 0x0001;
+    }
+
+    /// True when BK4829 PA + TX DSP are powered on (`REG_30` bits 1 & 9).
+    pub fn is_tx_active(&self) -> bool {
+        (self.regs[0x30] & 0x0202) == 0x0202
+    }
+
+    /// True when `REG_50[15]` master TX audio/tone/FSK mute bit is asserted.
+    pub fn is_tx_audio_muted(&self) -> bool {
+        (self.regs[0x50] & 0x8000) != 0
+    }
+
+    /// Decoded Tone1 DDS frequency in Hz from `REG_71` (`val = hz * 10.3244`).
+    pub fn tone1_hz(&self) -> u32 {
+        (((self.regs[0x71] & 0x7FFF) as u64 * 10_000) / 103_244) as u32
     }
 }
 
@@ -611,5 +707,72 @@ impl KeypadMatrix {
             }
         }
         idr
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spi_cmd(f: &mut Py25q16Flash, bytes: &[u8]) {
+        f.set_cs(true);
+        for &b in bytes {
+            f.transfer(b);
+        }
+        f.set_cs(false);
+    }
+
+    fn bk_write(bk: &mut Bk4829Chip, reg: u8, val: u16) {
+        bk.on_pins(false, false, false);
+        let frame = ((reg as u32 & 0x7F) << 16) | (val as u32);
+        for bit in (0..24).rev() {
+            let sda = ((frame >> bit) & 1) != 0;
+            bk.on_pins(false, false, sda);
+            bk.on_pins(false, true, sda);
+        }
+        bk.on_pins(true, true, true);
+    }
+
+    #[test]
+    fn py25q16_power_cut_drops_writes_deterministically_and_counts_wear() {
+        let mut flash = Py25q16Flash::new(None, true, FlashInitMode::BlankNoCalib).unwrap();
+        // Arm power cut after 2 programmed bytes.
+        flash.arm_power_cut(2);
+        spi_cmd(&mut flash, &[0x06]); // WREN
+        spi_cmd(&mut flash, &[0x02, 0x00, 0x00, 0x00, 0xAA, 0xBB, 0xCC, 0xDD]);
+        assert!(flash.power_cut_triggered);
+        assert_eq!(flash.program_bytes, 2);
+        assert_eq!(&flash.data[0..4], &[0xAA, 0xBB, 0xFF, 0xFF]);
+
+        // Clearing power cut restores normal 4 KB sector erase & wear tracking.
+        flash.clear_power_cut();
+        spi_cmd(&mut flash, &[0x06]);
+        spi_cmd(&mut flash, &[0x20, 0x00, 0x00, 0x00]);
+        assert_eq!(flash.erases, 1);
+        assert_eq!(&flash.data[0..4], &[0xFF, 0xFF, 0xFF, 0xFF]);
+    }
+
+    #[test]
+    fn bk4829_models_tx_mute_dds_and_reg02_irq_latch() {
+        let mut bk = Bk4829Chip::new();
+        assert_eq!(bk.regs[0x00], 0x4829);
+
+        // Carrier + CTCSS match raises REG_0C[0] and latches into REG_02 on write-0.
+        bk.set_rf_signal_full(-75, true, true, false);
+        assert_ne!(bk.regs[0x0C] & 0x0001, 0);
+        assert_ne!(bk.regs[0x0C] & (1 << 10), 0);
+        bk_write(&mut bk, 0x02, 0x0000);
+        assert_eq!(bk.regs[0x0C] & 0x0001, 0);
+        assert_ne!(bk.regs[0x02] & (1 << 2), 0);
+
+        // Verify TX active, REG_50[15] mute detection, and REG_71 DDS decode (1750 Hz).
+        bk_write(&mut bk, 0x30, 0xC3FA);
+        assert!(bk.is_tx_active());
+        bk_write(&mut bk, 0x50, 0xBB18);
+        assert!(bk.is_tx_audio_muted());
+        bk_write(&mut bk, 0x50, 0x3B18);
+        assert!(!bk.is_tx_audio_muted());
+        bk_write(&mut bk, 0x71, 18_068); // 1750 * 10.3244
+        assert!((1748..=1752).contains(&bk.tone1_hz()));
     }
 }

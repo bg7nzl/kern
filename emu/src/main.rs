@@ -31,8 +31,13 @@ enum CtlReq {
     ReleaseAll,
     Reset { warm: bool, chord: Option<String>, chord_ms: u64 },
     SetBatteryMv { mv: u16 },
+    SetTemp { deci_c: i16 },
+    SetBrownout { active: bool },
+    SetPowerCut { writes: i32 },
+    SetFlashlight { on: bool },
+    SetPowerKnob { powered: bool, volume_pct: u8 },
     SetUsb { connected: bool, charging: bool },
-    SetRf { rssi_dbm: i16, carrier: bool },
+    SetRf { rssi_dbm: i16, carrier: bool, ctcss: bool, dcs: bool },
     SetTurbo { turbo: bool },
     Peek { addr: u32, len: usize },
     SerialLog,
@@ -135,6 +140,22 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
             "set_battery_mv" => CtlReq::SetBatteryMv {
                 mv: json_i64(trimmed, "mv").unwrap_or(7600).clamp(5800, 8500) as u16,
             },
+            "set_temp" => CtlReq::SetTemp {
+                deci_c: json_i64(trimmed, "deci_c").unwrap_or(250).clamp(-400, 1300) as i16,
+            },
+            "set_brownout" => CtlReq::SetBrownout {
+                active: json_bool(trimmed, "active").unwrap_or(false),
+            },
+            "set_power_cut" => CtlReq::SetPowerCut {
+                writes: json_i64(trimmed, "writes").unwrap_or(-1) as i32,
+            },
+            "set_flashlight" => CtlReq::SetFlashlight {
+                on: json_bool(trimmed, "on").unwrap_or(true),
+            },
+            "set_power_knob" => CtlReq::SetPowerKnob {
+                powered: json_bool(trimmed, "powered").unwrap_or(true),
+                volume_pct: json_i64(trimmed, "volume_pct").unwrap_or(35).clamp(0, 100) as u8,
+            },
             "set_usb" => CtlReq::SetUsb {
                 connected: json_bool(trimmed, "connected").unwrap_or(true),
                 charging: json_bool(trimmed, "charging").unwrap_or(false),
@@ -142,6 +163,8 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
             "set_rf" => CtlReq::SetRf {
                 rssi_dbm: json_i64(trimmed, "rssi_dbm").unwrap_or(-120) as i16,
                 carrier: json_bool(trimmed, "carrier").unwrap_or(false),
+                ctcss: json_bool(trimmed, "ctcss").unwrap_or(false),
+                dcs: json_bool(trimmed, "dcs").unwrap_or(false),
             },
             "set_turbo" => CtlReq::SetTurbo {
                 turbo: json_bool(trimmed, "turbo").unwrap_or(false),
@@ -405,8 +428,11 @@ fn main() {
                     let wall_s = started_wall.elapsed().as_secs_f64().max(0.001);
                     let mips = (cpu.total_insns as f64 / 1_000_000.0) / wall_s;
                     format!(
-                        "{{\"ok\":true,\"powered\":true,\"running\":true,\"boot_mode\":\"{}\",\"turbo\":{},\"pc\":{},\"lr\":{},\"ipsr\":{},\"primask\":{},\"sysclk_hz\":{},\"virtual_ms\":{},\"mips\":{:.1},\"battery_mv\":{},\"usb_vbus\":{},\"charging\":{},\"rssi_dbm\":{},\"carrier\":{},\"backlight\":{},\"flashlight\":{},\"audio_pa\":{},\"led\":\"{}\",\"tuned_hz\":{},\"panel\":{{\"display\":{},\"contrast\":{},\"invert\":{},\"frame_seq\":{}}}}}",
-                        soc.boot_mode_str(),
+                        "{{\"ok\":true,\"powered\":{},\"running\":{},\"volume_pct\":{},\"boot_mode\":\"{}\",\"turbo\":{},\"pc\":{},\"lr\":{},\"ipsr\":{},\"primask\":{},\"sysclk_hz\":{},\"virtual_ms\":{},\"mips\":{:.1},\"battery_mv\":{},\"mcu_temp_deci_c\":{},\"usb_vbus\":{},\"charging\":{},\"rssi_dbm\":{},\"carrier\":{},\"tx_active\":{},\"tx_audio_muted\":{},\"tone1_hz\":{},\"backlight\":{},\"flashlight\":{},\"audio_pa\":{},\"led\":\"{}\",\"tuned_hz\":{},\"stack_peak_used\":{},\"hardfault_count\":{},\"flash_erases\":{},\"flash_program_bytes\":{},\"power_cut_triggered\":{},\"panel\":{{\"display\":{},\"contrast\":{},\"invert\":{},\"frame_seq\":{}}}}}",
+                        soc.powered,
+                        soc.powered,
+                        soc.volume_pct,
+                        if soc.powered { soc.boot_mode_str() } else { "powered_off" },
                         turbo,
                         cpu.pc,
                         cpu.lr,
@@ -416,15 +442,24 @@ fn main() {
                         soc.virtual_us / 1000,
                         mips,
                         soc.battery_mv,
+                        soc.mcu_temp_deci_c,
                         soc.usb_vbus,
                         soc.charging,
                         soc.rssi_dbm,
                         soc.carrier,
+                        soc.bk4829.is_tx_active(),
+                        soc.bk4829.is_tx_audio_muted(),
+                        soc.bk4829.tone1_hz(),
                         soc.backlight_on(),
                         soc.flashlight_on(),
                         soc.audio_pa_on(),
                         soc.bk4829.status_led(),
                         soc.bk4829.tuned_freq_hz(),
+                        cpu.stack_peak_used(),
+                        cpu.hardfault_count,
+                        soc.spiflash.erases,
+                        soc.spiflash.program_bytes,
+                        soc.spiflash.power_cut_triggered,
                         soc.lcd.display_on,
                         soc.lcd.contrast,
                         soc.lcd.inverted,
@@ -497,14 +532,54 @@ fn main() {
                     soc.set_battery_mv(mv);
                     "{\"ok\":true}".to_string()
                 }
+                CtlReq::SetTemp { deci_c } => {
+                    soc.set_temp_deci_c(deci_c);
+                    format!("{{\"ok\":true,\"mcu_temp_deci_c\":{}}}", soc.mcu_temp_deci_c)
+                }
+                CtlReq::SetBrownout { active } => {
+                    soc.inject_vdd_brownout(active);
+                    format!("{{\"ok\":true,\"brownout\":{active}}}")
+                }
+                CtlReq::SetPowerCut { writes } => {
+                    if writes < 0 {
+                        soc.spiflash.clear_power_cut();
+                    } else {
+                        soc.spiflash.arm_power_cut(writes as u32);
+                    }
+                    format!("{{\"ok\":true,\"armed\":{}}}", writes >= 0)
+                }
+                CtlReq::SetFlashlight { on } => {
+                    soc.set_flashlight_pin(on);
+                    format!("{{\"ok\":true,\"flashlight\":{}}}", soc.flashlight_on())
+                }
+                CtlReq::SetPowerKnob { powered, volume_pct } => {
+                    let cold_boot = soc.set_power_knob(powered, volume_pct);
+                    if !powered {
+                        serial_client = None;
+                    } else if cold_boot {
+                        soc.sram.fill(0);
+                        soc.rtc_bkp = [0; 32];
+                        soc.rtc_bkp[1] = 1 << 5;
+                        soc.rcc_csr = 1 << 27;
+                        soc.lcd.reset();
+                        soc.evaluate_boot_mode();
+                        cpu.reset(&mut soc);
+                    }
+                    format!(
+                        "{{\"ok\":true,\"powered\":{},\"volume_pct\":{},\"boot_mode\":\"{}\"}}",
+                        soc.powered,
+                        soc.volume_pct,
+                        if soc.powered { soc.boot_mode_str() } else { "powered_off" }
+                    )
+                }
                 CtlReq::SetUsb { connected, charging } => {
                     soc.set_usb_state(connected, charging);
                     "{\"ok\":true}".to_string()
                 }
-                CtlReq::SetRf { rssi_dbm, carrier } => {
+                CtlReq::SetRf { rssi_dbm, carrier, ctcss, dcs } => {
                     soc.rssi_dbm = rssi_dbm;
                     soc.carrier = carrier;
-                    soc.bk4829.set_rf_signal(rssi_dbm, carrier);
+                    soc.bk4829.set_rf_signal_full(rssi_dbm, carrier, ctcss, dcs);
                     "{\"ok\":true}".to_string()
                 }
                 CtlReq::SetTurbo { turbo: t } => {
@@ -537,6 +612,12 @@ fn main() {
 
         if !running {
             break;
+        }
+
+        if !soc.powered {
+            thread::sleep(Duration::from_millis(4));
+            last_pace_wall = Instant::now();
+            continue;
         }
 
         // 3. Execute CPU slice (~0.25 ms bursts when RigWire client connected so UART frame timers stay real-time)

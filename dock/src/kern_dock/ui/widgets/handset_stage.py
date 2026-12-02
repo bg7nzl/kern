@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -15,6 +16,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from ...device.keys import KEY_BINDINGS, keyval_label
+from ...device.knobs import KnobEvent, PowerPotentiometer, RotaryEncoderKnob
 from ...render.handset.catalog import compute_handset_geometry
 from ...render.handset.parts import draw_pango_text
 from ...render.handset.renderer import HandsetRenderer
@@ -99,6 +101,11 @@ class HandsetStage(Gtk.Box):
         self.set_vexpand(True)
 
         self.renderer = HandsetRenderer()
+        self.power_knob = PowerPotentiometer(powered=True, volume=runtime.audio.volume)
+        self.encoder_knob = RotaryEncoderKnob(mode="tune")
+        self._knob_drag_active: bool = False
+        self._knob_drag_last_xy: tuple[float, float] = (0.0, 0.0)
+        self._knob_last_sync: float = 0.0
         self.pressed_keys: set[str] = set()
         self.long_pressing: set[str] = set()
         self._hovered_key: str | None = None
@@ -124,12 +131,21 @@ class HandsetStage(Gtk.Box):
         self.area.set_draw_func(self._draw)
 
         g_l = Gtk.GestureClick(button=1)
-        g_l.set_exclusive(True)
         g_l.connect("pressed", self._on_press)
         g_l.connect("released", lambda *_a: self.release_pointer_keys())
         g_l.connect("unpaired-release", lambda *_a: self.release_pointer_keys())
         g_l.connect("cancel", lambda *_a: self.release_pointer_keys())
         self.area.add_controller(g_l)
+
+        g_drag = Gtk.GestureDrag(button=1)
+        g_drag.connect("drag-begin", self._on_knob_drag_begin)
+        g_drag.connect("drag-update", self._on_knob_drag_update)
+        g_drag.connect("drag-end", self._on_knob_drag_end)
+        self.area.add_controller(g_drag)
+
+        g_scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
+        g_scroll.connect("scroll", self._on_knob_scroll)
+        self.area.add_controller(g_scroll)
 
         g_r = Gtk.GestureClick(button=3)
         g_r.connect("pressed", self._on_right_click)
@@ -220,6 +236,11 @@ class HandsetStage(Gtk.Box):
 
     def _run_quick(self, action: str) -> None:
         lk = self.runtime.link
+        if action == "torch" and lk.connected and lk.link_mode == "stock_bl" and lk.emu_ctl_port:
+            lk.set_flashlight(not lk.torch_on)
+            self.refresh_state()
+            self.area.queue_draw()
+            return
         if not lk.connected or lk.link_mode != "rigwire":
             self._on_toast("Connect a RigWire radio first")
             return
@@ -287,15 +308,22 @@ class HandsetStage(Gtk.Box):
 
     def refresh_state(self) -> None:
         lk = self.runtime.link
+        if lk.connected and not self._knob_drag_active:
+            self.power_knob.sync_external(
+                powered=(lk.link_mode != "powered_off" and lk.powered),
+                volume_pct=lk.volume_pct if lk.emu_ctl_port else None,
+            )
         online = lk.connected and lk.link_mode == "rigwire"
+        emu_bl = lk.connected and lk.link_mode == "stock_bl" and bool(lk.emu_ctl_port)
         for key, active in (
             ("torch", lk.torch_on),
             ("lock", lk.keypad_locked),
             ("headless", lk.headless),
         ):
             btn = self._quick_btns[key]
-            btn.set_sensitive(online)
-            pressed = bool(active and online)
+            can_use = online or (key == "torch" and emu_bl)
+            btn.set_sensitive(can_use)
+            pressed = bool(active and can_use)
             btn.update_state([Gtk.AccessibleState.PRESSED], [1 if pressed else 0])
             if pressed:
                 btn.add_css_class("active-toggle")
@@ -362,7 +390,7 @@ class HandsetStage(Gtk.Box):
     def current_display_state(self) -> tuple[bytes, frozenset[str], str, bool]:
         """Live radio state (never recorded clip frames; those render in the Capture preview)."""
         lk = self.runtime.link
-        if not lk.connected:
+        if not lk.connected or lk.link_mode == "powered_off":
             return bytes(1024), frozenset(self.pressed_keys), "off", False
         if self.runtime.flashing_active or lk.link_mode == "stock_bl":
             return bytes(1024), frozenset(self.pressed_keys), "off", lk.torch_on
@@ -433,7 +461,11 @@ class HandsetStage(Gtk.Box):
         cr.scale(scale, scale)
         _fb, _pr, led, torch = self.current_display_state()
         lk = self.runtime.link
-        lcd_off = (not lk.connected) or self.runtime.flashing_active or (lk.link_mode == "stock_bl")
+        lcd_off = (
+            (not lk.connected)
+            or self.runtime.flashing_active
+            or lk.link_mode in ("stock_bl", "powered_off")
+        )
         eff_st = dataclasses.replace(self.runtime.lcd_st, backlight=0) if lcd_off else self.runtime.lcd_st
         self.renderer.paint(
             cr,
@@ -444,6 +476,11 @@ class HandsetStage(Gtk.Box):
             hover_anim=self._hover_anim,
             led_state=led,
             torch_on=torch,
+            knob_angle_deg=self.power_knob.angle_deg,
+            knob_powered=self.power_knob.powered,
+            knob_volume_pct=self.power_knob.volume_pct,
+            knob_dragging=self._knob_drag_active,
+            knob_strain=self.power_knob.detent_strain,
         )
         if self.alt_hints:
             self._draw_key_hints(cr)
@@ -457,10 +494,29 @@ class HandsetStage(Gtk.Box):
             cr.stroke()
         cr.restore()
 
+    _K10_KEY_TIPS: dict[str, tuple[str, str]] = {
+        "_knob_vol": (
+            "Power / Volume Potentiometer",
+            "Drag or scroll to rotate · Detent click switches emulator power ON/OFF & regulates audio gain",
+        ),
+        "side3": ("APRS / Side Key 3", "Customizable UV-K10 Pro side key · F8"),
+        "ab": ("A/B Switch", "Switch active VFO channel · F9"),
+        "vm": ("VFO / MR", "Toggle frequency / memory mode · F10"),
+        "band": ("Band Switch", "Cycle frequency bands · F11"),
+    }
+
     def _on_query_tooltip(self, _widget: Gtk.Widget, x: int, y: int, _kb: bool, tooltip: Gtk.Tooltip) -> bool:
-        """Native GTK4 tooltip for PCB/bench hardware components (GNOME HIG compliant)."""
-        if self._hit_test(float(x), float(y)) is not None:
-            return False
+        """Native GTK4 tooltip for PCB/bench hardware components & K10 Pro extra keys (GNOME HIG)."""
+        kn = self._hit_test(float(x), float(y))
+        if kn is not None:
+            tip = self._K10_KEY_TIPS.get(kn)
+            if tip is None:
+                return False
+            tooltip.set_markup(
+                f"<b>{GLib.markup_escape_text(tip[0])}</b>\n"
+                f"<small>{GLib.markup_escape_text(tip[1])}</small>"
+            )
+            return True
         probe = self._hit_test_probe(float(x), float(y))
         if probe is None:
             return False
@@ -523,7 +579,74 @@ class HandsetStage(Gtk.Box):
     def _set_hovered(self, kn: str | None) -> None:
         if kn != self._hovered_key:
             self._hovered_key = kn
+            if not self._knob_drag_active:
+                self.area.set_cursor_from_name("grab" if kn == "_knob_vol" else None)
             self.ensure_anim_loop()
+
+    def _on_knob_drag_begin(self, gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
+        if self._hit_test(start_x, start_y) != "_knob_vol":
+            gesture.set_state(Gtk.EventSequenceState.DENIED)
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self._knob_drag_active = True
+        self._knob_drag_last_xy = (0.0, 0.0)
+        self.power_knob.begin_drag()
+        self.area.set_cursor_from_name("grabbing")
+        self.area.queue_draw()
+
+    def _on_knob_drag_update(self, _gesture: Gtk.GestureDrag, off_x: float, off_y: float) -> None:
+        if not self._knob_drag_active:
+            return
+        lx, ly = self._knob_drag_last_xy
+        dx = off_x - lx
+        dy = off_y - ly
+        self._knob_drag_last_xy = (off_x, off_y)
+        # Dragging right or up turns clockwise (ON / louder); left or down turns counter-clockwise (quieter / OFF)
+        delta_cw = (dx * 0.85) - (dy * 1.10)
+        ev = self.power_knob.drag_delta(delta_cw)
+        self._apply_knob_event(ev)
+
+    def _on_knob_drag_end(self, _gesture: Gtk.GestureDrag, _off_x: float, _off_y: float) -> None:
+        if not self._knob_drag_active:
+            return
+        self._knob_drag_active = False
+        self.power_knob.end_drag()
+        self.area.set_cursor_from_name("grab" if self._hovered_key == "_knob_vol" else None)
+        self.area.queue_draw()
+
+    def _on_knob_scroll(self, _ctrl: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
+        if self._hovered_key != "_knob_vol" or abs(dy) < 1e-4:
+            return False
+        ev = self.power_knob.scroll_step(-dy)
+        self._apply_knob_event(ev)
+        return True
+
+    def _apply_knob_event(self, ev: KnobEvent) -> None:
+        if not (ev.clicked_on or ev.clicked_off or ev.volume_changed or ev.strained):
+            return
+        lk = self.runtime.link
+        aud = self.runtime.audio
+        if ev.clicked_on:
+            aud.play_detent_click(on=True)
+            aud.set_volume(self.power_knob.audio_gain)
+            if lk.connected:
+                lk.set_power_knob(True, self.power_knob.volume_pct)
+            self._knob_last_sync = time.monotonic()
+            self._on_toast(f"Power ON · Vol {self.power_knob.volume_pct}%")
+        elif ev.clicked_off:
+            aud.play_detent_click(on=False)
+            aud.set_volume(0.0)
+            if lk.connected:
+                lk.set_power_knob(False, 0)
+            self._knob_last_sync = time.monotonic()
+            self._on_toast("Power OFF")
+        elif ev.volume_changed:
+            aud.set_volume(self.power_knob.audio_gain)
+            now = time.monotonic()
+            if lk.connected and (now - self._knob_last_sync) >= 0.05:
+                self._knob_last_sync = now
+                lk.set_power_knob(self.power_knob.powered, self.power_knob.volume_pct)
+        self.area.queue_draw()
 
     def _set_hovered_probe(self, probe: tuple[str, str, str, tuple[float, float, float, float]] | None) -> None:
         if probe != self._hovered_probe:
@@ -533,6 +656,8 @@ class HandsetStage(Gtk.Box):
 
     def _on_press(self, _g: Any, _n: int, x: float, y: float) -> None:
         kn = self._hit_test(x, y)
+        if kn == "_knob_vol":
+            return
         if kn == "_torch":
             self._run_quick("torch")
             return
@@ -547,7 +672,7 @@ class HandsetStage(Gtk.Box):
 
     def _on_right_click(self, _g: Any, _n: int, x: float, y: float) -> None:
         kn = self._hit_test(x, y)
-        if kn and kn != "_torch":
+        if kn and kn not in ("_torch", "_knob_vol"):
             self.long_click_key(kn)
 
     def release_pointer_keys(self) -> None:
@@ -575,7 +700,12 @@ class HandsetStage(Gtk.Box):
         if self.on_rec_event:
             self.on_rec_event()
         self.ensure_anim_loop()
-        if not lk.connected or lk.link_mode != "rigwire":
+        if not lk.connected:
+            return
+        if lk.link_mode in ("stock_bl", "powered_off") and lk.emu_ctl_port:
+            lk.send_key(kname, "hold")
+            return
+        if lk.link_mode != "rigwire":
             return
         try:
             lk.send_key(kname, "press")
@@ -606,12 +736,19 @@ class HandsetStage(Gtk.Box):
             self.on_rec_event()
         self.ensure_anim_loop()
         lk = self.runtime.link
-        if was and lk.connected and lk.link_mode == "rigwire":
+        if was and lk.connected and (
+            lk.link_mode == "rigwire" or (lk.link_mode in ("stock_bl", "powered_off") and lk.emu_ctl_port)
+        ):
             lk.send_key(kname, "release")
 
     def long_click_key(self, kname: str) -> None:
         lk = self.runtime.link
-        if not lk.connected or lk.link_mode != "rigwire":
+        if not lk.connected:
+            return
+        if lk.link_mode in ("stock_bl", "powered_off") and lk.emu_ctl_port:
+            lk.send_key(kname, "hold")
+            return
+        if lk.link_mode != "rigwire":
             return
         if kname == "ptt":
             try:

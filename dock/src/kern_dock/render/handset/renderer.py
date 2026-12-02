@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Any
 
@@ -18,6 +19,7 @@ from .parts import (
     draw_k5_side_shroud,
     draw_k10_keycap,
     draw_k10_logo_led,
+    draw_k10_quick_key,
     draw_pango_text,
     draw_phillips_screw,
     draw_quansheng_logo,
@@ -38,6 +40,7 @@ class HandsetRenderer:
         self._body_bx: float = 30.0
         self._lcd_rect: tuple[int, int, int, int] = (0, 0, 100, 60)
         self._torch_anchor: tuple[float, float, bool] = (180.0, 60.0, False)
+        self._knob_anchor: tuple[float, float, float, float] | None = None
         self._led_anchor: tuple[float, float, float, float, bool] = (96.0, 50.0, 22.0, 10.5, True)
         # (key_name, x, y, w, h, primary, sub1, sub2, radius, is_nav, homing, style)
         self._key_specs: list[tuple[str, float, float, float, float, str, str, str, float, bool, bool, str]] = []
@@ -53,7 +56,7 @@ class HandsetRenderer:
 
         spec = radio_model(model)
         self._spec = spec
-        key = (spec.id, lcd_st.palette, lcd_st.backlight, lcd_st.backlight_glow)
+        key = (spec.id, lcd_st.palette, lcd_st.backlight, lcd_st.backlight_glow, lcd_st.backlight_rgb)
         if key == self._chassis_key and self._chassis_surf is not None and self._back_surf is not None:
             return
         self._chassis_key = key
@@ -66,6 +69,7 @@ class HandsetRenderer:
         self.probe_zones.clear()
         self._key_specs.clear()
         self._side_specs.clear()
+        self._knob_anchor = None
 
         if spec.chassis == "k5v3":
             self._build_k5v3(back_cr, cr, W, H, lcd_st, spec)
@@ -156,6 +160,7 @@ class HandsetRenderer:
         self.hitboxes["_torch"] = (tx - 19, by - 16, 38, 20)
 
         kx = bx + bw - 56.0
+        self.register_volume_knob(kx, by - 38.0, 60.0, 40.0)
         pat_k = cairo.LinearGradient(kx - 31, 0, kx + 31, 0)
         pat_k.add_color_stop_rgb(0.0, 0.06, 0.07, 0.08)
         pat_k.add_color_stop_rgb(0.28, 0.29, 0.31, 0.34)
@@ -183,17 +188,20 @@ class HandsetRenderer:
             round_rect(cr, kx - 1.5, by - 36, 3.0, 14, 1.2)
             cr.fill()
 
-        # Main black polymer body
+        # Main black polymer body (7-stop cylindrical lighting + subtle brow/chin bevels)
         br, bg_t, bb = spec.body_tone
         round_rect(cr, bx, by, bw, bh, 15)
         pat_sh = cairo.LinearGradient(bx, by, bx + bw, by)
-        pat_sh.add_color_stop_rgb(0.0, br * 2.1, bg_t * 2.1, bb * 2.1)
-        pat_sh.add_color_stop_rgb(0.06, br, bg_t, bb)
-        pat_sh.add_color_stop_rgb(0.94, br, bg_t, bb)
-        pat_sh.add_color_stop_rgb(1.0, br * 2.2, bg_t * 2.2, bb * 2.2)
+        pat_sh.add_color_stop_rgb(0.00, clamp1(br * 1.4), clamp1(bg_t * 1.4), clamp1(bb * 1.4))
+        pat_sh.add_color_stop_rgb(0.05, clamp1(br * 2.5), clamp1(bg_t * 2.5), clamp1(bb * 2.5))
+        pat_sh.add_color_stop_rgb(0.14, br * 1.15, bg_t * 1.15, bb * 1.15)
+        pat_sh.add_color_stop_rgb(0.50, br * 0.92, bg_t * 0.92, bb * 0.92)
+        pat_sh.add_color_stop_rgb(0.86, br * 1.15, bg_t * 1.15, bb * 1.15)
+        pat_sh.add_color_stop_rgb(0.95, clamp1(br * 2.3), clamp1(bg_t * 2.3), clamp1(bb * 2.3))
+        pat_sh.add_color_stop_rgb(1.00, clamp1(br * 1.2), clamp1(bg_t * 1.2), clamp1(bb * 1.2))
         cr.set_source(pat_sh)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
         cr.set_line_width(1.0)
         cr.stroke()
 
@@ -307,37 +315,42 @@ class HandsetRenderer:
         cr.stroke()
         draw_quansheng_logo(cr, np_x + np_w * 0.5, np_y + np_h * 0.53, scale=0.98)
 
-        # Wide 1.44" LCD recessed deep inside broad chamfered bevel walls (`K1_VIEW_D_FRONT.png`)
+        # Wide 1.41:1 ST7565 LCD recessed deep inside broad chamfered cast-alloy bevel walls (`K1_VIEW_E_FRONT_BACK.png`)
         lz_w = int((fx_r - fx_l) - 28)
-        lz_h = int(round(lz_w / 1.46))
+        lz_h = int(round(lz_w / 1.38))
         lz_x = int(fx_l + ((fx_r - fx_l) - lz_w) * 0.5)
-        lz_y = int(fy_t + 48)
+        lz_y = int(fy_t + 44)
 
         # Broad 45-degree sloped metallic chamfer wall framing the screen
-        round_rect(cr, lz_x - 7, lz_y - 7, lz_w + 14, lz_h + 14, 12)
-        pat_ch = cairo.LinearGradient(lz_x, lz_y - 7, lz_x, lz_y + lz_h + 7)
-        pat_ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.50)
-        pat_ch.add_color_stop_rgba(0.5, 0.0, 0.0, 0.0, 0.12)
-        pat_ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.96, 0.24)
+        round_rect(cr, lz_x - 8, lz_y - 8, lz_w + 16, lz_h + 16, 13)
+        pat_ch = cairo.LinearGradient(lz_x, lz_y - 8, lz_x, lz_y + lz_h + 8)
+        pat_ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.56)
+        pat_ch.add_color_stop_rgba(0.48, 0.0, 0.0, 0.0, 0.14)
+        pat_ch.add_color_stop_rgba(0.88, 1.0, 0.99, 0.95, 0.24)
+        pat_ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.95, 0.38)
         cr.set_source(pat_ch)
         cr.fill()
 
         round_rect(cr, lz_x, lz_y, lz_w, lz_h, 8)
-        cr.set_source_rgb(0.05, 0.055, 0.065)
+        pat_kl = cairo.LinearGradient(lz_x, lz_y, lz_x + lz_w * 0.6, lz_y + lz_h)
+        pat_kl.add_color_stop_rgb(0.0, 0.09, 0.095, 0.11)
+        pat_kl.add_color_stop_rgb(0.4, 0.04, 0.045, 0.055)
+        pat_kl.add_color_stop_rgb(1.0, 0.025, 0.028, 0.035)
+        cr.set_source(pat_kl)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 0.99, 0.96, 0.16)
-        cr.set_line_width(0.9)
+        cr.set_source_rgba(1.0, 0.99, 0.96, 0.18)
+        cr.set_line_width(0.95)
         cr.stroke()
         if lcd_st.backlight_glow and lcd_st.backlight > 0:
             bg_c, _, _, _ = _lcd_colors_norm(lcd_st)
-            cr.set_source_rgba(bg_c[0], bg_c[1], bg_c[2], 0.14)
+            cr.set_source_rgba(bg_c[0], bg_c[1], bg_c[2], 0.16)
             round_rect(cr, lz_x + 4, lz_y + 4, lz_w - 8, lz_h - 8, 5)
             cr.set_line_width(2.2)
             cr.stroke()
         self._lcd_rect = (lz_x + 6, lz_y + 6, lz_w - 12, lz_h - 12)
 
-        # Stepped mid-bar ("UHF/VHF Transceiver") + single recessed pill mic port (`K1_VIEW_E_FRONT_BACK.png`)
-        bar_y = lz_y + lz_h + 9.0
+        # Stepped mid-bar ("UHF/VHF Transceiver") + recessed pill mic slot (`K1_VIEW_E_FRONT_BACK.png`)
+        bar_y = lz_y + lz_h + 7.0
         base_r, base_g, base_b = spec.armor_stops[1][1]
         pat_bar = cairo.LinearGradient(fx_l, bar_y, fx_l, bar_y + 18.0)
         pat_bar.add_color_stop_rgb(0.0, clamp1(base_r * 1.15), clamp1(base_g * 1.15), clamp1(base_b * 1.15))
@@ -441,22 +454,40 @@ class HandsetRenderer:
         self.hitboxes["_torch"] = (tx - 18, by - 16, 36, 20)
 
         kx = bx + bw - 62.0
+        self.register_volume_knob(kx, by - 34.0, 62.0, 38.0)
+        # Sculpted fluted black barrel + beveled safety-orange V-notch cap (`05.png` studio detail)
         pat_kb = cairo.LinearGradient(kx - 32, 0, kx + 32, 0)
-        pat_kb.add_color_stop_rgb(0.0, 0.06, 0.07, 0.08)
-        pat_kb.add_color_stop_rgb(0.32, 0.25, 0.26, 0.28)
-        pat_kb.add_color_stop_rgb(1.0, 0.06, 0.07, 0.08)
+        pat_kb.add_color_stop_rgb(0.00, 0.05, 0.055, 0.065)
+        pat_kb.add_color_stop_rgb(0.28, 0.27, 0.285, 0.31)
+        pat_kb.add_color_stop_rgb(0.62, 0.14, 0.15, 0.17)
+        pat_kb.add_color_stop_rgb(1.00, 0.04, 0.045, 0.055)
         cr.set_source(pat_kb)
         round_rect(cr, kx - 31, by - 32, 62, 36, 6)
-        cr.fill()
+        cr.fill_preserve()
+        cr.save()
+        cr.clip_preserve()
+        for dx_f in (-21.0, -13.0, -5.0, 5.0, 13.0, 21.0):
+            round_rect(cr, kx + dx_f - 1.8, by - 29.0, 3.6, 26.0, 1.4)
+            cr.set_source_rgba(0.015, 0.018, 0.024, 0.65)
+            cr.fill()
+        cr.restore()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+        cr.set_line_width(0.8)
+        cr.stroke()
 
         ar, ag, ab = spec.accent
         pat_o = cairo.LinearGradient(kx - 30, by - 44, kx + 30, by - 22)
-        pat_o.add_color_stop_rgb(0.0, ar * 0.90, ag * 0.68, ab * 0.50)
-        pat_o.add_color_stop_rgb(0.42, min(1.0, ar * 1.04), min(1.0, ag * 1.15), min(1.0, ab * 1.45))
-        pat_o.add_color_stop_rgb(1.0, ar * 0.80, ag * 0.52, ab * 0.25)
+        pat_o.add_color_stop_rgb(0.00, ar * 0.78, ag * 0.60, ab * 0.42)
+        pat_o.add_color_stop_rgb(0.32, clamp1(ar * 1.08), clamp1(ag * 1.18), clamp1(ab * 1.45))
+        pat_o.add_color_stop_rgb(0.70, ar * 0.94, ag * 0.86, ab * 0.78)
+        pat_o.add_color_stop_rgb(1.00, ar * 0.66, ag * 0.46, ab * 0.24)
         cr.set_source(pat_o)
-        round_rect(cr, kx - 30, by - 44, 60, 13, 5)
-        cr.fill()
+        round_rect(cr, kx - 30, by - 44, 60, 13.5, 5.2)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 0.96, 0.88, 0.30)
+        cr.set_line_width(0.75)
+        cr.stroke()
+        cr.set_source(pat_o)
         cr.new_path()
         cr.move_to(kx - 8.0, by - 33)
         cr.line_to(kx + 8.0, by - 33)
@@ -507,18 +538,24 @@ class HandsetRenderer:
         cr.close_path()
         pat_b = cairo.LinearGradient(bx, by, bx + bw, by)
         if is_bright_body:
-            pat_b.add_color_stop_rgb(0.0, clamp1(br * 1.08), clamp1(bg_t * 1.15), clamp1(bb * 1.30))
-            pat_b.add_color_stop_rgb(0.10, br, bg_t, bb)
-            pat_b.add_color_stop_rgb(0.90, br * 0.92, bg_t * 0.90, bb * 0.88)
-            pat_b.add_color_stop_rgb(1.0, clamp1(br * 0.82), clamp1(bg_t * 0.78), clamp1(bb * 0.72))
+            pat_b.add_color_stop_rgb(0.00, clamp1(br * 0.82), clamp1(bg_t * 0.78), clamp1(bb * 0.74))
+            pat_b.add_color_stop_rgb(0.05, clamp1(br * 1.08), clamp1(bg_t * 1.22), clamp1(bb * 1.40))
+            pat_b.add_color_stop_rgb(0.14, br, bg_t, bb)
+            pat_b.add_color_stop_rgb(0.50, br * 0.94, bg_t * 0.92, bb * 0.90)
+            pat_b.add_color_stop_rgb(0.86, br * 0.96, bg_t * 0.94, bb * 0.92)
+            pat_b.add_color_stop_rgb(0.95, clamp1(br * 1.05), clamp1(bg_t * 1.15), clamp1(bb * 1.30))
+            pat_b.add_color_stop_rgb(1.00, clamp1(br * 0.74), clamp1(bg_t * 0.68), clamp1(bb * 0.62))
         else:
-            pat_b.add_color_stop_rgb(0.0, clamp1(br * 1.9), clamp1(bg_t * 1.9), clamp1(bb * 1.9))
-            pat_b.add_color_stop_rgb(0.08, br, bg_t, bb)
-            pat_b.add_color_stop_rgb(0.92, br * 0.96, bg_t * 0.96, bb * 0.96)
-            pat_b.add_color_stop_rgb(1.0, clamp1(br * 1.85), clamp1(bg_t * 1.85), clamp1(bb * 1.85))
+            pat_b.add_color_stop_rgb(0.00, clamp1(br * 1.25), clamp1(bg_t * 1.25), clamp1(bb * 1.25))
+            pat_b.add_color_stop_rgb(0.05, clamp1(br * 2.35), clamp1(bg_t * 2.35), clamp1(bb * 2.35))
+            pat_b.add_color_stop_rgb(0.14, br * 1.08, bg_t * 1.08, bb * 1.08)
+            pat_b.add_color_stop_rgb(0.50, br * 0.90, bg_t * 0.90, bb * 0.90)
+            pat_b.add_color_stop_rgb(0.86, br * 1.05, bg_t * 1.05, bb * 1.05)
+            pat_b.add_color_stop_rgb(0.95, clamp1(br * 2.20), clamp1(bg_t * 2.20), clamp1(bb * 2.20))
+            pat_b.add_color_stop_rgb(1.00, clamp1(br * 1.15), clamp1(bg_t * 1.15), clamp1(bb * 1.15))
         cr.set_source(pat_b)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.14 if is_bright_body else 0.10)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.18 if is_bright_body else 0.12)
         cr.set_line_width(1.0)
         cr.stroke()
 
@@ -558,14 +595,22 @@ class HandsetRenderer:
         cr.stroke()
 
         lz_w = int(uw - 80)
-        lz_h = int(round(lz_w / 1.46))
+        lz_h = int(round(lz_w / 1.43))
         lz_x = int(ux + (uw - lz_w) * 0.5)
-        lz_y = int(uy + 34)
-        round_rect(cr, lz_x - 4, lz_y - 4, lz_w + 8, lz_h + 8, 10)
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.30)
+        lz_y = int(uy + 32)
+        round_rect(cr, lz_x - 5.5, lz_y - 5.5, lz_w + 11.0, lz_h + 11.0, 11.5)
+        pat_k5ch = cairo.LinearGradient(lz_x, lz_y - 5.5, lz_x, lz_y + lz_h + 5.5)
+        pat_k5ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.46)
+        pat_k5ch.add_color_stop_rgba(0.6, 0.0, 0.0, 0.0, 0.10)
+        pat_k5ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.96, 0.34)
+        cr.set_source(pat_k5ch)
         cr.fill()
         round_rect(cr, lz_x, lz_y, lz_w, lz_h, 8)
-        cr.set_source_rgb(0.055, 0.06, 0.07)
+        pat_k5l = cairo.LinearGradient(lz_x, lz_y, lz_x + lz_w * 0.6, lz_y + lz_h)
+        pat_k5l.add_color_stop_rgb(0.0, 0.09, 0.095, 0.11)
+        pat_k5l.add_color_stop_rgb(0.45, 0.04, 0.045, 0.055)
+        pat_k5l.add_color_stop_rgb(1.0, 0.025, 0.028, 0.035)
+        cr.set_source(pat_k5l)
         cr.fill_preserve()
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
         cr.set_line_width(0.95)
@@ -1612,6 +1657,10 @@ class HandsetRenderer:
             ]
         )
 
+    def register_volume_knob(self, cx: float, top_y: float, width: float, height: float) -> None:
+        self._knob_anchor = (cx, top_y, width, height)
+        self.hitboxes["_knob_vol"] = (cx - width * 0.5, top_y, width, height)
+
     # =========================================================================
     # Paint Pass (Cached back + animated side keys + cached chassis + dynamic LED/torch/LCD/active keys)
     # =========================================================================
@@ -1626,6 +1675,11 @@ class HandsetRenderer:
         hover_anim: dict[str, float],
         led_state: str = "off",
         torch_on: bool = False,
+        knob_angle_deg: float = -20.0,
+        knob_powered: bool = True,
+        knob_volume_pct: int = 35,
+        knob_dragging: bool = False,
+        knob_strain: float = 0.0,
     ) -> None:
         import cairo
 
@@ -1642,14 +1696,21 @@ class HandsetRenderer:
         for kn, sx, sy, sw, sh, is_ptt, dots in self._side_specs:
             p = clamp1(press_anim.get(kn, 0.0))
             hv = clamp1(hover_anim.get(kn, 0.0))
-            dx = 3.2 * p
-            round_rect(cr, sx + dx - 1.4, sy + 2.2, sw, sh, 8 if is_ptt else 6)
+            dx = (2.4 if kn == "side3" else 3.2) * p
+            rad_s = 8 if is_ptt else (3.6 if kn == "side3" else 6)
+            round_rect(cr, sx + dx - 1.4, sy + 2.2, sw, sh, rad_s)
             cr.set_source_rgba(0.0, 0.0, 0.0, 0.52 * (1.0 - 0.5 * p))
             cr.fill()
 
-            round_rect(cr, sx + dx, sy, sw, sh, 8 if is_ptt else 6)
+            round_rect(cr, sx + dx, sy, sw, sh, rad_s)
             pat_s = cairo.LinearGradient(sx + dx, sy, sx + dx + sw, sy)
-            if is_ptt:
+            if kn == "side3":
+                # Signature UV-K10 Pro vivid sky-cyan APRS / SK3 lower side button
+                lift = 0.08 * hv - 0.08 * p
+                pat_s.add_color_stop_rgb(0.0, clamp1(0.10 + lift), clamp1(0.58 + lift), clamp1(0.88 + lift))
+                pat_s.add_color_stop_rgb(0.42, clamp1(0.26 + lift), clamp1(0.80 + lift), clamp1(1.00))
+                pat_s.add_color_stop_rgb(1.0, clamp1(0.06 + lift * 0.5), clamp1(0.42 + lift * 0.5), clamp1(0.70 + lift * 0.5))
+            elif is_ptt:
                 pat_s.add_color_stop_rgb(0.0, 0.25 + 0.38 * p + 0.06 * hv, 0.26 - 0.10 * p + 0.06 * hv, 0.29 - 0.12 * p + 0.06 * hv)
                 pat_s.add_color_stop_rgb(0.45, 0.15 + 0.42 * p, 0.16 - 0.04 * p, 0.18 - 0.05 * p)
                 pat_s.add_color_stop_rgb(0.85, 0.07 + 0.25 * p, 0.075, 0.085)
@@ -1663,28 +1724,36 @@ class HandsetRenderer:
             cr.fill_preserve()
 
             if is_ptt:
-                if is_k1_collar:
-                    c_r = accent[0] * (1.0 - p) + 0.98 * p
-                    c_g = accent[1] * (1.0 - p) + 0.28 * p
-                    c_b = accent[2] * (1.0 - p) + 0.26 * p
+                if is_k1_collar or spec.chassis == "k10-pro":
+                    k10_cyan = (0.17, 0.64, 0.96) if spec.chassis == "k10-pro" else accent
+                    c_r = k10_cyan[0] * (1.0 - p) + 0.98 * p
+                    c_g = k10_cyan[1] * (1.0 - p) + 0.28 * p
+                    c_b = k10_cyan[2] * (1.0 - p) + 0.26 * p
                     pat_c = cairo.LinearGradient(sx + dx, sy, sx + dx, sy + sh)
                     pat_c.add_color_stop_rgb(0.0, min(1.0, c_r * 1.15), min(1.0, c_g * 1.15), min(1.0, c_b * 1.15))
                     pat_c.add_color_stop_rgb(0.5, c_r * 0.88, c_g * 0.88, c_b * 0.88)
                     pat_c.add_color_stop_rgb(1.0, c_r * 0.56, c_g * 0.56, c_b * 0.56)
                     cr.set_source(pat_c)
-                    cr.set_line_width(2.2)
+                    cr.set_line_width(1.6 if spec.chassis == "k10-pro" else 2.2)
                     cr.stroke()
-                    for ry in (sy + 18, sy + 40, sy + 62, sy + 84):
-                        round_rect(cr, sx + 6.4 + dx, ry - 0.8, 5.2, 13.6, 2.4)
-                        cr.set_source_rgba(0.02, 0.02, 0.03, 0.75)
-                        cr.fill()
-                        round_rect(cr, sx + 7.2 + dx, ry, 3.6, 12.0, 1.7)
-                        cr.set_source_rgb(
-                            accent[0] * (1.0 - p) + 1.0 * p,
-                            accent[1] * (1.0 - p) + 0.72 * p,
-                            accent[2] * (1.0 - p) + 0.72 * p,
-                        )
-                        cr.fill()
+                    if is_k1_collar:
+                        for ry in (sy + 18, sy + 40, sy + 62, sy + 84):
+                            round_rect(cr, sx + 6.4 + dx, ry - 0.8, 5.2, 13.6, 2.4)
+                            cr.set_source_rgba(0.02, 0.02, 0.03, 0.75)
+                            cr.fill()
+                            round_rect(cr, sx + 7.2 + dx, ry, 3.6, 12.0, 1.7)
+                            cr.set_source_rgb(
+                                accent[0] * (1.0 - p) + 1.0 * p,
+                                accent[1] * (1.0 - p) + 0.72 * p,
+                                accent[2] * (1.0 - p) + 0.72 * p,
+                            )
+                            cr.fill()
+                    else:
+                        # Subtle K10 Pro center dash ribs matching real side-view photos
+                        for ry in (sy + 26, sy + 48, sy + 70):
+                            round_rect(cr, sx + 5.2 + dx, ry, 2.8, 13.0, 1.3)
+                            cr.set_source_rgba(c_r, c_g, c_b, 0.78)
+                            cr.fill()
                 else:
                     if p > 0.05:
                         cr.set_source_rgba(0.98, 0.30, 0.28, 0.92 * p)
@@ -1707,6 +1776,10 @@ class HandsetRenderer:
                     round_rect(cr, gv_x, gv_y, 3.6, gv_h, 1.8)
                     cr.set_source_rgba(0.03, 0.035, 0.04, 0.88)
                     cr.fill()
+            elif kn == "side3":
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.42 if p > 0.05 else (0.28 + 0.14 * hv))
+                cr.set_line_width(0.85)
+                cr.stroke()
             else:
                 if p > 0.05:
                     cr.set_source_rgba(accent[0], accent[1], accent[2], 0.90 * p)
@@ -1764,13 +1837,113 @@ class HandsetRenderer:
             draw_frosted_led(cr, lx_led, ly_led, lw_led, lh_led, led_state, rectangular=rect_led)
 
         lx, ly, lw, lh = self._lcd_rect
-        paint_fast_lcd(cr, lx, ly, lw, lh, lcd_state, lcd_st, self.lcd_cache)
+        eff_lcd_st = dataclasses.replace(lcd_st, pixel_aspect=spec.pixel_aspect) if lcd_st.pixel_aspect != spec.pixel_aspect else lcd_st
+        paint_fast_lcd(cr, lx, ly, lw, lh, lcd_state, eff_lcd_st, self.lcd_cache)
 
         for kn, kx, ky, kw, kh, pri, s1, s2, rad, is_nav, nub, kstyle in self._key_specs:
             pt = press_anim.get(kn, 0.0)
             ht = hover_anim.get(kn, 0.0)
             if pt > 0.005 or ht > 0.005:
                 self._paint_key(cr, kx, ky, kw, kh, pri, s1, s2, rad, is_nav, nub, kstyle, pt, ht, spec)
+
+        if self._knob_anchor is not None:
+            self._paint_volume_knob_overlay(
+                cr,
+                self._knob_anchor,
+                angle_deg=knob_angle_deg,
+                powered=knob_powered,
+                volume_pct=knob_volume_pct,
+                hover_t=clamp1(hover_anim.get("_knob_vol", 0.0)),
+                dragging=knob_dragging,
+                strain=clamp1(knob_strain),
+                accent=accent,
+            )
+
+    @staticmethod
+    def _paint_volume_knob_overlay(
+        cr: Any,
+        anchor: tuple[float, float, float, float],
+        *,
+        angle_deg: float,
+        powered: bool,
+        volume_pct: int,
+        hover_t: float,
+        dragging: bool,
+        strain: float,
+        accent: tuple[float, float, float],
+    ) -> None:
+        """Dynamic 3D cylindrical rotation index & tactile detent HUD for the power/volume potentiometer."""
+        cx, top_y, kw, kh = anchor
+        rad = math.radians(max(-135.0, min(135.0, angle_deg)))
+        # Project cylindrical rotation onto front turret face (-135°..+135° -> smooth foreshortened arc)
+        proj = math.sin(rad * 0.62)
+        ix = cx + proj * (kw * 0.36)
+        vis = max(0.35, math.cos(rad * 0.55))
+
+        # Crisp rotating index pip on the top turret lip
+        pip_w = 4.2 * vis
+        pip_h = min(13.0, kh * 0.36)
+        round_rect(cr, ix - pip_w * 0.5, top_y + 2.5, pip_w, pip_h, 1.5)
+        if not powered:
+            cr.set_source_rgba(0.92, 0.30, 0.25, 0.85 if (dragging or hover_t > 0.1) else 0.60)
+        else:
+            cr.set_source_rgba(
+                min(1.0, accent[0] * 1.15 + 0.12),
+                min(1.0, accent[1] * 1.15 + 0.12),
+                min(1.0, accent[2] * 1.15 + 0.12),
+                0.92,
+            )
+        cr.fill()
+
+        # Subtle interactive rim halo on hover or drag
+        if hover_t > 0.02 or dragging:
+            a = 0.72 if dragging else 0.42 * hover_t
+            round_rect(cr, cx - kw * 0.5 - 1.5, top_y - 1.5, kw + 3.0, kh + 2.0, 7.5)
+            cr.set_source_rgba(accent[0], accent[1], accent[2], a)
+            cr.set_line_width(1.4 if dragging else 1.0)
+            cr.stroke()
+
+            # Compact translucent HUD pill tucked cleanly on the knob face
+            pill_w, pill_h = 56.0, 17.0
+            px = cx - pill_w * 0.5
+            py = max(3.0, top_y - pill_h - 4.0)
+            round_rect(cr, px, py, pill_w, pill_h, 5.5)
+            cr.set_source_rgba(0.05, 0.07, 0.10, 0.90)
+            cr.fill_preserve()
+            cr.set_source_rgba(accent[0], accent[1], accent[2], 0.85 if dragging else 0.55)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+            # Micro resistance/volume progress bar along the bottom edge of the pill
+            fill_frac = strain if (not powered or (volume_pct == 0 and strain > 0.0)) else (volume_pct / 100.0)
+            if fill_frac > 0.01:
+                bar_w = max(2.0, (pill_w - 6.0) * min(1.0, fill_frac))
+                round_rect(cr, px + 3.0, py + pill_h - 3.2, bar_w, 2.0, 1.0)
+                if not powered or (volume_pct == 0 and strain > 0.0):
+                    cr.set_source_rgba(0.98, 0.62, 0.14, 0.95)
+                else:
+                    cr.set_source_rgba(accent[0], accent[1], accent[2], 0.95)
+                cr.fill()
+
+            if not powered:
+                lbl = "CLICK…" if strain > 0.12 else "OFF"
+                col = (0.98, 0.72, 0.30, 1.0) if strain > 0.12 else (0.94, 0.45, 0.42, 1.0)
+            elif volume_pct == 0 and strain > 0.12:
+                lbl = "OFF…"
+                col = (0.98, 0.62, 0.25, 1.0)
+            else:
+                lbl = f"VOL {volume_pct}%"
+                col = (0.94, 0.97, 1.0, 1.0)
+            draw_pango_text(
+                cr,
+                lbl,
+                cx,
+                py + pill_h * 0.45,
+                font_desc="Sans Bold 7.4",
+                rgba=col,
+                halign="center",
+                valign="center",
+            )
 
     @staticmethod
     def _paint_key(
@@ -1780,6 +1953,8 @@ class HandsetRenderer:
     ) -> None:
         if kstyle == "k1":
             draw_k1_keycap(cr, kx, ky, kw, kh, pri, s1, s2, press_t=pt, hover_t=ht, is_nav=is_nav, homing_pip=nub, accent=spec.accent)
+        elif kstyle in ("k10-ab", "k10-vm", "k10-band"):
+            draw_k10_quick_key(cr, kx, ky, kw, kh, kstyle, press_t=pt, hover_t=ht, accent=spec.accent)
         elif kstyle.startswith("k10"):
             corner = kstyle[4:] if len(kstyle) > 4 else ""
             draw_k10_keycap(

@@ -23,6 +23,10 @@ pub struct CortexM0Plus {
     pub control: u32,
     pub halted_wfi: bool,
     pub total_insns: u64,
+    /// Lowest `MSP` observed in SRAM (`0x2000_0000..=0x2000_4000`) for dynamic stack-watermark testing.
+    pub min_msp: u32,
+    /// Number of HardFault exceptions entered since reset.
+    pub hardfault_count: u32,
 }
 
 impl CortexM0Plus {
@@ -38,6 +42,8 @@ impl CortexM0Plus {
             control: 0,
             halted_wfi: false,
             total_insns: 0,
+            min_msp: 0x2000_4000,
+            hardfault_count: 0,
         };
         cpu.reset(soc);
         cpu
@@ -55,6 +61,18 @@ impl CortexM0Plus {
         self.primask = 0;
         self.control = 0;
         self.halted_wfi = false;
+        self.min_msp = if (0x2000_0000..=0x2000_4000).contains(&self.msp) {
+            self.msp
+        } else {
+            0x2000_4000
+        };
+        self.hardfault_count = 0;
+    }
+
+    /// Peak hardware stack bytes consumed below `0x2000_4000` since reset.
+    #[inline(always)]
+    pub fn stack_peak_used(&self) -> u32 {
+        0x2000_4000u32.saturating_sub(self.min_msp)
     }
 
     #[inline(always)]
@@ -79,6 +97,9 @@ impl CortexM0Plus {
             self.psp = aligned;
         } else {
             self.msp = aligned;
+            if aligned >= 0x2000_0000 && aligned < self.min_msp {
+                self.min_msp = aligned;
+            }
         }
     }
 
@@ -194,6 +215,9 @@ impl CortexM0Plus {
 
     pub fn enter_exception(&mut self, soc: &mut Py32Soc, exc_num: u32) {
         self.halted_wfi = false;
+        if exc_num == 3 {
+            self.hardfault_count = self.hardfault_count.saturating_add(1);
+        }
         let from_handler = self.ipsr() != 0;
         let frame_use_psp = !from_handler && (self.control & 2) != 0;
         let sp_before = if frame_use_psp { self.psp } else { self.msp };
@@ -202,6 +226,9 @@ impl CortexM0Plus {
             self.psp = frame_ptr;
         } else {
             self.msp = frame_ptr;
+            if frame_ptr >= 0x2000_0000 && frame_ptr < self.min_msp {
+                self.min_msp = frame_ptr;
+            }
         }
 
         let ret_xpsr = self.xpsr | FLAG_T;

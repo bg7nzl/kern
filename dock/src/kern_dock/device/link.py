@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import queue
+import socket
 import struct
 import subprocess
 import threading
@@ -17,7 +19,7 @@ from ..core.security import SecurityController
 from ..render.handset.catalog import MODELS, radio_model
 from .demo import make_demo_channels_table, make_demo_framebuffer, make_demo_krx, make_text_input_framebuffer
 from .t9 import T9Model
-from .usb import DetectedPort, detect_hardware_model, probe_bootloader_beacon
+from .usb import DetectedPort, detect_hardware_model, discover_emulators, probe_bootloader_beacon
 
 REBOOT_FIRMWARE, REBOOT_BOOTLOADER, REBOOT_RECOVERY = 0, 1, 2
 
@@ -82,6 +84,10 @@ class DockLink:
         self.dav_port: int = 8765
         self.dav_open_target: str | None = None
         self.dav_unmount_cmd: list[str] | None = None
+        self.emu_ctl_port: int | None = None
+        self.emu_status: dict[str, Any] = {}
+        self.powered: bool = True
+        self.volume_pct: int = 35
 
     @property
     def policy(self) -> kernfs_mount.SafetyPolicy:
@@ -115,12 +121,96 @@ class DockLink:
     def _emit_log(self, line: str) -> None:
         self.events.emit("log.line", {"line": f"[{time.strftime('%H:%M:%S')}] {line}"}, source="link")
 
+    def _resolve_emu_ctl_port(self, port: str) -> int | None:
+        if not port.startswith(("tcp://", "socket://")):
+            return None
+        norm_url = port.replace("socket://", "tcp://", 1)
+        candidates: list[int] = []
+        try:
+            for emu in discover_emulators(probe_default_tcp=False):
+                if emu.wire_url == norm_url and emu.ctl_port:
+                    candidates.append(int(emu.ctl_port))
+        except Exception:
+            pass
+        hp = norm_url.removeprefix("tcp://")
+        if ":" in hp:
+            try:
+                ser_port = int(hp.rsplit(":", 1)[-1])
+                for cand in (ser_port - 1, ser_port + 1):
+                    if 1 <= cand <= 65535 and cand not in candidates:
+                        candidates.append(cand)
+            except ValueError:
+                pass
+        for cand in candidates:
+            res = self._emu_ctl_call(cand, "status", timeout=0.18)
+            if isinstance(res, dict) and res.get("ok"):
+                return cand
+        return None
+
+    @staticmethod
+    def _emu_ctl_call(ctl_port: int, cmd: str, *, timeout: float = 0.35, **params: Any) -> dict[str, Any] | None:
+        payload = json.dumps({"cmd": cmd, **params}, separators=(",", ":")).encode("utf-8") + b"\n"
+        try:
+            with socket.create_connection(("127.0.0.1", ctl_port), timeout=timeout) as sock:
+                sock.settimeout(timeout)
+                sock.sendall(payload)
+                buf = b""
+                while b"\n" not in buf and len(buf) < 65536:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+            line = buf.split(b"\n", 1)[0].decode("utf-8", errors="replace").strip()
+            if not line:
+                return None
+            return json.loads(line)
+        except Exception:
+            return None
+
+    def emu_ctl(self, cmd: str, *, timeout: float = 0.35, **params: Any) -> dict[str, Any] | None:
+        """Send a hardware control JSON-RPC command to the bound `kern-emu` instance."""
+        if not self.emu_ctl_port:
+            return None
+        return self._emu_ctl_call(self.emu_ctl_port, cmd, timeout=timeout, **params)
+
+    def _apply_emu_status(self, st: dict[str, Any]) -> bool:
+        """Merge live silicon pin & telemetry status from `kern-emu`. Returns True if visual state changed."""
+        self.emu_status = st
+        changed = False
+        torch = bool(st.get("flashlight", self.torch_on))
+        if torch != self.torch_on:
+            self.torch_on = torch
+            changed = True
+        led = str(st.get("led", self.status_led))
+        if led in ("off", "tx", "rx", "orange") and led != self.status_led:
+            self.status_led = led
+            changed = True
+        if "battery_mv" in st:
+            self.last_telemetry["battery_mv"] = int(st["battery_mv"])
+        if "mcu_temp_deci_c" in st:
+            self.last_telemetry["mcu_temp_deci_c"] = int(st["mcu_temp_deci_c"])
+        if "sysclk_hz" in st:
+            self.last_telemetry["sysclk_hz"] = int(st["sysclk_hz"])
+        if "boot_mode" in st:
+            self.last_telemetry["boot_mode"] = str(st["boot_mode"])
+        if "powered" in st:
+            self.powered = bool(st["powered"])
+        if "volume_pct" in st:
+            self.volume_pct = int(st["volume_pct"])
+        for k in ("stack_peak_used", "hardfault_count", "flash_erases", "flash_program_bytes", "tx_active", "mips"):
+            if k in st:
+                self.last_telemetry[k] = st[k]
+        return changed
+
     def status_snapshot(self) -> dict[str, Any]:
         return {
             "connected": self.connected,
             "link_mode": self.link_mode,
             "transport_kind": self.transport_kind,
             "is_emulated": self.is_emulated,
+            "emu_ctl_port": self.emu_ctl_port,
+            "powered": self.powered,
+            "volume_pct": self.volume_pct,
             "firmware_name": self.firmware_name,
             "demo_mode": self.demo_mode,
             "port": self.port,
@@ -137,6 +227,7 @@ class DockLink:
             "dav_url": f"http://127.0.0.1:{self.dav_port}/" if self.dav_server else None,
             "bootloader": dict(self.bootloader_info),
             "telemetry": dict(self.last_telemetry),
+            "emu_status": dict(self.emu_status),
             "radio": dict(self.radio_state),
             "security": self.security.snapshot(),
         }
@@ -198,6 +289,8 @@ class DockLink:
             self.events.emit("link.telemetry", self.status_snapshot(), source="link")
             return
 
+        self.emu_ctl_port = self._resolve_emu_ctl_port(port)
+
         with self.lock:
             last_err: Exception | None = None
             cli: rigwire.RigWireClient | None = None
@@ -235,8 +328,21 @@ class DockLink:
                     self.connected = True
                     self.last_fb = bytes(1024)
                     self.torch_on = True
+                    if self.emu_ctl_port:
+                        st = self.emu_ctl("status")
+                        if isinstance(st, dict) and st.get("ok"):
+                            self._apply_emu_status(st)
                     self.security.record("firmware", "connect_bootloader", "info", f"{port} ({bl['version']})")
-                    self._emit_log(f"Bootloader {bl['version']} beacon verified on {port}")
+                    self._emit_log(
+                        f"Bootloader {bl['version']} beacon verified on {port}"
+                        + (f" (emu ctl :{self.emu_ctl_port})" if self.emu_ctl_port else "")
+                    )
+                    if self.emu_ctl_port:
+                        self._stop.clear()
+                        self._thread = threading.Thread(
+                            target=self._emu_bootloader_poll_loop, daemon=True, name="kern-dock-emu-bl"
+                        )
+                        self._thread.start()
                     self.events.emit("link.connected", self.status_snapshot(), source="link")
                     self.events.emit("link.frame", {}, source="link")
                     self.events.emit("link.telemetry", self.status_snapshot(), source="link")
@@ -303,6 +409,10 @@ class DockLink:
         self.volume_name = "Quansheng UV-K1"
         self.hello_info = {}
         self.last_telemetry = {}
+        self.emu_ctl_port = None
+        self.emu_status = {}
+        self.powered = True
+        self.volume_pct = 35
         self.radio_state = {}
         self.demo_text = None
         self._demo_fs = None
@@ -354,6 +464,19 @@ class DockLink:
             raise ValueError(f"Unknown reboot mode {mode}")
         if mode == REBOOT_BOOTLOADER:
             self.security.check_bootloader_entry()
+        if self.connected and self.emu_ctl_port and self.link_mode == "stock_bl":
+            label = REBOOT_MODES[mode][0]
+            self.security.record("system", "reboot", "allow", f"emu_bl mode={mode}")
+            chord = "ptt" if mode == REBOOT_BOOTLOADER else ("side1+side2" if mode == REBOOT_RECOVERY else None)
+            params: dict[str, Any] = {"warm": False}
+            if chord:
+                params["chord"] = chord
+                params["hold_ms"] = 1500
+            self.emu_ctl("reset", **params)
+            self._emit_log(f"{label} via emulator hardware reset")
+            if mode != REBOOT_BOOTLOADER:
+                self.disconnect(reason=label)
+            return
         if not (self.connected and self.link_mode == "rigwire"):
             raise RuntimeError("Restart needs a connected RigWire radio")
         label = REBOOT_MODES[mode][0]
@@ -416,6 +539,14 @@ class DockLink:
 
     # --- Key & RF Control ---
     def send_key(self, key_name: str, state_name: str) -> None:
+        if self.link_mode in ("stock_bl", "powered_off") and self.emu_ctl_port:
+            if state_name == "release":
+                self.emu_ctl("set_key", key=key_name, down=False)
+            elif state_name == "hold":
+                self.emu_ctl("set_key", key=key_name, down=True)
+            else:
+                self.emu_ctl("press_key", key=key_name, hold_ms=120)
+            return
         if self.link_mode != "rigwire":
             return
         if key_name == "ptt" and state_name in ("press", "hold"):
@@ -440,11 +571,32 @@ class DockLink:
                 elif key_name == "down":
                     self.demo_freq_khz = max(18000, self.demo_freq_khz - 25)
                     self._demo_publish_radio()
-                self.demo_status = key_name.upper()[:5]
+                elif key_name == "ab":
+                    self.toggle_vfo()
+                elif key_name == "band":
+                    bands = (145500, 433500, 50125, 118500)
+                    cur = self.demo_freq_khz
+                    nxt = next((b for b in bands if b > cur), bands[0])
+                    self.demo_freq_khz = nxt
+                    self._demo_publish_radio()
+                self.demo_status = ("APRS" if key_name == "side3" else key_name.upper())[:5]
                 self._demo_render()
             elif state_name == "hold":
-                self.demo_status = f"H:{key_name.upper()[:3]}"
+                self.demo_status = f"H:{('APR' if key_name == 'side3' else key_name.upper())[:3]}"
                 self._demo_render()
+            return
+        # K10 Pro dedicated extra buttons: native keycodes on K10 Pro, graceful RigWire/chord fallback on K1/K5
+        is_k10 = "k10" in (self.detected_model or "").lower()
+        if not is_k10 and key_name in ("ab", "vm", "band"):
+            if state_name == "press":
+                if key_name == "ab":
+                    self.toggle_vfo()
+                else:
+                    digit = "3" if key_name == "vm" else "1"
+                    for kn_s in ("f", digit):
+                        self._cmd_q.put(("key", (rigwire.KEY_CODES[kn_s], rigwire.KEY_STATES["press"])))
+                        self._cmd_q.put(("key", (rigwire.KEY_CODES[kn_s], rigwire.KEY_STATES["release"])))
+                    self._wake_ev.set()
             return
         self._cmd_q.put(("key", (rigwire.KEY_CODES[key_name], rigwire.KEY_STATES[state_name])))
         self._wake_ev.set()
@@ -542,10 +694,86 @@ class DockLink:
             self.events.emit("link.frame", {}, source="link")
             self.events.emit("link.telemetry", self.status_snapshot(), source="link")
             return
+        if self.connected and self.link_mode == "stock_bl" and self.emu_ctl_port:
+            self.emu_ctl("set_flashlight", on=self.torch_on)
+            self._emit_log(f"Bootloader flashlight {'ON' if self.torch_on else 'OFF'} (PC13)")
+            self.events.emit("link.frame", {}, source="link")
+            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+            return
         if self.connected and self.link_mode == "rigwire":
             self._cmd_q.put(("torch", 1 if self.torch_on else 0))
             self._wake_ev.set()
             self.events.emit("link.frame", {}, source="link")
+            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+
+    def set_power_knob(self, powered: bool, volume_pct: int) -> None:
+        """
+        Sync physical top power/volume potentiometer state (`powered` detent switch + `volume_pct` 0..100).
+        On `kern-emu`, clicking OFF cuts power while preserving `emu_ctl_port` so clicking back ON
+        performs a true cold boot (honoring held physical keys like PTT for Stock Bootloader DFU)
+        and reconnects automatically.
+        """
+        was_powered = self.powered
+        self.powered = bool(powered)
+        self.volume_pct = max(0, min(100, int(volume_pct))) if self.powered else 0
+
+        if self.demo_mode:
+            if not self.powered:
+                self.link_mode = "powered_off"
+                self.torch_on = False
+                self.status_led = "off"
+                self.last_fb = bytes(1024)
+            elif not was_powered:
+                self.link_mode = "rigwire"
+                self.demo_status = "BOOT"
+                self._demo_render()
+            self.events.emit("link.frame", {}, source="link")
+            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+            return
+
+        if not self.emu_ctl_port:
+            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+            return
+
+        res = self.emu_ctl("set_power_knob", powered=self.powered, volume_pct=self.volume_pct)
+        if not self.powered and was_powered:
+            # Power OFF: stop RigWire polling cleanly, keep `emu_ctl_port` live for power-on!
+            self._stop.set()
+            if self._thread and self._thread.is_alive() and self._thread is not threading.current_thread():
+                self._thread.join(timeout=1.0)
+            self._thread = None
+            with self.lock:
+                if self.client is not None:
+                    try:
+                        self.client.close()
+                    except Exception:
+                        pass
+                    self.client = None
+                self.fs_backend = None
+            self.link_mode = "powered_off"
+            self.torch_on = False
+            self.status_led = "off"
+            self.last_fb = bytes(1024)
+            self._emit_log("Emulator powered OFF (power knob detent)")
+            self.events.emit("link.frame", {}, source="link")
+            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+        elif self.powered and not was_powered and self.port:
+            boot_mode = (res or {}).get("boot_mode", "firmware")
+            self._emit_log(f"Emulator powered ON (vol {self.volume_pct}%, {boot_mode})")
+            target_port = self.port
+            target_baud = self.baud
+
+            def _reconnect_after_power_on() -> None:
+                time.sleep(0.28)
+                for _attempt in range(3):
+                    try:
+                        self.connect(target_port, baud=target_baud)
+                        return
+                    except Exception:
+                        time.sleep(0.25)
+
+            threading.Thread(target=_reconnect_after_power_on, daemon=True, name="kern-dock-poweron").start()
+        else:
             self.events.emit("link.telemetry", self.status_snapshot(), source="link")
 
     def set_keypad_lock(self, locked: bool) -> None:
@@ -594,8 +822,10 @@ class DockLink:
             return (
                 "Commands: ping, info, hello, ls [dir], stat <path>, key <name> [press|hold|release], "
                 "reboot [firmware|bootloader|recovery], vfo, freq <MHz>, mode <FM|AM|USB|…>, "
-                "sql <0-9>, torch <0|1>, lock <0|1>, headless <0|1>, audit, clear"
+                "sql <0-9>, torch <0|1>, lock <0|1>, headless <0|1>, emu <status|temp|batt|rf|brownout|powercut|torch|chord|reset|usb>, audit, clear"
             )
+        if op == "emu":
+            return self._run_emu_command(parts[1:])
         if op == "audit":
             entries = self.security.audit_entries(20)
             return "\n".join(f"  [{e.ts_wall}] {e.category:8s} {e.outcome:5s} {e.action}: {e.detail}" for e in entries) or "(audit log empty)"
@@ -610,6 +840,21 @@ class DockLink:
                 f"  Security: {self.security.profile.value.upper()} · Status LED: {self.status_led.upper()}"
             )
         if not self.connected or self.link_mode != "rigwire":
+            if self.connected and self.link_mode == "stock_bl" and self.emu_ctl_port:
+                if op == "torch":
+                    val = (parts[1] != "0") if len(parts) > 1 else (not self.torch_on)
+                    self.set_flashlight(val)
+                    return f"Bootloader flashlight {'ON' if val else 'OFF'} (PC13)"
+                if op == "reboot":
+                    arg = parts[1].lower() if len(parts) > 1 else "firmware"
+                    mode = next((m for m, (_l, alias) in REBOOT_MODES.items() if arg in alias), None)
+                    if mode is None:
+                        return "Usage: reboot [firmware|bootloader|recovery]"
+                    self.reboot(mode)
+                    return REBOOT_MODES[mode][0]
+                if op == "key" and len(parts) > 1:
+                    self.send_key(parts[1].lower(), parts[2].lower() if len(parts) > 2 else "press")
+                    return f"Sent bootloader key {parts[1].lower()}"
             return f"RigWire unavailable (mode={self.link_mode})."
         if op == "ping":
             if self.demo_mode:
@@ -688,6 +933,82 @@ class DockLink:
             self.set_headless(val)
             return f"Headless mode {'ON (LCD & backlight off)' if val else 'OFF (LCD active)'}"
         return f"Unknown command '{op}'. Type 'help'."
+
+    def _run_emu_command(self, args: list[str]) -> str:
+        if not self.emu_ctl_port:
+            return "Emulator control socket unavailable (connect to a kern-emu tcp:// port)."
+        sub = args[0].lower() if args else "status"
+        if sub == "status":
+            st = self.emu_ctl("status")
+            if not st or not st.get("ok"):
+                return "Emulator status failed."
+            self._apply_emu_status(st)
+            temp_c = st.get("mcu_temp_deci_c", 250) / 10.0
+            return (
+                f"EMU [{st.get('boot_mode', '?')}] {st.get('mips', 0):.1f} MIPS · "
+                f"Batt {st.get('battery_mv', 0)} mV · Die {temp_c:.1f} C · "
+                f"Torch {'ON' if st.get('flashlight') else 'OFF'} · LED {str(st.get('led', 'off')).upper()} · "
+                f"TX {'ON' if st.get('tx_active') else 'OFF'} · "
+                f"StackPeak {st.get('stack_peak_used', 0)} B · HF {st.get('hardfault_count', 0)} · "
+                f"Flash erases={st.get('flash_erases', 0)} prog={st.get('flash_program_bytes', 0)} B"
+            )
+        if sub == "temp" and len(args) > 1:
+            try:
+                deci_c = int(round(float(args[1]) * 10.0))
+            except ValueError:
+                return "Usage: emu temp <celsius>"
+            res = self.emu_ctl("set_temp", deci_c=deci_c)
+            return f"Die temperature set to {deci_c / 10.0:.1f} C" if res and res.get("ok") else "Failed"
+        if sub == "batt" and len(args) > 1 and args[1].isdigit():
+            mv = int(args[1])
+            res = self.emu_ctl("set_battery_mv", mv=mv)
+            return f"Battery set to {mv} mV" if res and res.get("ok") else "Failed"
+        if sub == "rf" and len(args) > 1:
+            try:
+                rssi = int(args[1])
+            except ValueError:
+                return "Usage: emu rf <rssi_dbm> [carrier 0|1] [ctcss 0|1] [dcs 0|1]"
+            carrier = (args[2] != "0") if len(args) > 2 else (rssi > -110)
+            ctcss = (args[3] != "0") if len(args) > 3 else False
+            dcs = (args[4] != "0") if len(args) > 4 else False
+            res = self.emu_ctl("set_rf", rssi_dbm=rssi, carrier=carrier, ctcss=ctcss, dcs=dcs)
+            return f"RF set: {rssi} dBm carrier={int(carrier)} ctcss={int(ctcss)} dcs={int(dcs)}" if res and res.get("ok") else "Failed"
+        if sub == "brownout" and len(args) > 1:
+            active = args[1].lower() not in ("0", "off", "false")
+            res = self.emu_ctl("set_brownout", active=active)
+            return f"VDD PVD brownout {'ACTIVE (<2.8V)' if active else 'CLEARED'}" if res and res.get("ok") else "Failed"
+        if sub == "powercut" and len(args) > 1:
+            writes = -1 if args[1].lower() in ("off", "clear", "none") else int(args[1])
+            res = self.emu_ctl("set_power_cut", writes=writes)
+            return f"NOR flash power-cut {'CLEARED' if writes < 0 else f'ARMED after {writes} writes'}" if res and res.get("ok") else "Failed"
+        if sub == "torch":
+            val = (args[1] != "0") if len(args) > 1 else (not self.torch_on)
+            self.set_flashlight(val)
+            return f"Emulator PC13 flashlight {'ON' if val else 'OFF'}"
+        if sub == "knob" and len(args) > 1:
+            on = args[1].lower() not in ("0", "off", "false")
+            vol = int(args[2]) if len(args) > 2 and args[2].isdigit() else (self.volume_pct or 35)
+            self.set_power_knob(on, vol)
+            return f"Power knob {'ON' if on else 'OFF'} (vol {vol if on else 0}%)"
+        if sub == "chord" and len(args) > 1:
+            ms = int(args[2]) if len(args) > 2 and args[2].isdigit() else 1200
+            res = self.emu_ctl("press_chord", keys=args[1], hold_ms=ms)
+            return f"Chord '{args[1]}' ({ms} ms)" if res and res.get("ok") else "Failed"
+        if sub == "reset":
+            warm = len(args) > 1 and args[1].lower() == "warm"
+            chord = args[2] if len(args) > 2 else (args[1] if len(args) > 1 and args[1].lower() not in ("warm", "cold") else None)
+            params: dict[str, Any] = {"warm": warm}
+            if chord:
+                params["chord"] = chord
+                params["hold_ms"] = 1500
+            res = self.emu_ctl("reset", **params)
+            return f"Emulator reset ({'warm' if warm else 'cold'}): boot_mode={res.get('boot_mode')}" if res and res.get("ok") else "Failed"
+        if sub == "usb" and len(args) > 1:
+            conn = args[1].lower() not in ("0", "off", "false")
+            chg = (args[2].lower() not in ("0", "off", "false")) if len(args) > 2 else False
+            res = self.emu_ctl("set_usb", connected=conn, charging=chg)
+            return f"USB VBUS={'ON' if conn else 'OFF'} charging={'ON' if chg else 'OFF'}" if res and res.get("ok") else "Failed"
+        return "Usage: emu <status|temp <C>|batt <mV>|rf <dBm> [0|1]|brownout <0|1>|powercut <N|off>|torch <0|1>|chord <keys>|reset [warm|cold] [chord]|usb <0|1> [chg]>"
 
     # --- WebDAV OS Mount ---
     def start_dav(self, http_port: int = 8765, read_only: bool | None = None) -> str:
@@ -775,6 +1096,28 @@ class DockLink:
                         except Exception:
                             pass
                     self.error_count += 1
+
+    def _emu_bootloader_poll_loop(self) -> None:
+        """Poll `kern-emu` hardware pins (PC13 flashlight blink/toggle, battery, die temp, boot_mode) while in Stock Bootloader DFU."""
+        consec_fail = 0
+        while not self._stop.is_set() and self.connected and self.link_mode == "stock_bl" and self.emu_ctl_port:
+            st = self.emu_ctl("status", timeout=0.25)
+            if isinstance(st, dict) and st.get("ok"):
+                consec_fail = 0
+                vis_changed = self._apply_emu_status(st)
+                if vis_changed:
+                    self.events.emit("link.frame", {}, source="link")
+                self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+                if st.get("boot_mode") == "firmware":
+                    self._emit_log("Emulator exited bootloader into application firmware")
+                    self.disconnect(reason="Bootloader exited into firmware")
+                    break
+            else:
+                consec_fail += 1
+                if consec_fail >= 10:
+                    self.disconnect(reason="Emulator control socket lost")
+                    break
+            self._stop.wait(0.20)
 
     def _poll_loop(self) -> None:
         target_dt = 1.0 / 45.0
@@ -885,6 +1228,9 @@ class DockLink:
                                         self.last_telemetry["display_backlight"] = min(10, int(met[18]))
                                         self.last_telemetry["display_contrast_pct"] = min(100, int(met[19]))
                                         self.last_telemetry["display_inverted"] = bool(met[20])
+                                    if len(met) >= 24:
+                                        rgb = (int(met[21]), int(met[22]), int(met[23]))
+                                        self.last_telemetry["display_backlight_rgb"] = rgb if any(rgb) else None
                                 else:
                                     tx_b = self.client.handle_get(rigwire.DOMAIN_RADIO, rigwire.RADIO_INSTANCE_ACTIVE, rigwire.FACET_RADIO_TRANSMIT)
                                     sq_b = self.client.handle_get(rigwire.DOMAIN_RADIO, rigwire.RADIO_INSTANCE_ACTIVE, rigwire.FACET_RADIO_SQUELCH)

@@ -160,10 +160,15 @@ pub struct Py32Soc {
     pub has_external_bootloader: bool,
     pub stock_dfu_active: bool,
     pub stock_dfu_last_beacon_us: u64,
+    pub stock_dfu_pages_written: u32,
+    pub stock_dfu_last_write_us: u64,
     pub stock_dfu_rx: Vec<u8>,
     pub usb_vbus: bool,
     pub charging: bool,
+    pub powered: bool,
+    pub volume_pct: u8,
     pub battery_mv: u16,
+    pub mcu_temp_deci_c: i16,
     pub rssi_dbm: i16,
     pub carrier: bool,
 
@@ -199,6 +204,7 @@ pub struct Py32Soc {
     pub adc_ltr: u32,
     pub adc_htr: u32,
     pub battery_adc_raw: u16, // ~2227 => 7.60V (~82%)
+    pub temp_adc_raw: u16,    // 895 => 25.0C @ 3.30V VDDA
 
     // GPIO ports A(0), B(1), C(2), D(3), F(5)
     pub gpio: [GpioPort; 6],
@@ -284,9 +290,10 @@ impl Py32Soc {
         // HSI calibration trims at 0x1FFF_3210 (16 MHz) & 0x1FFF_3220 (24 MHz)
         uid_rom[0x210..0x214].copy_from_slice(&0x0000_1000u32.to_le_bytes());
         uid_rom[0x220..0x224].copy_from_slice(&0x0000_1000u32.to_le_bytes());
-        // Temperature sensor calibration @ 30C (0x1FFF_3228) & 105C (0x1FFF_3230)
-        uid_rom[0x228..0x22A].copy_from_slice(&910u16.to_le_bytes());
-        uid_rom[0x230..0x232].copy_from_slice(&1160u16.to_le_bytes());
+        // Temperature sensor calibration @ 25.0C (0x1FFF_3228) & 85.0C (0x1FFF_3230) @ 3.30V
+        // (PY32F071 verified silicon points, matching `py32_hal::adc::calc_temp_deci_c`).
+        uid_rom[0x228..0x22A].copy_from_slice(&895u16.to_le_bytes());
+        uid_rom[0x230..0x232].copy_from_slice(&1135u16.to_le_bytes());
 
         let spiflash = Py25q16Flash::new(flash_path, ephemeral_flash, flash_mode)?;
 
@@ -329,10 +336,15 @@ impl Py32Soc {
             has_external_bootloader,
             stock_dfu_active: false,
             stock_dfu_last_beacon_us: 0,
+            stock_dfu_pages_written: 0,
+            stock_dfu_last_write_us: 0,
             stock_dfu_rx: Vec::new(),
             usb_vbus: false,
             charging: false,
+            powered: true,
+            volume_pct: 35,
             battery_mv: 7600,
+            mcu_temp_deci_c: 250,
             rssi_dbm: -120,
             carrier: false,
             tim2_cr1: 0,
@@ -360,6 +372,7 @@ impl Py32Soc {
             adc_ltr: 0,
             adc_htr: 0x0FFF,
             battery_adc_raw: 2227,
+            temp_adc_raw: 895,
             gpio: [GpioPort::default(); 6],
             exti_imr: 0,
             exti_rtsr: 0,
@@ -457,6 +470,18 @@ impl Py32Soc {
         }
     }
 
+    /// Simulate a VDD brownout below ~2.8 V (`PVDO` bit 2 + `EXTI16` + `NVIC IRQ 1` PVD),
+    /// enabling deterministic testing of Kern's instant TX PA quench handler.
+    pub fn inject_vdd_brownout(&mut self, below_2v8: bool) {
+        if below_2v8 {
+            self.pwr_csr |= 1 << 2;
+            self.exti_pr |= 1 << 16;
+            self.nvic_ispr |= 1 << 1; // IRQ 1 = PVD
+        } else {
+            self.pwr_csr &= !(1 << 2);
+        }
+    }
+
     pub fn set_usb_state(&mut self, connected: bool, charging: bool) {
         self.usb_vbus = connected;
         self.charging = charging;
@@ -529,6 +554,12 @@ impl Py32Soc {
                                 if dst + data.len() <= FLASH_LEN {
                                     self.flash[dst..dst + data.len()].copy_from_slice(data);
                                 }
+                                // Physical Quansheng bootloader blinks PC13 flashlight during active page writes
+                                self.stock_dfu_pages_written = self.stock_dfu_pages_written.wrapping_add(1);
+                                self.stock_dfu_last_write_us = self.virtual_us.max(1);
+                                if (self.stock_dfu_pages_written & 3) == 0 {
+                                    self.gpio[2].odr ^= 1 << 13;
+                                }
                                 // Reply 0x051A ACK
                                 let rep = [0x1A, 0x05, 0x08, 0x00, pkt[12], pkt[13], 0, 0, 0, 0, 0, 0];
                                 self.emit_qs_bl_frame(&rep);
@@ -536,6 +567,8 @@ impl Py32Soc {
                             0x05DD => {
                                 // Reboot out of stock DFU into firmware
                                 self.stock_dfu_active = false;
+                                self.stock_dfu_pages_written = 0;
+                                self.stock_dfu_last_write_us = 0;
                                 self.gpio[2].odr &= !(1 << 13);
                                 self.rtc_bkp[10] = 0;
                                 self.keypad.release_all();
@@ -547,6 +580,14 @@ impl Py32Soc {
                     }
                 }
             }
+        }
+
+        // Restore PC13 solid ON once flash write burst finishes (>300 ms idle)
+        if self.stock_dfu_last_write_us != 0
+            && self.virtual_us.saturating_sub(self.stock_dfu_last_write_us) >= 300_000
+        {
+            self.gpio[2].odr |= 1 << 13;
+            self.stock_dfu_last_write_us = 0;
         }
         false
     }
@@ -572,6 +613,48 @@ impl Py32Soc {
         self.battery_mv = clamped;
         // Linear map around authentic 7600 mV = 2227 ADC counts (~0.293 counts/mV)
         self.battery_adc_raw = (((clamped as u32) * 2227) / 7600).min(4095) as u16;
+    }
+
+    /// Inject MCU die temperature in deci-Celsius (e.g. `250` = 25.0 °C, `850` = 85.0 °C).
+    /// Maps linearly onto the PY32F071 `TS_CAL1` (895 @ 25.0 °C) / `TS_CAL2` (1135 @ 85.0 °C) curve.
+    pub fn set_temp_deci_c(&mut self, deci_c: i16) {
+        let clamped = deci_c.clamp(-400, 1300);
+        self.mcu_temp_deci_c = clamped;
+        let raw = 895i32 + ((clamped as i32 - 250) * 240) / 600;
+        self.temp_adc_raw = raw.clamp(100, 4095) as u16;
+    }
+
+    /// Directly drive the physical PC13 flashlight pin (works in both Stock Bootloader DFU and firmware).
+    pub fn set_flashlight_pin(&mut self, on: bool) {
+        if on {
+            self.gpio[2].odr |= 1 << 13;
+        } else {
+            self.gpio[2].odr &= !(1 << 13);
+        }
+    }
+
+    /// Physical top rotary power-switch + analog volume potentiometer model.
+    /// Returns `true` when transitioning `OFF -> ON` so the caller executes a real cold boot
+    /// (honoring any currently held physical keys such as `PTT` for Stock Bootloader DFU).
+    pub fn set_power_knob(&mut self, powered: bool, volume_pct: u8) -> bool {
+        let was_powered = self.powered;
+        self.powered = powered;
+        if !powered {
+            self.volume_pct = 0;
+            self.stock_dfu_active = false;
+            self.stock_dfu_pages_written = 0;
+            self.stock_dfu_last_write_us = 0;
+            self.lcd.reset();
+            self.gpio[0].odr = 0;
+            self.gpio[2].odr = 0;
+            self.gpio[5].odr = 0;
+            self.uart_tx_fifo.clear();
+            self.uart_rx_fifo.clear();
+            false
+        } else {
+            self.volume_pct = volume_pct.min(100);
+            !was_powered
+        }
     }
 
     pub fn backlight_on(&self) -> bool {
@@ -740,7 +823,7 @@ impl Py32Soc {
     fn adc_sample_channel(&self, ch: u32) -> u32 {
         match ch {
             8 => self.battery_adc_raw as u32,
-            16 => 900,  // ~28°C
+            16 => self.temp_adc_raw as u32,
             17 => 1489, // 1.20V @ 3.30V VDDA
             _ => 2048,
         }
@@ -1644,5 +1727,58 @@ mod tests {
         soc.write_u32(0x4002_2014, 1 << 1); // PER
         soc.write_u32(0x0800_3000, 0);
         assert_eq!(soc.read_u32(0x0800_3000), 0xFFFF_FFFF);
+    }
+
+    #[test]
+    fn stock_bootloader_flashlight_blink_temp_and_brownout_injection() {
+        let mut soc = Py32Soc::new(&dummy_fw(), None, true, FlashInitMode::BlankWithCalib).unwrap();
+        // Enter Stock Bootloader via PTT hold -> PC13 solid ON
+        soc.keypad.set_held(18, true);
+        soc.evaluate_boot_mode();
+        assert!(soc.stock_dfu_active);
+        assert!(soc.flashlight_on());
+
+        // Direct flashlight toggle works even while in stock bootloader
+        soc.set_flashlight_pin(false);
+        assert!(!soc.flashlight_on());
+        soc.set_flashlight_pin(true);
+        assert!(soc.flashlight_on());
+
+        // 4 x 0x0519 page writes toggle PC13 (activity blink), then >300ms idle restores solid ON
+        let mut page_pkt = [0u8; 24];
+        page_pkt[0..4].copy_from_slice(&[0xAB, 0xCD, 0x10, 0x00]); // plen=16
+        page_pkt[4..6].copy_from_slice(&[0x19, 0x05]); // cmd=0x0519
+        page_pkt[20..24].copy_from_slice(&[0xFF, 0xFF, 0xDC, 0xBA]);
+        for i in 0u16..4 {
+            page_pkt[12..14].copy_from_slice(&i.to_le_bytes());
+            soc.uart_rx_fifo.extend(page_pkt);
+            assert!(!soc.step_stock_bootloader(10_000));
+        }
+        assert!(!soc.flashlight_on(), "PC13 should blink OFF on 4th DFU page write");
+        assert!(!soc.step_stock_bootloader(350_000));
+        assert!(soc.flashlight_on(), "PC13 should restore solid ON after idle");
+
+        // Die temperature injection aligns to TS_CAL1 (895 @ 25C) and TS_CAL2 (1135 @ 85C)
+        soc.set_temp_deci_c(250);
+        assert_eq!(soc.temp_adc_raw, 895);
+        soc.set_temp_deci_c(850);
+        assert_eq!(soc.temp_adc_raw, 1135);
+
+        // PVD brownout injection sets PWR_CSR.PVDO (bit 2)
+        assert_eq!(soc.read_u32(0x4000_7004) & (1 << 2), 0);
+        soc.inject_vdd_brownout(true);
+        assert_ne!(soc.read_u32(0x4000_7004) & (1 << 2), 0);
+        soc.inject_vdd_brownout(false);
+        assert_eq!(soc.read_u32(0x4000_7004) & (1 << 2), 0);
+
+        // Physical power/volume potentiometer: click OFF blanks hardware, click ON triggers cold boot
+        assert!(!soc.set_power_knob(false, 0));
+        assert!(!soc.powered);
+        assert_eq!(soc.volume_pct, 0);
+        assert!(!soc.flashlight_on());
+        assert!(!soc.stock_dfu_active);
+        assert!(soc.set_power_knob(true, 62));
+        assert!(soc.powered);
+        assert_eq!(soc.volume_pct, 62);
     }
 }

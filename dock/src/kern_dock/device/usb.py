@@ -252,8 +252,50 @@ class PortMonitor:
 
 
 def probe_bootloader_beacon(port: str, duration_s: float = 0.85) -> dict[str, str] | None:
-    """Listens briefly at 38400 baud for Quansheng stock bootloader / CPS 0x0518 beacon packets."""
-    if _flasher is None or port.startswith("tcp://") or port == "demo":
+    """Listens briefly for Quansheng stock bootloader / CPS 0x0518 beacon packets (UART or TCP)."""
+    if port == "demo":
+        return None
+    if port.startswith(("tcp://", "socket://")):
+        hp = port.removeprefix("tcp://").removeprefix("socket://")
+        if ":" not in hp:
+            return None
+        host, pstr = hp.rsplit(":", 1)
+        try:
+            sock = socket.create_connection((host or "127.0.0.1", int(pstr)), timeout=0.35)
+        except Exception:
+            return None
+        try:
+            sock.settimeout(0.15)
+            buf = bytearray()
+            deadline = time.monotonic() + max(duration_s, 0.70)
+            while time.monotonic() < deadline:
+                try:
+                    chunk = sock.recv(512)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                except socket.timeout:
+                    continue
+                idx = buf.find(b"\xAB\xCD")
+                if idx >= 0 and len(buf) >= idx + 8:
+                    plen = int.from_bytes(buf[idx + 2 : idx + 4], "little")
+                    total = 4 + plen + 4
+                    if plen <= 520 and len(buf) >= idx + total:
+                        pkt = bytes(buf[idx : idx + total])
+                        if pkt[-2:] == b"\xDC\xBA" and plen >= 4:
+                            cmd = int.from_bytes(pkt[4:6], "little")
+                            if cmd == 0x0518:
+                                body = pkt[8 : 4 + plen]
+                                ver = body.split(b"\x00")[0].decode("utf-8", errors="ignore").strip()
+                                return {"version": ver or "7.02.02", "uid": "4b45524e454d553030303031"}
+                        del buf[: idx + total]
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        return None
+    if _flasher is None:
         return None
     try:
         import serial

@@ -124,6 +124,36 @@ def synthesize_notes_pcm(
     return b"".join(chunks)
 
 
+def synthesize_detent_click_pcm(
+    *,
+    on: bool = True,
+    sample_rate: int = SAMPLE_RATE,
+    volume: float = 0.48,
+) -> bytes:
+    """
+    Synthesize a crisp 7 ms mechanical rotary switch detent snap-click (signed 16-bit mono PCM).
+    Click-ON has a slightly brighter spring snap (~2.4 kHz); click-OFF has a deeper stop thump (~1.4 kHz).
+    """
+    vol = max(0.0, min(1.0, float(volume)))
+    if vol <= 0.0:
+        return b""
+    n_samp = max(32, int(sample_rate * 0.007))
+    f0 = 2400.0 if on else 1420.0
+    f1 = 4100.0 if on else 2300.0
+    decay = 520.0 if on else 440.0
+    amp = vol * 0.85 * 32767.0
+    buf = bytearray(n_samp * 2)
+    for i in range(n_samp):
+        t = i / float(sample_rate)
+        env = math.exp(-decay * t)
+        if i < 6:
+            env *= i / 6.0
+        snap = 0.68 * math.sin(2.0 * math.pi * f0 * t) + 0.32 * math.sin(2.0 * math.pi * f1 * t)
+        val = max(-32767, min(32767, int(snap * env * amp)))
+        struct.pack_into("<h", buf, i * 2, val)
+    return bytes(buf)
+
+
 class TonePlayer:
     """Non-blocking background player for headless RigWire beeps & melodies."""
 
@@ -150,6 +180,15 @@ class TonePlayer:
         pcm = synthesize_notes_pcm(notes, volume=volume)
         if not pcm:
             return
+        self._enqueue_pcm(pcm)
+
+    def play_detent_click(self, *, on: bool = True, volume: float = 0.48) -> None:
+        pcm = synthesize_detent_click_pcm(on=on, volume=volume)
+        if not pcm:
+            return
+        self._enqueue_pcm(pcm)
+
+    def _enqueue_pcm(self, pcm: bytes) -> None:
         if self._thread is None or not self._thread.is_alive():
             self.start()
         try:

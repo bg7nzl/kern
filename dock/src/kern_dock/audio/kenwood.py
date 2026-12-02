@@ -100,6 +100,12 @@ class AudioManager:
             return
         self._tone_player.play_notes(notes, volume=self.volume)
 
+    def play_detent_click(self, *, on: bool = True) -> None:
+        """Play tactile mechanical rotary power-switch click."""
+        if not self.headphones_enabled:
+            return
+        self._tone_player.play_detent_click(on=on, volume=0.45)
+
     def _restart_streams(self) -> None:
         self._stop_streams()
         self._sync_streams()
