@@ -373,6 +373,7 @@
 #define KRX_ICON_STATUS_ENCRYPT    146u
 #define KRX_ICON_STATUS_PACKET     147u
 #define KRX_ICON_GLOBE             148u
+#define KRX_ICON_DATABASE          149u
 
 /* Properties (abi::prop): krx_prop_get / krx_prop_set */
 #define KRX_PROP_BACKLIGHT_TIME    1u

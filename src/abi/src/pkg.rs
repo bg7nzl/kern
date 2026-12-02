@@ -165,6 +165,7 @@ pub mod icon {
         STATUS_ENCRYPT = 146,
         STATUS_PACKET = 147,
         GLOBE = 148,
+        DATABASE = 149,
     }
 
     /// First 8x8 system glyph; identifiers below it are primary 5px status glyphs.

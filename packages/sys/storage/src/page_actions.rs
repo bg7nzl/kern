@@ -1,0 +1,119 @@
+//! P1 v2 Block 2 (`PAGE_ACTIONS`): Storage Action Sheet, Cache Cleanup, File Browser & Format.
+#![no_std]
+#![no_main]
+
+mod shared;
+
+use core::mem::MaybeUninit;
+use kern_sdk::{KrxApiTable, KrxDirEntry, Op, krx_entry, sub};
+use shared::*;
+
+fn clean_log_dir(api: &KrxApiTable) -> u16 {
+    let mut removed = 0u16;
+    let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
+    let ent = unsafe { ent_u.assume_init_mut() };
+    // Always remove at offset 0 as entries shift when deleted; cap at 16 for safety.
+    let mut tries = 0u8;
+    while tries < 16 && api.list_dir_page(b"/log", 0, core::slice::from_mut(ent)) > 0 {
+        tries += 1;
+        if ent.is_dir != 0 {
+            break;
+        }
+        let mut n = 0usize;
+        while n < 24 && byte_at(&ent.name, n) != 0 {
+            n += 1;
+        }
+        if n == 0 {
+            break;
+        }
+        let mut path = [0u8; 32];
+        let p = if byte_at(&ent.name, 0) == b'/' {
+            copy_bytes(&mut path, 0, subslice(&ent.name, 0, n))
+        } else {
+            let p0 = copy_bytes(&mut path, 0, b"/log/");
+            copy_bytes(&mut path, p0, subslice(&ent.name, 0, n))
+        };
+        if api.call_op(Op::FsMeta, sub::fs_meta::REMOVE as usize, path.as_ptr() as usize, p) == 0 {
+            removed += 1;
+        } else {
+            break;
+        }
+    }
+    // Also remove hibernation swap cache if present
+    let swap = b"/sys/swap.bin";
+    if api.call_op(Op::FsMeta, sub::fs_meta::REMOVE as usize, swap.as_ptr() as usize, swap.len()) == 0 {
+        removed += 1;
+    }
+    removed
+}
+
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+    if arg.is_null() {
+        return 0;
+    }
+    let st = unsafe { &mut *(arg as *mut StorageState) };
+    let op = cmd as u8;
+
+    match op {
+        CMD_ACT_OPEN => {
+            api.show_sheet(
+                MODAL_ACTIONS,
+                b"Storage Actions",
+                b"Browse Files\0Clean Caches\0Flush Configs\0Rescan Usage\0Format Storage\0",
+                0,
+                false,
+            );
+            0
+        }
+        CMD_ACT_FORMAT => {
+            let rc = api.call_op(Op::FsMeta, sub::fs_meta::FORMAT as usize, 0, 0);
+            api.show_toast(if rc == 0 { b"Storage Formatted" } else { b"Format Failed" }, 1500);
+            1 // signal rescan
+        }
+        c if c >= CMD_ACT_PICK_BASE => match c - CMD_ACT_PICK_BASE {
+            0 => {
+                // Browse Files: launch explorer.krx if present, else hexview.krx
+                if !api.launch_pkg(b"/apps/explorer.krx") && !api.launch_pkg(b"/apps/hexview.krx") {
+                    api.show_toast(b"No file browser", 1200);
+                }
+                0
+            }
+            1 => {
+                let n = clean_log_dir(api);
+                if n > 0 {
+                    let p = copy_bytes(&mut st.fmt_buf, 0, b"Cleaned ");
+                    let p = push_u16_dec(&mut st.fmt_buf, p, n, 1);
+                    let p = copy_bytes(&mut st.fmt_buf, p, b" files");
+                    api.show_toast(subslice(&st.fmt_buf, 0, p), 1400);
+                } else {
+                    api.show_toast(b"Caches clean", 1200);
+                }
+                1 // signal rescan
+            }
+            2 => {
+                let _ = api.flush();
+                api.show_toast(b"Configs Flushed", 1200);
+                1 // signal rescan
+            }
+            3 => {
+                api.show_toast(b"Usage Updated", 1000);
+                1 // signal rescan
+            }
+            4 => {
+                api.show_confirm(
+                    MODAL_FORMAT,
+                    b"Format Storage?",
+                    b"Erases apps & user data.\nCalibration is preserved.",
+                    b"Hold",
+                    b"Cancel",
+                    1500,
+                );
+                0
+            }
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+krx_entry!(page_entry);

@@ -13,13 +13,14 @@ use kern_sdk::{
 };
 use shared::*;
 
-const CAT_HAS_CHOICES: u16 = 0x002F; // Display, Audio, Buttons, Battery, Apps
+const CAT_HAS_CHOICES: u16 = 0x004F; // Display(0), Audio(1), Buttons(2), Battery(3), Apps(6)
 
-const CAT_HOOK_IDS: [u16; 9] = [
+const CAT_HOOK_IDS: [u16; 10] = [
     hook_id(b"settings.display"),
     hook_id(b"settings.audio"),
     hook_id(b"settings.buttons"),
     hook_id(b"settings.battery"),
+    hook_id(b"settings.storage"),
     hook_id(b"settings.device"),
     hook_id(b"settings.apps"),
     hook_id(b"settings.language"),
@@ -89,15 +90,18 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             if st.sel == CAT_LANGUAGE {
                 return chain_page(PAGE_ASSETS, CMD_ASSET_OPEN, ASSET_LANG);
             }
+            if st.sel == CAT_STORAGE {
+                return chain_page(PAGE_HOOKS, 2, 0);
+            }
             st.saved_home_sel = st.sel;
             st.saved_home_top = st.top_row;
             st.cat_idx = st.sel;
-            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(8)) };
+            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(9)) };
             st.slice_start = s;
             st.slice_count = c;
             st.sel = 0;
             st.top_row = 0;
-            let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(8)) };
+            let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(9)) };
             let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
             let mut matched = 0usize;
             let mut i = 0usize;
@@ -134,15 +138,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                     0
                 }
                 KIND_CHOICE => chain_page(PAGE_CHOICES, CMD_CH_OPEN, 0),
-                KIND_HOOK => {
-                    let slot = (st.sel_meta as usize) & (MAX_CAT_HOOKS - 1);
-                    let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize) & (MAX_CAT_HOOKS - 1);
-                    save_nav_frame(api, st);
-                    if !st.hooks[h].invoke(api) {
-                        api.show_toast(b"Hook Failed", 1200);
-                    }
-                    0
-                }
+                KIND_HOOK => chain_page(PAGE_HOOKS, 3, st.sel_meta),
                 _ => dispatch_action(api, st, st.sel_meta),
             }
         }
@@ -184,7 +180,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             1
         }
         _ => {
-            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(8)) };
+            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(9)) };
             st.slice_start = s;
             st.slice_count = c;
             st.sel = st.saved_cat_sel;

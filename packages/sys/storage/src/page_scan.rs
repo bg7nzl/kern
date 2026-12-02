@@ -1,4 +1,4 @@
-//! P1 v2 Block 0 (`PAGE_SCAN`): Reads KernFS Stats & Per-Directory Usage (`/apps`, `/user`, `/pref`, `/sys`).
+//! P1 v2 Block 0 (`PAGE_SCAN`): Reads KernFS Stats & Recursive Partition Usage.
 #![no_std]
 #![no_main]
 
@@ -7,6 +7,17 @@ mod shared;
 use core::mem::MaybeUninit;
 use kern_sdk::{KrxApiTable, KrxDirEntry, KrxFsReq, Op, krx_entry, nth_packed_slice};
 use shared::*;
+
+fn scan_dir_into(api: &KrxApiTable, dir: &[u8], ent: &mut KrxDirEntry, out_bytes: &mut u32, out_files: &mut u16) {
+    let mut off = 0u32;
+    while api.list_dir_page(dir, off, core::slice::from_mut(ent)) > 0 {
+        off += 1;
+        if ent.is_dir == 0 {
+            *out_bytes = out_bytes.saturating_add(ent.size);
+            *out_files = out_files.saturating_add(1);
+        }
+    }
+}
 
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
@@ -42,28 +53,39 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
 
-    // 2. Stream per-directory usage using a single 32-byte KrxDirEntry (zero stack bloat)
-    const DIRS: &[u8] = b"/apps\0/user\0/pref\0/sys\0";
+    // 2. Scan all partitions + known subdirs using a single 32-byte KrxDirEntry
+    let mut i = 0usize;
+    while i < BUCKET_COUNT {
+        unsafe {
+            *st.dir_bytes.get_unchecked_mut(i) = 0;
+            *st.dir_files.get_unchecked_mut(i) = 0;
+        }
+        i += 1;
+    }
+    st.total_file_bytes = 0;
+    st.scanned_files = 0;
+
+    // 8 scanned paths mapped into 5 buckets:
+    // 0:Apps, 1:User, 2:Prefs(/pref + /pref/app), 3:System(/sys + /sys/log), 4:Other(/log + /ext)
+    const PATHS: &[u8] = b"/apps\0/user\0/pref\0/pref/app\0/sys\0/sys/log\0/log\0/ext\0";
+    const BUCKETS: [u8; 8] = [0, 1, 2, 2, 3, 3, 4, 4];
+
     let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
     let ent = unsafe { ent_u.assume_init_mut() };
-    let mut d = 0u8;
-    while d < 4 {
-        let dir = nth_packed_slice(DIRS, d);
+    let mut p = 0u8;
+    while p < 8 {
+        let dir = nth_packed_slice(PATHS, p);
+        let b = unsafe { *BUCKETS.get_unchecked(p as usize) } as usize;
         let mut bytes = 0u32;
-        let mut count = 0u16;
-        let mut off = 0u32;
-        while api.list_dir_page(dir, off, core::slice::from_mut(ent)) > 0 {
-            off += 1;
-            if ent.is_dir == 0 {
-                bytes = bytes.saturating_add(ent.size);
-                count = count.saturating_add(1);
-            }
-        }
+        let mut files = 0u16;
+        scan_dir_into(api, dir, ent, &mut bytes, &mut files);
         unsafe {
-            *st.dir_bytes.get_unchecked_mut(d as usize) = bytes;
-            *st.dir_files.get_unchecked_mut(d as usize) = count;
+            *st.dir_bytes.get_unchecked_mut(b) = (*st.dir_bytes.get_unchecked(b)).saturating_add(bytes);
+            *st.dir_files.get_unchecked_mut(b) = (*st.dir_files.get_unchecked(b)).saturating_add(files);
         }
-        d += 1;
+        st.total_file_bytes = st.total_file_bytes.saturating_add(bytes);
+        st.scanned_files = st.scanned_files.saturating_add(files);
+        p += 1;
     }
     0
 }

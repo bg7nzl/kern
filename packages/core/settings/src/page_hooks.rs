@@ -10,11 +10,12 @@ mod shared;
 use kern_sdk::{KrxApiTable, hook_id, krx_entry, nth_packed_slice, scan_hooks};
 use shared::*;
 
-const CAT_HOOK_IDS: [u16; 9] = [
+const CAT_HOOK_IDS: [u16; 10] = [
     hook_id(b"settings.display"),
     hook_id(b"settings.audio"),
     hook_id(b"settings.buttons"),
     hook_id(b"settings.battery"),
+    hook_id(b"settings.storage"),
     hook_id(b"settings.device"),
     hook_id(b"settings.apps"),
     hook_id(b"settings.language"),
@@ -27,6 +28,20 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
+    if cmd == 2 || cmd == 3 {
+        save_nav_frame(api, st);
+        let ok = if cmd == 2 {
+            api.launch_pkg(b"/apps/storage.mod")
+        } else {
+            let slot = (st.sel_meta as usize) & (MAX_CAT_HOOKS - 1);
+            let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize) & (MAX_CAT_HOOKS - 1);
+            st.hooks[h].invoke(api)
+        };
+        if !ok {
+            api.show_toast(b"Not installed", 1200);
+        }
+        return 0;
+    }
     if cmd == 1 {
         // Boot finalize: restore 10-byte NavFrame if returning from child, set title, 0 flash scan on cold start!
         let nav_dst = unsafe { core::slice::from_raw_parts_mut(&mut st.view as *mut u8, 10) };
@@ -52,7 +67,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if st.view == VIEW_HOME {
         return 0;
     }
-    let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(8)) };
+    let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(9)) };
     let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
     let mut matched = 0usize;
     let mut i = 0usize;

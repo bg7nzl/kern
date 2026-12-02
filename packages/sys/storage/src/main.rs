@@ -1,4 +1,4 @@
-//! Kern Storage & Flash Health Manager (`storage.mod`, P1 Paged, Kinetic Single-Scroll).
+//! Kern Storage & Flash Health Manager (`storage.mod`, P1 Paged, Kinetic Scroll + Action Sheet).
 #![no_std]
 #![no_main]
 
@@ -6,8 +6,8 @@ mod shared;
 
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED, Op, key, krx_entry,
-    prop,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED,
+    MODAL_RESULT_SHEET_SELECTED, key, krx_entry, prop,
 };
 use shared::*;
 
@@ -15,9 +15,7 @@ static mut STATE: StorageState = StorageState::new();
 
 #[inline(never)]
 fn scroll_by(st: &mut StorageState, delta: i16) {
-    let next = (st.target_y + delta).clamp(0, MAX_SCROLL);
-    st.target_y = next;
-    st.fmt_focused = u8::from(next >= MAX_SCROLL - 8);
+    st.target_y = (st.target_y + delta).clamp(0, MAX_SCROLL);
 }
 
 #[inline(never)]
@@ -58,19 +56,14 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
                     scroll_by(st, 18);
                     1
                 }
+                key::STAR => {
+                    let _ = call_paged(api, PAGE_SCAN, st, 0);
+                    api.show_toast(b"Usage Updated", 900);
+                    1
+                }
                 key::MENU | key::KEY5 => {
-                    if st.fmt_focused != 0 && st.ok != 0 {
-                        api.show_confirm(
-                            MODAL_FORMAT,
-                            b"Format Storage?",
-                            b"Erases apps & user data.\nCalibration is preserved.",
-                            b"Hold",
-                            b"Cancel",
-                            1500,
-                        );
-                    } else {
-                        // Scroll smoothly down toward Format button or refresh
-                        scroll_by(st, 26);
+                    if st.ok != 0 {
+                        let _ = call_paged(api, PAGE_ACTIONS, st, CMD_ACT_OPEN);
                     }
                     1
                 }
@@ -78,10 +71,21 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
             }
         }
         KRX_EV_MODAL => {
+            if ev.key == MODAL_ACTIONS && ev.flags == MODAL_RESULT_SHEET_SELECTED {
+                let rescan = call_paged(
+                    api,
+                    PAGE_ACTIONS,
+                    st,
+                    CMD_ACT_PICK_BASE.wrapping_add(ev.payload as u8),
+                );
+                if rescan != 0 {
+                    let _ = call_paged(api, PAGE_SCAN, st, 0);
+                }
+                return 1;
+            }
             if ev.key == MODAL_FORMAT && ev.flags == MODAL_RESULT_CONFIRMED {
-                let rc = api.call_op(Op::FsMeta, 4, 0, 0);
+                let _ = call_paged(api, PAGE_ACTIONS, st, CMD_ACT_FORMAT);
                 let _ = call_paged(api, PAGE_SCAN, st, 0);
-                api.show_toast(if rc == 0 { b"Storage Formatted" } else { b"Format Failed" }, 1500);
                 return 1;
             }
             0
@@ -114,6 +118,9 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         }
         KRX_OP_RENDER => {
             api.clear();
+            if st.ok != 0 {
+                let _ = call_paged(api, PAGE_USAGE, st, 0);
+            }
             let _ = call_paged(api, PAGE_RENDER, st, 0);
             1
         }

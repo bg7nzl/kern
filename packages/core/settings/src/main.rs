@@ -14,11 +14,12 @@ use kern_sdk::{
 };
 use shared::*;
 
-const CAT_ICONS: [u8; 9] = [
+const CAT_ICONS: [u8; 10] = [
     icon::DISPLAY,
     icon::AUDIO,
     icon::BUTTONS,
     icon::BATTERY,
+    icon::DATABASE,
     icon::DEVICE,
     icon::APPS,
     icon::GLOBE,

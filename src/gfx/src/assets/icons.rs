@@ -35,6 +35,9 @@ pub const fn system_icon(id: u8) -> Option<&'static [u8; 8]> {
     if id == icon::GLOBE {
         return Some(ICON_GLOBE);
     }
+    if id == icon::DATABASE {
+        return Some(ICON_DATABASE);
+    }
     let slot = id.wrapping_sub(icon::SYSTEM_BASE) as usize;
     if slot < icon::SYSTEM_COUNT {
         Some(&SYSTEM_ICONS_8[slot])
@@ -186,6 +189,8 @@ pub const ICON_HOME: &[u8; 8] = sys(icon::HOME);
 pub const ICON_MOON: &[u8; 8] = sys(icon::SLEEP);
 /// 8x8 aspect-compensated Globe icon for Language / Region settings.
 pub const ICON_GLOBE: &[u8; 8] = &[0x3C, 0x5A, 0xA5, 0xFF, 0xA5, 0x5A, 0x3C, 0x00];
+/// 8x8 stacked-cylinder Database icon for Storage settings.
+pub const ICON_DATABASE: &[u8; 8] = &[0x3C, 0x42, 0x3C, 0x42, 0x3C, 0x42, 0x3C, 0x00];
 pub static ICON_NONE: [u8; 8] = [0u8; 8];
 
 #[cfg(test)]

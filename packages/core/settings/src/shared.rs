@@ -32,21 +32,23 @@ pub const VIEW_SHORTCUTS: u8 = 3;
 pub const VIEW_BANDPLANS: u8 = 4;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
-pub const CAT_COUNT: u8 = 9;
-pub const CAT_LANGUAGE: u8 = 6;
-pub const CAT_SECURITY: u8 = 8;
+pub const CAT_COUNT: u8 = 10;
+pub const CAT_STORAGE: u8 = 4;
+pub const CAT_LANGUAGE: u8 = 7;
+pub const CAT_SECURITY: u8 = 9;
 
 pub const CAT_NAMES: &[u8] =
-    b"Display\0Audio\0Buttons\0Battery\0Device\0Apps\0Language\0System\0Security\0";
-pub const CAT_SLICES: [(u8, u8); 9] = [
+    b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0System\0Security\0";
+pub const CAT_SLICES: [(u8, u8); 10] = [
     (0, 6),  // Display
     (6, 6),  // Audio
     (12, 5), // Buttons
     (17, 4), // Battery  (+ dynamic "settings.battery" hooks, e.g. Power Lab)
+    (0, 0),  // Storage  (direct launch of /apps/storage.mod)
     (21, 5), // Device
     (26, 5), // Apps     (+ dynamic "settings.apps" hooks, e.g. Packages)
     (0, 0),  // Language (direct sheet)
-    (31, 3), // System   (+ dynamic "settings.system" hooks, e.g. System Info/Storage/Calib/DFU)
+    (31, 3), // System   (+ dynamic "settings.system" hooks, e.g. System Info/Calib/DFU)
     (34, 5), // Security
 ];
 pub const SUB_SLICES: [(u8, u8); 7] = [
