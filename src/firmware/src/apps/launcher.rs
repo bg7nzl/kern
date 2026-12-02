@@ -172,26 +172,24 @@ pub fn reload_launcher<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, 
 
 static mut PAGE_BADGE_BUF: [u8; 7] = [0; 7];
 
-fn format_page_badge(page: usize, total_pages: usize) -> &'static str {
-    let mut b = [0u8; 7];
+#[inline(never)]
+fn format_page_badge(page: u8, total_pages: u8) -> &'static str {
+    let dst = unsafe { &mut *core::ptr::addr_of_mut!(PAGE_BADGE_BUF) };
     let mut n = 0usize;
     for v in [page.min(99), total_pages.min(99)] {
         if n > 0 {
-            b[n] = b'/';
+            dst[n] = b'/';
             n += 1;
         }
-        if v >= 10 {
-            b[n] = b'0' + (v / 10) as u8;
+        let (q, r) = utils::math::div10_u32(v as u32);
+        if q > 0 {
+            dst[n] = b'0' + q as u8;
             n += 1;
         }
-        b[n] = b'0' + (v % 10) as u8;
+        dst[n] = b'0' + r as u8;
         n += 1;
     }
-    unsafe {
-        let dst = &mut *core::ptr::addr_of_mut!(PAGE_BADGE_BUF);
-        dst[..n].copy_from_slice(&b[..n]);
-        core::str::from_utf8_unchecked(&dst[..n])
-    }
+    unsafe { core::str::from_utf8_unchecked(&dst[..n]) }
 }
 
 #[inline(always)]
@@ -762,18 +760,10 @@ impl LauncherApp {
                     }
                     1 => {
                         if let Some(pkg_idx) = self.selected_is_user_pkg() {
-                            if !crate::orchestrator::launch_krx_shortcut_arg(
+                            let _ = crate::orchestrator::launch_krx_shortcut_arg(
                                 "/apps/pkgman.mod",
                                 (pkg_idx as u32) | 0x8000_0000,
-                            ) && let Some(pkg) =
-                                catalog::get_catalog().entries.get(pkg_idx as usize)
-                            {
-                                crate::services::show_popup(
-                                    0,
-                                    pkg.title.as_str(),
-                                    pkg.path.as_str(),
-                                );
-                            }
+                            );
                         } else if let Some(entry) = self.items.get(self.selected_idx as usize) {
                             crate::services::show_popup(0, entry.title(), "Built-in OS App");
                         }
@@ -819,9 +809,9 @@ impl LauncherApp {
         sb_cfg.title = None;
         let total = self.items.len();
         if !self.is_list_mode && total > 6 {
-            let page = utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as usize + 1;
-            let pages = (total + 5) / 6;
-            sb_cfg.left_badge = Some(format_page_badge(page, pages));
+            let page = utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as u8 + 1;
+            let pages = utils::math::div3_u16(((total + 5) >> 1) as u16).0 as u8;
+            sb_cfg.left_badge = Some(format_page_badge(page, pages.max(1)));
         }
     }
 }

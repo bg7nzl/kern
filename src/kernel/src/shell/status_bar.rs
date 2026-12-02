@@ -6,7 +6,7 @@
 //! - `MinimalOverlay`: critical safety indicators only (`TX`, `Torch`, `Lock`, `LowBatt`).
 //! - `BareFullscreen`: status bar hidden so module owns full display canvas.
 
-use crate::ui::{Icon, StatusGlyph};
+use crate::ui::Icon;
 use abi::StatusBarContext;
 
 /// Live kernel-fed hardware & RF indicator state (`16 B`, exact $2^4$).
@@ -104,15 +104,15 @@ impl RssiBarFilter {
     }
 }
 
-/// Resolved context-aware status bar slots (zero heap, fixed 6-glyph budget).
+/// Resolved context-aware status bar slots (zero heap, compact 12-byte plan).
 #[derive(Debug, Clone, Copy)]
 pub struct ResolvedStatusPlan {
     pub visible: bool,
     pub show_title: bool,
     pub show_divider: bool,
     pub signal_level: Option<u8>,
-    pub left_glyphs: [StatusGlyph; 6],
-    pub left_count: usize,
+    pub left_icons: [Icon; 6],
+    pub left_count: u8,
 }
 
 impl ResolvedStatusPlan {
@@ -127,7 +127,7 @@ impl ResolvedStatusPlan {
                     | StatusBarContext::TitledApp
             ),
             signal_level: None,
-            left_glyphs: [StatusGlyph::Builtin(Icon::Antenna); 6],
+            left_icons: [Icon::Antenna; 6],
             left_count: 0,
         };
         if !plan.visible {
@@ -135,9 +135,10 @@ impl ResolvedStatusPlan {
         }
 
         let push = |p: &mut Self, icon: Icon| {
-            if p.left_count < p.left_glyphs.len() {
-                p.left_glyphs[p.left_count] = StatusGlyph::Builtin(icon);
-                p.left_count += 1;
+            let n = p.left_count as usize;
+            if n < p.left_icons.len() {
+                p.left_icons[n] = icon;
+                p.left_count = (n + 1) as u8;
             }
         };
 
@@ -180,8 +181,8 @@ impl ResolvedStatusPlan {
     }
 
     #[inline(always)]
-    pub fn glyphs(&self) -> &[StatusGlyph] {
-        &self.left_glyphs[..self.left_count]
+    pub fn icons(&self) -> &[Icon] {
+        &self.left_icons[..self.left_count as usize]
     }
 }
 
@@ -202,36 +203,21 @@ mod tests {
         assert!(home.visible);
         assert!(!home.show_title);
         assert_eq!(home.signal_level, Some(3));
-        assert!(home.glyphs().contains(&StatusGlyph::Builtin(Icon::Antenna)));
-        assert!(
-            home.glyphs()
-                .contains(&StatusGlyph::Builtin(Icon::Flashlight))
-        );
+        assert!(home.icons().contains(&Icon::Antenna));
+        assert!(home.icons().contains(&Icon::Flashlight));
 
         // Radio canvas suppresses duplicate RSSI/Antenna but preserves Torch!
         let radio = ResolvedStatusPlan::resolve(StatusBarContext::IconicRadio, &ind);
         assert!(!radio.show_title);
         assert_eq!(radio.signal_level, None);
-        assert!(
-            !radio
-                .glyphs()
-                .contains(&StatusGlyph::Builtin(Icon::Antenna))
-        );
-        assert!(
-            radio
-                .glyphs()
-                .contains(&StatusGlyph::Builtin(Icon::Flashlight))
-        );
+        assert!(!radio.icons().contains(&Icon::Antenna));
+        assert!(radio.icons().contains(&Icon::Flashlight));
 
         // TitledApp shows title AND live background RF/RSSI + Torch
         let settings = ResolvedStatusPlan::resolve(StatusBarContext::TitledApp, &ind);
         assert!(settings.show_title);
         assert_eq!(settings.signal_level, Some(3));
-        assert!(
-            settings
-                .glyphs()
-                .contains(&StatusGlyph::Builtin(Icon::Flashlight))
-        );
+        assert!(settings.icons().contains(&Icon::Flashlight));
     }
 
     #[test]

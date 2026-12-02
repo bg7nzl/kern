@@ -556,20 +556,20 @@ impl OsCompositor {
         #[cfg(feature = "radio")]
         {
             let rv = crate::services::radio::radio_view();
-            if rv.active_freq_hz != 0 {
-                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_TUNED;
+            let rf = rv.flags;
+            let mut rflags = u8::from(rv.active_freq_hz != 0);
+            if (rf & kernel::service::radio::RADIO_FLAG_TX) != 0 {
+                rflags |= kernel::shell::status_bar::SystemIndicators::RF_TX_ACTIVE;
             }
-            if (rv.flags & kernel::service::radio::RADIO_FLAG_TX) != 0 {
-                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_TX_ACTIVE;
-            }
-            if (rv.flags & kernel::service::radio::RADIO_FLAG_RX_OPEN) != 0 {
-                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_RX_OPEN;
+            if (rf & kernel::service::radio::RADIO_FLAG_RX_OPEN) != 0 {
+                rflags |= kernel::shell::status_bar::SystemIndicators::RF_RX_OPEN;
                 ind.rssi_bars =
                     kernel::shell::status_bar::RssiBarFilter::dbm_to_bars(rv.rssi_dbm, true);
             }
-            if (rv.flags & kernel::service::radio::RADIO_FLAG_DUAL_WATCH) != 0 {
-                ind.rf_flags |= kernel::shell::status_bar::SystemIndicators::RF_DUAL_WATCH;
+            if (rf & kernel::service::radio::RADIO_FLAG_DUAL_WATCH) != 0 {
+                rflags |= kernel::shell::status_bar::SystemIndicators::RF_DUAL_WATCH;
             }
+            ind.rf_flags = rflags;
         }
         let plan = kernel::shell::status_bar::ResolvedStatusPlan::resolve(sb_cfg.context, &ind);
         if !plan.show_title {
@@ -580,9 +580,9 @@ impl OsCompositor {
         }
         let mut n = sb_cfg.left_icons.len().min(merged.len());
         merged[..n].copy_from_slice(&sb_cfg.left_icons[..n]);
-        for &g in plan.glyphs() {
+        for &ic in plan.icons() {
             if n < merged.len() {
-                merged[n] = g;
+                merged[n] = kernel::ui::StatusGlyph::Builtin(ic);
                 n += 1;
             }
         }
