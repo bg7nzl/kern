@@ -733,7 +733,10 @@ class RigWireClient:
 
     def hello(self) -> dict:
         """Perform RigWire HELLO handshake."""
-        req = struct.pack("<BBIH", 1, 1, self.session_id, 264)
+        port_s = str(getattr(self, "port", "")).lower()
+        is_usb_cdc = ("ttyacm" in port_s) or ("usbmodem" in port_s)
+        req_mtu = 264 if is_usb_cdc else 208
+        req = struct.pack("<BBIH", 1, 1, self.session_id, req_mtu)
         self._ser_rx.clear()
         try:
             if hasattr(self.ser, "reset_input_buffer"):
