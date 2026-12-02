@@ -1,0 +1,36 @@
+name = "Text Input"
+output = "textinput.mod"
+author = "KERN-SYS"
+type = "module"
+profile = "p1"
+page_size = 2048
+cache_blocks = 0
+root_max = 3072
+icon = "EDIT"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+]
+root = "main.rs"
+blocks = [
+    "page_render.rs",
+    "page_dict.rs",
+]
+
+[[action]]
+hook = "os.textinput"
+label = "Text Input"
+
+icon_8 = """
+.######.
+#......#
+#.#..#.#
+#..##..#
+#.#..#.#
+#......#
+.######.
+........
+"""
