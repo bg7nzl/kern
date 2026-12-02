@@ -131,7 +131,7 @@ impl AppRegistry {
 
     pub fn on_modal_result(app_id: usize, result: &ModalResult<'_>) -> EventResult {
         if app_id == APP_ID_LAUNCHER {
-            EventResult::Ignored
+            unsafe { (*launcher_ptr()).on_modal_result(result) }
         } else if Self::is_dynamic_loaded() {
             #[cfg(feature = "krx_native")]
             return unsafe { crate::runtime::native_runner::native_on_modal_result(result) };

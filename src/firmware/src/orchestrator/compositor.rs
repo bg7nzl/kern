@@ -521,6 +521,7 @@ pub fn show_low_battery_popup() {
 pub struct OsCompositor;
 
 impl OsCompositor {
+    #[inline(never)]
     fn render_status_bar(
         active_app_id: usize,
         canvas: &mut Canvas,
@@ -530,6 +531,7 @@ impl OsCompositor {
             [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 4];
         let mut native_center_icons =
             [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 4];
+        let mut merged = [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 6];
         let mut sb_cfg = sb_cfg_in;
         #[cfg(feature = "krx_native")]
         if active_app_id >= crate::apps::AppRegistry::count() {
@@ -545,14 +547,6 @@ impl OsCompositor {
         {
             if let Some(meta) = crate::AppRegistry::descriptor(active_app_id) {
                 sb_cfg.title = Some(meta.name);
-            }
-        }
-        let mut ctx_left_icons = [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 8];
-        let mut ctx_left_len = 0usize;
-        for &g in sb_cfg.left_icons {
-            if ctx_left_len < ctx_left_icons.len() {
-                ctx_left_icons[ctx_left_len] = g;
-                ctx_left_len += 1;
             }
         }
         let mut ind = kernel::shell::status_bar::SystemIndicators::default();
@@ -584,13 +578,15 @@ impl OsCompositor {
         if sb_cfg.signal_level.is_none() {
             sb_cfg.signal_level = plan.signal_level;
         }
+        let mut n = sb_cfg.left_icons.len().min(merged.len());
+        merged[..n].copy_from_slice(&sb_cfg.left_icons[..n]);
         for &g in plan.glyphs() {
-            if ctx_left_len < ctx_left_icons.len() && !ctx_left_icons[..ctx_left_len].contains(&g) {
-                ctx_left_icons[ctx_left_len] = g;
-                ctx_left_len += 1;
+            if n < merged.len() {
+                merged[n] = g;
+                n += 1;
             }
         }
-        sb_cfg.left_icons = &ctx_left_icons[..ctx_left_len];
+        sb_cfg.left_icons = &merged[..n];
         crate::services::draw_status_bar_cfg(canvas, &sb_cfg);
     }
 

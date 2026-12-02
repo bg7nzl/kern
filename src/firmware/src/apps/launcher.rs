@@ -194,10 +194,7 @@ pub struct LauncherApp {
     tick_counter: u8,
     selected_idx: u8,
     scroll_top: u8,
-    sheet_open: bool,
-    sheet_btn: u8,
     menu_hold_ticks: u8,
-    del_hold_ticks: u8,
     items: &'static [LauncherEntry],
     scroller: gfx::views::KineticScroller,
     repeater: gfx::views::KeyRepeater,
@@ -401,17 +398,6 @@ impl LauncherApp {
         match *event {
             Event::Tick => {
                 self.tick_counter = self.tick_counter.wrapping_add(1);
-                if self.sheet_open {
-                    if self.del_hold_ticks > 0 {
-                        self.del_hold_ticks = self.del_hold_ticks.saturating_add(1);
-                        if self.del_hold_ticks >= 20 {
-                            self.del_hold_ticks = 0;
-                            self.remove_selected_package();
-                        }
-                        return EventResult::Consumed;
-                    }
-                    return EventResult::Ignored;
-                }
                 if self.is_pressed && self.menu_hold_ticks > 0 {
                     self.menu_hold_ticks = self.menu_hold_ticks.saturating_add(1);
                     if self.menu_hold_ticks >= 12 {
@@ -436,17 +422,10 @@ impl LauncherApp {
                 };
             }
             Event::Encoder(delta) if delta != 0 => {
-                if self.sheet_open {
-                    self.step_sheet_btn(if delta > 0 { 1 } else { -1 });
-                    return EventResult::Consumed;
-                }
                 self.step_by(if delta > 0 { 1 } else { -1 }, false, true);
                 return EventResult::Consumed;
             }
             Event::Key { code, state } => {
-                if self.sheet_open {
-                    return self.on_sheet_key(code, state);
-                }
                 self.repeater.handle_key(code, state);
                 let digit_opt = code.to_digit();
                 let max_direct = if self.is_list_mode { 9 } else { 6 };
@@ -713,36 +692,20 @@ impl LauncherApp {
     }
 
     fn open_action_sheet(&mut self) {
-        self.sheet_open = true;
-        self.del_hold_ticks = 0;
-        // Default focus to [Open] (1) so accidental MENU press never hits Trash (0)
-        self.sheet_btn = 1;
+        const TAG_LAUNCHER_SHEET: u8 = 0xE0;
+        let Some(entry) = self.items.get(self.selected_idx as usize) else {
+            return;
+        };
+        let opts = if self.selected_is_user_pkg().is_some() {
+            gfx::views::SheetOptions::Packed("Open\0App Info\0Uninstall...")
+        } else {
+            gfx::views::SheetOptions::Packed("Open\0App Info")
+        };
+        let sheet = gfx::views::OptionSheet::new(entry.title(), opts, 0);
+        crate::orchestrator::compositor::active_modal_mut().show_sheet(TAG_LAUNCHER_SHEET, sheet);
         if crate::services::config().audio.key_beep != 0 {
             crate::services::play_beep(crate::services::melody::BeepType::Click);
         }
-    }
-
-    fn step_sheet_btn(&mut self, delta: i8) {
-        let min_btn: u8 = if self.selected_is_user_pkg().is_some() {
-            0
-        } else {
-            1
-        };
-        let max_btn: u8 = 2; // 0=Trash, 1=Open, 2=Info
-        if delta > 0 {
-            self.sheet_btn = if self.sheet_btn >= max_btn {
-                min_btn
-            } else {
-                self.sheet_btn + 1
-            };
-        } else {
-            self.sheet_btn = if self.sheet_btn <= min_btn {
-                max_btn
-            } else {
-                self.sheet_btn - 1
-            };
-        }
-        self.del_hold_ticks = 0;
     }
 
     fn remove_selected_package(&mut self) {
@@ -756,121 +719,66 @@ impl LauncherApp {
                 let _ = crate::services::storage_mut().remove(path_buf.as_str());
                 let entries = load_entries(Some(crate::services::storage_mut()));
                 self.set_entries(entries);
+                crate::orchestrator::compositor::active_modal_mut().show_toast("Removed", 1200);
             }
         }
-        self.sheet_open = false;
-        self.del_hold_ticks = 0;
     }
 
-    fn on_sheet_key(&mut self, code: KeyCode, state: KeyState) -> EventResult {
-        match state {
-            KeyState::Pressed => {
-                if code == KeyCode::Exit {
-                    self.sheet_open = false;
-                    self.del_hold_ticks = 0;
-                    return EventResult::Consumed;
-                }
-                if code == KeyCode::Up || code == KeyCode::Key4 || code == KeyCode::Key2 {
-                    self.step_sheet_btn(-1);
-                    return EventResult::Consumed;
-                }
-                if code == KeyCode::Down || code == KeyCode::Key6 || code == KeyCode::Key8 {
-                    self.step_sheet_btn(1);
-                    return EventResult::Consumed;
-                }
-                if code == KeyCode::Menu {
-                    match self.sheet_btn {
-                        0 if self.selected_is_user_pkg().is_some() => {
-                            self.del_hold_ticks = 1;
-                        }
-                        1 => {
-                            self.sheet_open = false;
-                            if let Some(entry) = self.items.get(self.selected_idx as usize) {
-                                self.execute_target(entry.target);
-                            }
-                        }
-                        _ => {
-                            self.sheet_open = false;
-                            if let Some(pkg_idx) = self.selected_is_user_pkg() {
-                                if !crate::orchestrator::launch_krx_shortcut_arg(
-                                    "/apps/pkgman.mod",
-                                    pkg_idx as u32,
-                                ) {
-                                    if let Some(pkg) =
-                                        catalog::get_catalog().entries.get(pkg_idx as usize)
-                                    {
-                                        crate::services::show_popup(
-                                            0,
-                                            pkg.title.as_str(),
-                                            pkg.path.as_str(),
-                                        );
-                                    }
-                                }
-                            } else if let Some(entry) = self.items.get(self.selected_idx as usize) {
-                                crate::services::show_popup(0, entry.title(), "Built-in OS App");
-                            }
+    pub fn on_modal_result(&mut self, result: &kernel::app::ModalResult<'_>) -> EventResult {
+        const TAG_LAUNCHER_SHEET: u8 = 0xE0;
+        const TAG_LAUNCHER_UNINSTALL: u8 = 0xE1;
+        match *result {
+            kernel::app::ModalResult::SheetSelected {
+                tag: TAG_LAUNCHER_SHEET,
+                index,
+            } => {
+                match index {
+                    0 => {
+                        if let Some(entry) = self.items.get(self.selected_idx as usize) {
+                            self.execute_target(entry.target);
                         }
                     }
-                    return EventResult::Consumed;
+                    1 => {
+                        if let Some(pkg_idx) = self.selected_is_user_pkg() {
+                            if !crate::orchestrator::launch_krx_shortcut_arg(
+                                "/apps/pkgman.mod",
+                                (pkg_idx as u32) | 0x8000_0000,
+                            ) && let Some(pkg) =
+                                catalog::get_catalog().entries.get(pkg_idx as usize)
+                            {
+                                crate::services::show_popup(
+                                    0,
+                                    pkg.title.as_str(),
+                                    pkg.path.as_str(),
+                                );
+                            }
+                        } else if let Some(entry) = self.items.get(self.selected_idx as usize) {
+                            crate::services::show_popup(0, entry.title(), "Built-in OS App");
+                        }
+                    }
+                    2 => {
+                        if self.selected_is_user_pkg().is_some()
+                            && let Some(entry) = self.items.get(self.selected_idx as usize)
+                        {
+                            crate::orchestrator::compositor::active_modal_mut().show_hold_confirm(
+                                TAG_LAUNCHER_UNINSTALL,
+                                entry.title(),
+                                "Hold [M] to remove\nthis package.",
+                                "Hold",
+                                "Cancel",
+                                1200,
+                            );
+                        }
+                    }
+                    _ => {}
                 }
+                EventResult::Consumed
             }
-            KeyState::Released => {
-                if code == KeyCode::Menu {
-                    self.del_hold_ticks = 0;
-                }
-                return EventResult::Consumed;
+            kernel::app::ModalResult::Confirmed(TAG_LAUNCHER_UNINSTALL) => {
+                self.remove_selected_package();
+                EventResult::Consumed
             }
-            _ => {}
-        }
-        EventResult::Consumed
-    }
-
-    fn render_action_sheet(&self, canvas: &mut Canvas) {
-        use gfx::fonts::tomthumb::FONT as TOMTHUMB;
-        let Some(entry) = self.items.get(self.selected_idx as usize) else {
-            return;
-        };
-        canvas.dim_backdrop(8);
-        canvas.fill_rect(4, 13, 120, 45, Color::Clear);
-        canvas.draw_rect(4, 13, 120, 45, Color::Fill);
-        gfx::icons::draw_icon_16(canvas, 8, 17, entry.icon_16(), Color::Fill);
-        gfx::text::draw_str_ellipsis(canvas, 28, 23, entry.title(), &TOMTHUMB, Color::Fill, 92);
-        let is_pkg = self.selected_is_user_pkg().is_some();
-        let sub = if self.del_hold_ticks > 0 {
-            "Hold to remove..."
-        } else if is_pkg {
-            "Package - Ready"
-        } else {
-            "Built-in OS App"
-        };
-        gfx::text::draw_str_ellipsis(canvas, 28, 32, sub, &TOMTHUMB, Color::Fill, 92);
-        canvas.draw_horizontal_line(8, 37, 112, Color::DarkGray);
-
-        // Far-left [Trash] (user packages only)
-        if is_pkg {
-            let fg = if self.sheet_btn == 0 {
-                draw_selection_capsule(canvas, [8, 41, 14, 13], CAPSULE_FILL_ROUND)
-            } else {
-                canvas.draw_rect(8, 41, 14, 13, Color::Fill);
-                Color::Fill
-            };
-            if let Some(trash) = gfx::icons::system_icon(::abi::icon::TRASH) {
-                gfx::icons::draw_icon_8(canvas, 11, 43, trash, fg);
-            }
-        }
-
-        // [Open] & [Info]
-        let btns: [(&str, u8, u8, u8); 2] = [("Open", 34, 40, 1), ("Info", 78, 40, 2)];
-        for (lbl, bx, bw, idx) in btns {
-            let fg = if self.sheet_btn == idx {
-                draw_selection_capsule(canvas, [bx, 41, bw, 13], CAPSULE_FILL_ROUND)
-            } else {
-                canvas.draw_rect(bx, 41, bw, 13, Color::Fill);
-                Color::Fill
-            };
-            let w = gfx::text::str_width(lbl, &TOMTHUMB);
-            let tx = bx as i16 + ((bw as i16 - w) >> 1);
-            gfx::text::draw_str(canvas, tx, 49, lbl, &TOMTHUMB, fg);
+            _ => EventResult::Ignored,
         }
     }
 
@@ -879,9 +787,6 @@ impl LauncherApp {
             self.render_list(canvas);
         } else {
             self.render_grid(canvas);
-        }
-        if self.sheet_open {
-            self.render_action_sheet(canvas);
         }
     }
 
@@ -1069,6 +974,8 @@ mod tests {
         unsafe { LauncherApp::init_at(slot.as_mut_ptr()) };
         let app = unsafe { slot.assume_init_mut() };
         app.selected_idx = 1;
+        let modal = crate::orchestrator::compositor::active_modal_mut();
+        modal.dismiss();
 
         assert_eq!(
             app.on_event(&Event::Key {
@@ -1084,17 +991,11 @@ mod tests {
             }),
             EventResult::Consumed
         );
-        assert!(app.sheet_open);
-        assert_eq!(app.sheet_btn, 1);
+        assert!(modal.is_active());
+        assert_eq!(modal.tag, 0xE0);
 
-        assert_eq!(
-            app.on_event(&Event::Key {
-                code: KeyCode::Exit,
-                state: KeyState::Pressed,
-            }),
-            EventResult::Consumed
-        );
-        assert!(!app.sheet_open);
+        modal.dismiss();
+        assert!(!modal.is_active());
         assert_eq!(app.selected_idx, 1);
     }
 }
