@@ -532,8 +532,45 @@ pub fn draw_bitmap_clipped_mode(
     for gy in gy_start..gy_end {
         let py = (y + gy as i16) as usize;
         let base_bit = gy * row_bits;
-        let page = py >> 3;
-        let mask = 1u8 << (py & 7);
+        #[cfg(not(feature = "grayscale"))]
+        if fast_mono {
+            let page = py >> 3;
+            let mask = 1u8 << (py & 7);
+            let not_mask = !mask;
+            let row_buf = unsafe { canvas.buffer.get_unchecked_mut(page) };
+            let mut bit = base_bit + gx_start;
+            let end_bit = base_bit + gx_end;
+            let mut px = clip_x0 as usize;
+            while bit < end_bit {
+                let b_idx = bit >> 3;
+                if b_idx >= bmp_len {
+                    break;
+                }
+                let sub = bit & 7;
+                let step = (8 - sub).min(end_bit - bit);
+                let mut bits = unsafe { *bitmap.get_unchecked(b_idx) } << sub;
+                if bits != 0 {
+                    let mut rem = step;
+                    let mut col = px;
+                    while bits != 0 && rem > 0 {
+                        if (bits & 0x80) != 0 {
+                            let cell = unsafe { row_buf.get_unchecked_mut(col) };
+                            match color {
+                                Color::Fill => *cell |= mask,
+                                Color::Clear => *cell &= not_mask,
+                                _ => *cell ^= mask,
+                            }
+                        }
+                        bits <<= 1;
+                        col += 1;
+                        rem -= 1;
+                    }
+                }
+                bit += step;
+                px += step;
+            }
+            continue;
+        }
         for gx in gx_start..gx_end {
             let bit = base_bit + gx;
             let b_idx = bit >> 3;
@@ -541,17 +578,6 @@ pub fn draw_bitmap_clipped_mode(
                 && ((unsafe { *bitmap.get_unchecked(b_idx) } >> (7 - (bit & 7))) & 1) != 0
             {
                 let px = (x + gx as i16) as usize;
-                #[cfg(not(feature = "grayscale"))]
-                if fast_mono {
-                    let cell =
-                        unsafe { canvas.buffer.get_unchecked_mut(page).get_unchecked_mut(px) };
-                    match color {
-                        Color::Fill => *cell |= mask,
-                        Color::Clear => *cell &= !mask,
-                        _ => *cell ^= mask,
-                    }
-                    continue;
-                }
                 canvas.draw_pixel(px as u8, py as u8, color);
             }
         }
