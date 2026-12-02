@@ -15,7 +15,7 @@ use kern_sdk::{
     krx_entry, nth_packed_slice,
 };
 
-const MAX_PKGS: usize = 12;
+const WINDOW_ROWS: usize = 5;
 const MODAL_CONFIRM_DEL: u8 = 1;
 
 #[repr(C)]
@@ -34,10 +34,11 @@ struct PkgItem {
 
 #[repr(C, align(4))]
 struct State {
-    items: [PkgItem; MAX_PKGS],
-    count: u8,
-    sel: u8,
-    top: u8,
+    rows: [PkgItem; WINDOW_ROWS],
+    total: u16,
+    sel: u16,
+    top: u16,
+    win_len: u8,
     filter: u8, // 0=All, 1=Apps, 2=Modules
     view: u8,   // 0=List, 1=InfoSheet
     tab: u8,    // 0=Info, 1=Caps, 2=Manage
@@ -149,8 +150,16 @@ fn read_at(api: &KrxApiTable, path: &[u8], off: u32, dst: &mut [u8], n: usize) -
     api.read_file_at(path, off, subslice_mut(dst, 0, n))
 }
 
+#[inline(always)]
+fn selected_item(st: &State) -> &PkgItem {
+    let rel = st.sel.saturating_sub(st.top) as usize;
+    unsafe { st.rows.get_unchecked(rel.min(WINDOW_ROWS - 1)) }
+}
+
+/// Stream-scan `/apps` with zero upper package cap: counts every matching package (`st.total`)
+/// and populates only the `WINDOW_ROWS` (`5`) currently visible rows starting at `st.top`.
 #[inline(never)]
-fn scan_packages(api: &KrxApiTable, st: &mut State) {
+fn scan_window(api: &KrxApiTable, st: &mut State) {
     let mut ent = KrxDirEntry {
         name: [0; 24],
         size: 0,
@@ -161,13 +170,17 @@ fn scan_packages(api: &KrxApiTable, st: &mut State) {
     let _ = copy_bytes(&mut path, 0, b"/apps/");
     let mut hdr = [0u8; 32];
 
-    st.count = 0;
+    let mut matched = 0u16;
+    st.win_len = 0;
     let mut off = 0u32;
-    while (st.count as usize) < MAX_PKGS
-        && api.list_dir_page(b"/apps", off, core::slice::from_mut(&mut ent)) > 0
-    {
+    while api.list_dir_page(b"/apps", off, core::slice::from_mut(&mut ent)) > 0 {
         off += 1;
         if ent.is_dir != 0 {
+            continue;
+        }
+        let in_win = matched >= st.top && (st.win_len as usize) < WINDOW_ROWS;
+        if st.filter == 0 && !in_win {
+            matched = matched.saturating_add(1);
             continue;
         }
         let raw = cstr(&ent.name);
@@ -179,22 +192,25 @@ fn scan_packages(api: &KrxApiTable, st: &mut State) {
         let plen = copy_bytes(&mut path, 6, short);
         let full = subslice(&path, 0, plen);
 
-        let dst = unsafe { st.items.get_unchecked_mut(st.count as usize) };
-        fill_bytes(
-            unsafe {
-                core::slice::from_raw_parts_mut(
-                    dst as *mut PkgItem as *mut u8,
-                    core::mem::size_of::<PkgItem>(),
-                )
-            },
-            0,
-        );
-        dst.size_kb = ((ent.size + 511) >> 10).max(1) as u16;
-        dst.ver = [1, 0, 0];
-        dst.exec_type = 1;
-        dst.icon_id = icon::APPS;
-        let _ = copy_bytes(&mut dst.file, 0, short);
-        let _ = copy_bytes(&mut dst.name, 0, short);
+        let mut exec_type = 1u8;
+        let dst = unsafe { st.rows.get_unchecked_mut((st.win_len as usize).min(WINDOW_ROWS - 1)) };
+        if in_win {
+            fill_bytes(
+                unsafe {
+                    core::slice::from_raw_parts_mut(
+                        dst as *mut PkgItem as *mut u8,
+                        core::mem::size_of::<PkgItem>(),
+                    )
+                },
+                0,
+            );
+            dst.size_kb = ((ent.size + 511) >> 10).max(1) as u16;
+            dst.ver = [1, 0, 0];
+            dst.exec_type = 1;
+            dst.icon_id = icon::APPS;
+            let _ = copy_bytes(&mut dst.file, 0, short);
+            let _ = copy_bytes(&mut dst.name, 0, short);
+        }
 
         if read_at(api, full, 0, &mut hdr, 24) >= 10 && rd16(&hdr, 0) == 0xDEC0 {
             let mut secs = rd16(&hdr, 6);
@@ -211,7 +227,12 @@ fn scan_packages(api: &KrxApiTable, st: &mut State) {
                     break;
                 }
                 let n = read_at(api, full, soff + 4, &mut hdr, (slen - 4).min(32));
-                if sid == 1 && n >= 25 {
+                if sid == 9 && n >= 1 {
+                    exec_type = byte_at(&hdr, 0);
+                    if in_win {
+                        dst.exec_type = exec_type;
+                    }
+                } else if in_win && sid == 1 && n >= 25 {
                     name_off = rd16(&hdr, 0) as u32;
                     dst.ver = [byte_at(&hdr, 2), byte_at(&hdr, 3), byte_at(&hdr, 4)];
                     let _ = copy_bytes(&mut dst.author, 0, cstr(subslice(&hdr, 7, 19)));
@@ -219,14 +240,12 @@ fn scan_packages(api: &KrxApiTable, st: &mut State) {
                     if ic < 255 {
                         dst.icon_id = ic as u8;
                     }
-                } else if sid == 2 && n >= 4 {
+                } else if in_win && sid == 2 && n >= 4 {
                     dst.caps = rd32(&hdr, 0);
-                } else if sid == 9 && n >= 1 {
-                    dst.exec_type = byte_at(&hdr, 0);
                 }
                 soff += ((slen + 3) & !3) as u32;
             }
-            if name_off >= 24 {
+            if in_win && name_off >= 24 {
                 let nn = read_at(api, full, name_off, &mut hdr, 10);
                 let nm = cstr(subslice(&hdr, 0, nn));
                 if !nm.is_empty() {
@@ -236,14 +255,18 @@ fn scan_packages(api: &KrxApiTable, st: &mut State) {
             }
         }
 
-        let is_mod = dst.exec_type >= 2;
+        let is_mod = exec_type >= 2;
         if (st.filter == 1 && is_mod) || (st.filter == 2 && !is_mod) {
             continue;
         }
-        st.count += 1;
+        if in_win {
+            st.win_len += 1;
+        }
+        matched = matched.saturating_add(1);
     }
-    if st.sel >= st.count {
-        st.sel = st.count.saturating_sub(1);
+    st.total = matched;
+    if st.sel >= st.total {
+        st.sel = st.total.saturating_sub(1);
     }
     if st.top > st.sel {
         st.top = st.sel;
@@ -252,13 +275,12 @@ fn scan_packages(api: &KrxApiTable, st: &mut State) {
 
 fn selected_path<'a>(st: &State, buf: &'a mut [u8; 32]) -> &'a [u8] {
     let p = copy_bytes(buf, 0, b"/apps/");
-    let idx = (st.sel as usize).min(MAX_PKGS - 1);
-    let it = unsafe { st.items.get_unchecked(idx) };
+    let it = selected_item(st);
     let end = copy_bytes(buf, p, cstr(&it.file));
     subslice(buf, 0, end)
 }
 
-fn step(st: &mut State, dir: i8) {
+fn step(api: &KrxApiTable, st: &mut State, dir: i8) {
     if st.view == 1 {
         st.tab = if dir < 0 {
             if st.tab == 0 { 2 } else { st.tab - 1 }
@@ -269,20 +291,24 @@ fn step(st: &mut State, dir: i8) {
         };
         return;
     }
-    if st.count == 0 {
+    if st.total == 0 {
         return;
     }
+    let prev_top = st.top;
     st.sel = if dir < 0 {
-        if st.sel == 0 { st.count - 1 } else { st.sel - 1 }
-    } else if st.sel + 1 >= st.count {
+        if st.sel == 0 { st.total - 1 } else { st.sel - 1 }
+    } else if st.sel + 1 >= st.total {
         0
     } else {
         st.sel + 1
     };
     if st.sel < st.top {
         st.top = st.sel;
-    } else if st.sel >= st.top + 5 {
-        st.top = st.sel - 4;
+    } else if st.sel >= st.top + WINDOW_ROWS as u16 {
+        st.top = st.sel - (WINDOW_ROWS as u16 - 1);
+    }
+    if st.top != prev_top {
+        scan_window(api, st);
     }
 }
 
@@ -290,7 +316,7 @@ fn step(st: &mut State, dir: i8) {
 fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
     match ev.kind {
         KRX_EV_ENCODER => {
-            step(st, if (ev.payload as i32) < 0 { -1 } else { 1 });
+            step(api, st, if (ev.payload as i32) < 0 { -1 } else { 1 });
             1
         }
         KRX_EV_KEY => {
@@ -311,33 +337,32 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     st.filter = if st.filter >= 2 { 0 } else { st.filter + 1 };
                     st.sel = 0;
                     st.top = 0;
-                    scan_packages(api, st);
+                    scan_window(api, st);
                     set_title(api, nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter));
                     return 1;
                 }
                 if k == key::UP || k == key::KEY2 {
-                    step(st, -1);
+                    step(api, st, -1);
                     return 1;
                 }
                 if k == key::DOWN || k == key::KEY8 {
-                    step(st, 1);
+                    step(api, st, 1);
                     return 1;
                 }
-                if (k == key::MENU || k == key::KEY5) && st.count > 0 {
+                if (k == key::MENU || k == key::KEY5) && st.total > 0 {
                     st.view = 1;
                     st.tab = 0;
                     st.btn = 0;
-                    let idx = (st.sel as usize).min(MAX_PKGS - 1);
-                    set_title(api, cstr(unsafe { &st.items.get_unchecked(idx).name }));
+                    set_title(api, cstr(&selected_item(st).name));
                     return 1;
                 }
             } else {
                 if k == key::KEY4 || ((k == key::UP || k == key::KEY2) && st.tab != 2) {
-                    step(st, -1);
+                    step(api, st, -1);
                     return 1;
                 }
                 if k == key::KEY6 || k == key::STAR || ((k == key::DOWN || k == key::KEY8) && st.tab != 2) {
-                    step(st, 1);
+                    step(api, st, 1);
                     return 1;
                 }
                 if k == key::UP || k == key::DOWN || k == key::KEY2 || k == key::KEY8 {
@@ -357,7 +382,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                             api.show_toast(b"Launch failed", 1000);
                         }
                     } else {
-                        let it = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_PKGS - 1)) };
+                        let it = selected_item(st);
                         api.show_confirm(
                             MODAL_CONFIRM_DEL,
                             b"Uninstall?",
@@ -373,12 +398,12 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             0
         }
         KRX_EV_MODAL => {
-            if ev.key == MODAL_CONFIRM_DEL && ev.flags == MODAL_RESULT_CONFIRMED && st.count > 0 {
+            if ev.key == MODAL_CONFIRM_DEL && ev.flags == MODAL_RESULT_CONFIRMED && st.total > 0 {
                 let mut pbuf = [0u8; 32];
                 let path = selected_path(st, &mut pbuf);
                 let _ = api.remove_file(path);
                 st.view = 0;
-                scan_packages(api, st);
+                scan_window(api, st);
                 set_title(api, b"Packages");
                 api.show_toast(b"Removed", 900);
                 return 1;
@@ -430,14 +455,13 @@ fn draw_item_row(
 fn render(api: &KrxApiTable, st: &State) {
     api.clear();
     if st.view == 0 {
-        if st.count == 0 {
-            api.draw_text(64, 34, b"No packages", FONT_TOMTHUMB, COLOR_FILL, 1);
+        if st.total == 0 {
+            txt(api, 64, 34, b"No packages", 1);
             return;
         }
         let mut row = 0u8;
-        while row < 5 && (st.top + row) < st.count {
-            let idx = ((st.top + row) as usize).min(MAX_PKGS - 1);
-            let it = unsafe { st.items.get_unchecked(idx) };
+        while row < st.win_len {
+            let it = unsafe { st.rows.get_unchecked(row as usize) };
             let mut sz = [0u8; 8];
             let mut p = push_u16(&mut sz, 0, it.size_kb);
             if p < 8 {
@@ -450,16 +474,16 @@ fn render(api: &KrxApiTable, st: &State) {
                 subslice(&sz, 0, p),
                 9 + (row as i16) * 11,
                 120,
-                (st.top + row) == st.sel,
+                (st.top + row as u16) == st.sel,
                 it.icon_id,
             );
             row += 1;
         }
-        api.draw_scrollbar(125, 9, 54, st.top as u16, 5, st.count as u16);
+        api.draw_scrollbar(125, 9, 54, st.top, WINDOW_ROWS as u16, st.total);
         return;
     }
 
-    let it = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_PKGS - 1)) };
+    let it = selected_item(st);
     const TABS: &[u8] = b"Info\0Caps\0Manage\0";
     let mut t = 0u8;
     while t < 3 {
@@ -552,18 +576,21 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 },
                 0,
             );
-            scan_packages(api, st);
             let arg = param as usize as u32;
-            if (arg & 0x8000_0000) != 0 && st.count > 0 {
-                let idx = ((arg & 0xFF) as u8).min(st.count - 1);
+            if (arg & 0x8000_0000) != 0 {
+                let idx = (arg & 0xFFFF) as u16;
                 st.sel = idx;
-                st.view = 1;
-                st.tab = 0;
-                st.btn = 0;
-                set_title(api, cstr(unsafe { &st.items.get_unchecked((idx as usize).min(MAX_PKGS - 1)).name }));
+                st.top = idx.saturating_sub((WINDOW_ROWS - 1) as u16);
+                scan_window(api, st);
+                if st.total > 0 {
+                    st.view = 1;
+                    set_title(api, cstr(&selected_item(st).name));
+                    return 1;
+                }
             } else {
-                set_title(api, b"Packages");
+                scan_window(api, st);
             }
+            set_title(api, b"Packages");
             1
         }
         KRX_OP_EVENT => {

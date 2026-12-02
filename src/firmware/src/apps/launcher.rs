@@ -170,7 +170,29 @@ pub fn reload_launcher<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, 
     crate::apps::AppRegistry::launcher_mut().set_entries(entries);
 }
 
-static PAGE_BADGES: [&str; 2] = ["1/2", "2/2"];
+static mut PAGE_BADGE_BUF: [u8; 7] = [0; 7];
+
+fn format_page_badge(page: usize, total_pages: usize) -> &'static str {
+    let mut b = [0u8; 7];
+    let mut n = 0usize;
+    for v in [page.min(99), total_pages.min(99)] {
+        if n > 0 {
+            b[n] = b'/';
+            n += 1;
+        }
+        if v >= 10 {
+            b[n] = b'0' + (v / 10) as u8;
+            n += 1;
+        }
+        b[n] = b'0' + (v % 10) as u8;
+        n += 1;
+    }
+    unsafe {
+        let dst = &mut *core::ptr::addr_of_mut!(PAGE_BADGE_BUF);
+        dst[..n].copy_from_slice(&b[..n]);
+        core::str::from_utf8_unchecked(&dst[..n])
+    }
+}
 
 #[inline(always)]
 fn is_torch_on() -> bool {
@@ -797,8 +819,9 @@ impl LauncherApp {
         sb_cfg.title = None;
         let total = self.items.len();
         if !self.is_list_mode && total > 6 {
-            let page = (utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as usize).min(1);
-            sb_cfg.left_badge = Some(PAGE_BADGES[page]);
+            let page = utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as usize + 1;
+            let pages = (total + 5) / 6;
+            sb_cfg.left_badge = Some(format_page_badge(page, pages));
         }
     }
 }
