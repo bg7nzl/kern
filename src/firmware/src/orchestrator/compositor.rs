@@ -527,19 +527,22 @@ impl OsCompositor {
         canvas: &mut Canvas,
         sb_cfg_in: kernel::app::StatusBarConfig<'_>,
     ) {
-        let mut native_left_icons =
-            [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 4];
         let mut native_center_icons =
             [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 4];
         let mut merged = [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 6];
         let mut sb_cfg = sb_cfg_in;
+        let mut n = sb_cfg.left_icons.len().min(merged.len());
+        merged[..n].copy_from_slice(&sb_cfg.left_icons[..n]);
         #[cfg(feature = "krx_native")]
         if active_app_id >= crate::apps::AppRegistry::count() {
-            crate::runtime::native_runner::apply_slot_status_icons(
+            let ln = crate::runtime::native_runner::apply_slot_status_icons(
                 &mut sb_cfg,
-                &mut native_left_icons,
+                &mut merged,
                 &mut native_center_icons,
             );
+            if ln > 0 {
+                n = ln;
+            }
         }
         if !sb_cfg.partial
             && sb_cfg.context == ::abi::StatusBarContext::TitledApp
@@ -578,8 +581,6 @@ impl OsCompositor {
         if sb_cfg.signal_level.is_none() {
             sb_cfg.signal_level = plan.signal_level;
         }
-        let mut n = sb_cfg.left_icons.len().min(merged.len());
-        merged[..n].copy_from_slice(&sb_cfg.left_icons[..n]);
         for &ic in plan.icons() {
             if n < merged.len() {
                 merged[n] = kernel::ui::StatusGlyph::Builtin(ic);

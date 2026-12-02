@@ -13,34 +13,40 @@ const HW_GPIO_PINS: [py32_hal::gpio::Pin; 4] = [
 
 fn hw_spi_transfer(cs_pin: u8, tx: &[u8], rx: &mut [u8]) -> Result<(), ()> {
     let is_flash = cs_pin == 0;
-    let cs = if is_flash {
-        bsp::pins::FLASH_CS
+    let (cs, xfer_fn, idle_fn): (
+        py32_hal::gpio::Pin,
+        fn(u8) -> Result<u8, py32_hal::spi::SpiError>,
+        fn() -> Result<(), py32_hal::spi::SpiError>,
+    ) = if is_flash {
+        (
+            bsp::pins::FLASH_CS,
+            py32_hal::spi::spi2_transfer,
+            py32_hal::spi::spi2_wait_idle,
+        )
     } else {
-        bsp::pins::LCD_CS
+        (
+            bsp::pins::LCD_CS,
+            py32_hal::spi::transfer_byte,
+            py32_hal::spi::wait_idle,
+        )
     };
     cs.set_low();
     let count = tx.len().max(rx.len());
     let mut res = Ok(());
     for i in 0..count {
-        let out_b = tx.get(i).copied().unwrap_or(0);
-        let xfer = if is_flash {
-            py32_hal::spi::spi2_transfer(out_b)
-        } else {
-            py32_hal::spi::transfer_byte(out_b)
-        };
-        let Ok(in_b) = xfer else {
-            res = Err(());
-            break;
-        };
-        if let Some(slot) = rx.get_mut(i) {
-            *slot = in_b;
+        match xfer_fn(tx.get(i).copied().unwrap_or(0)) {
+            Ok(in_b) => {
+                if let Some(slot) = rx.get_mut(i) {
+                    *slot = in_b;
+                }
+            }
+            Err(_) => {
+                res = Err(());
+                break;
+            }
         }
     }
-    let _ = if is_flash {
-        py32_hal::spi::spi2_wait_idle()
-    } else {
-        py32_hal::spi::wait_idle()
-    };
+    let _ = idle_fn();
     cs.set_high();
     res
 }

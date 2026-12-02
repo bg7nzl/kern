@@ -314,7 +314,7 @@ fn load_krx_into_slot(
     let is_paged = profile == kernel::runtime::KrxProfile::P1TransparentPaged;
 
     super::native_runner::init_native_slot();
-    let (mut entry_thumb, got_base) = match super::native_runner::bind_krx_payload_at(
+    let (entry_thumb, got_base) = match super::native_runner::bind_krx_payload_at(
         zone_a_off,
         max_arena,
         payload_read,
@@ -334,7 +334,6 @@ fn load_krx_into_slot(
     slot.got_base = got_base;
     slot.caps = required_caps;
     slot.set_pkg_path(path);
-    slot.cached_l1_slot = 0xFF;
     slot.inline_bmap_len = 0;
     if let Some((ino, depth, fsz)) = cached_extents {
         slot.pkg_ino = ino;

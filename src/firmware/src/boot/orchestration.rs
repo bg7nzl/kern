@@ -45,12 +45,7 @@ fn init_system_services(
 }
 
 #[inline(never)]
-pub fn run_boot_splash(
-    hw: &mut SystemHardware,
-    master_cfg: &MasterConfig,
-    passcode_state: &crate::security::PasscodeState,
-    adc: &Adc,
-) {
+pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let disp_cfg = &master_cfg.display;
     let audio_cfg = &master_cfg.audio;
     const SPLASH_DUR_MS: [u16; 5] = [0, 500, 1000, 2000, 3000];
@@ -59,8 +54,6 @@ pub fn run_boot_splash(
         .copied()
         .unwrap_or(1000) as u32;
     let show_splash = target_splash_ms > 0 && disp_cfg.boot_splash_mode != 0;
-
-    init_system_services(hw, master_cfg, passcode_state, adc);
 
     crate::radio_state().tone_seq.enqueue_jingle(
         hw.radio.chip_mut(),
@@ -223,24 +216,6 @@ fn boot_stage_security_check(
     false
 }
 
-/// Non-blocking check for corrupt/incompatible `/apps/settings.krx` after storage & services init.
-#[cfg(all(feature = "filesystem", feature = "krx_native"))]
-#[inline(never)]
-fn boot_stage_core_modules_check(hw: &mut SystemHardware) {
-    match crate::runtime::read_krx_summary_in_scratch(hw.filesystem, "/apps/settings.krx") {
-        Ok((_, s)) if s.abi == ::abi::VERSION => {}
-        Err(kernel::runtime::KrxLaunchError::FileNotFound) => {}
-        Ok(_) => crate::orchestrator::compositor::queue_system_alert(
-            "Core Modules",
-            "settings.krx ABI mismatch.\nUpdate via RigWire.",
-        ),
-        Err(_) => crate::orchestrator::compositor::queue_system_alert(
-            "Core Modules",
-            "settings.krx corrupted.\nReinstall via RigWire.",
-        ),
-    }
-}
-
 #[inline(never)]
 pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
     let master_cfg = crate::master_config();
@@ -251,15 +226,12 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
 
     master_cfg.load_into(hw.filesystem);
 
-    // ── STAGE 1: Clock Stabilization & USB Bring-up (<2ms) ──────────
-    // Clock is stabilized at 48 MHz for clean USB bring-up and PLL lock.
     py32_hal::rcc::set_sysclk_48mhz();
     #[cfg(feature = "usb")]
     {
         hw.usb.init();
     }
 
-    // ── STAGE 2: Instant Security & Recovery Introspection (<30ms) ──
     let showed_panic = boot_stage_security_check(hw, master_cfg, passcode_state, &adc);
 
     let _ = hw.radio.chip_mut().init();
@@ -274,17 +246,10 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
         );
     }
 
-    // ── STAGE 3: Instant Boot Splash & Concurrent System Bring-up ───
-    // Skip slow boot splash & jingle when continuing directly from the panic screen.
+    // ── STAGE 3: System Services & Optional Boot Splash ─────────────
+    init_system_services(hw, master_cfg, passcode_state, &adc);
     if !showed_panic {
-        run_boot_splash(hw, master_cfg, passcode_state, &adc);
-    } else {
-        init_system_services(hw, master_cfg, passcode_state, &adc);
-    }
-
-    #[cfg(all(feature = "filesystem", feature = "krx_native"))]
-    if !passcode_state.is_locked {
-        boot_stage_core_modules_check(hw);
+        run_boot_splash(hw, master_cfg);
     }
 
     #[cfg(feature = "usb")]

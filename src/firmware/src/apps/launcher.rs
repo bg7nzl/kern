@@ -8,7 +8,6 @@ pub mod catalog;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherTarget {
-    About,
     App(u8),
     Shortcut(Shortcut),
     Package(u8),
@@ -25,7 +24,7 @@ pub const MAX_LAUNCHER_ENTRIES: usize = 12;
 const MAX_CUSTOM_ICONS_16: usize = 8;
 
 static mut LAUNCHER_ENTRIES: [LauncherEntry; MAX_LAUNCHER_ENTRIES] = [LauncherEntry {
-    target: LauncherTarget::About,
+    target: LauncherTarget::Shortcut(Shortcut::Flashlight),
     icon_slot: 0xFF,
 }; MAX_LAUNCHER_ENTRIES];
 
@@ -52,7 +51,6 @@ impl LauncherEntry {
             LauncherTarget::App(id) if id == APP_ID_VFO as u8 => "Radio",
             LauncherTarget::App(_) => "Settings",
             LauncherTarget::Shortcut(_) => "Torch",
-            LauncherTarget::About => "About",
             LauncherTarget::Package(idx) => catalog_entry(idx).map_or("App", |e| e.title.as_str()),
         }
     }
@@ -62,7 +60,6 @@ impl LauncherEntry {
             LauncherTarget::App(id) if id == APP_ID_VFO as u8 => gfx::icons::ICON_APP_RADIO,
             LauncherTarget::App(_) => gfx::icons::ICON_APP_SETTINGS,
             LauncherTarget::Shortcut(_) => gfx::icons::ICON_APP_TORCH,
-            LauncherTarget::About => gfx::icons::ICON_APP_ABOUT,
             LauncherTarget::Package(idx) => {
                 catalog_entry(idx).map_or(gfx::icons::ICON_FOLDER, |e| e.resolved_icon_8())
             }
@@ -77,7 +74,6 @@ impl LauncherEntry {
             LauncherTarget::App(id) if id == APP_ID_VFO as u8 => gfx::icons::ICON_16_RADIO,
             LauncherTarget::App(_) => gfx::icons::ICON_16_SETTINGS,
             LauncherTarget::Shortcut(_) => gfx::icons::ICON_16_FLASHLIGHT,
-            LauncherTarget::About => gfx::icons::ICON_16_INFO,
             LauncherTarget::Package(idx) => {
                 catalog_entry(idx).map_or(gfx::icons::ICON_16_APPS, |e| e.resolved_icon_16())
             }
@@ -99,9 +95,8 @@ static BUILTIN_HEAD: [LauncherEntry; 2] = [
     LauncherEntry::builtin(LauncherTarget::App(APP_ID_SETTINGS as u8)),
 ];
 
-static BUILTIN_TAIL: [LauncherEntry; 2] = [
+static BUILTIN_TAIL: [LauncherEntry; 1] = [
     LauncherEntry::builtin(LauncherTarget::Shortcut(Shortcut::Flashlight)),
-    LauncherEntry::builtin(LauncherTarget::About),
 ];
 
 pub fn load_entries<D: kernfs::BlockDevice>(
@@ -126,7 +121,7 @@ pub fn load_entries<D: kernfs::BlockDevice>(
             let fname = app.filename();
             if !app.is_valid
                 || app.exec_type != kernel::runtime::KrxExecType::App
-                || count >= (MAX_LAUNCHER_ENTRIES - 2)
+                || count >= (MAX_LAUNCHER_ENTRIES - BUILTIN_TAIL.len())
                 || utils::format::ascii_eq_ignore_case(fname, "home.krx")
             {
                 continue;
@@ -158,8 +153,9 @@ pub fn load_entries<D: kernfs::BlockDevice>(
             }
         }
 
-        entries[count..count + 2].copy_from_slice(&BUILTIN_TAIL);
-        &entries[..count + 2]
+        let tail_len = BUILTIN_TAIL.len();
+        entries[count..count + tail_len].copy_from_slice(&BUILTIN_TAIL);
+        &entries[..count + tail_len]
     }
 }
 
@@ -369,9 +365,6 @@ impl LauncherApp {
                 if crate::services::config().audio.key_beep != 0 {
                     crate::services::play_beep(crate::services::melody::BeepType::Click);
                 }
-            }
-            LauncherTarget::About => {
-                crate::services::show_popup(0, "About KERN", crate::build_info::ABOUT_TEXT);
             }
             LauncherTarget::Package(_pkg_idx) => {
                 #[cfg(feature = "filesystem")]
@@ -717,7 +710,7 @@ impl LauncherApp {
             return;
         };
         let opts = if self.selected_is_user_pkg().is_some() {
-            gfx::views::SheetOptions::Packed("Open\0App Info\0Uninstall...\0")
+            gfx::views::SheetOptions::Packed("Open\0Package Info\0Uninstall...\0")
         } else {
             gfx::views::SheetOptions::Packed("Open\0App Info\0")
         };
@@ -866,7 +859,7 @@ mod tests {
         assert!(core::mem::size_of::<LauncherEntry>() <= 4);
         catalog::get_catalog().entries.clear();
         let entries = load_entries::<NoDev>(None);
-        assert_eq!(entries.len(), 4);
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].title(), "Radio");
         assert_eq!(entries[1].title(), "Settings");
         assert_eq!(
@@ -878,7 +871,6 @@ mod tests {
         assert_eq!(entries[0].title(), "Radio");
         assert_eq!(entries[1].title(), "Settings");
         assert_eq!(entries[2].title(), "Torch");
-        assert_eq!(entries[3].title(), "About");
         assert_eq!(entries[0].icon_16(), gfx::icons::ICON_16_RADIO);
     }
 
@@ -898,11 +890,10 @@ mod tests {
         });
 
         let entries = load_entries::<NoDev>(None);
-        assert_eq!(entries.len(), 4);
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[1].title(), "Settings");
         assert_eq!(entries[1].target, LauncherTarget::Package(0));
         assert_eq!(entries[2].title(), "Torch");
-        assert_eq!(entries[3].title(), "About");
 
         let _ = cat.entries.push(catalog::PackageCatalogEntry {
             exec_type: kernel::runtime::KrxExecType::App,
@@ -915,7 +906,7 @@ mod tests {
         });
 
         let entries = load_entries::<NoDev>(None);
-        assert_eq!(entries.len(), 4);
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].title(), "Radio");
         assert_eq!(entries[0].target, LauncherTarget::Package(1));
         assert_eq!(entries[1].target, LauncherTarget::Package(0));
@@ -929,9 +920,9 @@ mod tests {
         let mut app = core::mem::MaybeUninit::<LauncherApp>::zeroed();
         unsafe { LauncherApp::init_at(app.as_mut_ptr()) };
         let app = unsafe { app.assume_init_mut() };
-        app.selected_idx = 3;
+        app.selected_idx = 2;
         app.adjust_scroll(false);
-        assert_eq!(app.selected_idx, 3);
+        assert_eq!(app.selected_idx, 2);
         let saved_scroll = app.scroll_top;
 
         let mut canvas = Canvas::new();
@@ -944,14 +935,14 @@ mod tests {
             EventResult::Consumed
         );
         assert!(app.is_list_mode);
-        assert_eq!(app.selected_idx, 3);
+        assert_eq!(app.selected_idx, 2);
         canvas.clear();
         app.render(&mut canvas);
 
         let entries = load_entries::<NoDev>(None);
         app.set_entries(entries);
         app.adjust_scroll(false);
-        assert_eq!(app.selected_idx, 3);
+        assert_eq!(app.selected_idx, 2);
         assert_eq!(app.scroll_top, saved_scroll);
         let _ = crate::master_config().prop_set(::abi::prop::LAUNCHER_STYLE, 0);
     }

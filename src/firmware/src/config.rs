@@ -484,12 +484,6 @@ impl MasterConfig {
             repaired |= DIRTY_KEYS;
         }
 
-        let expected_nav = self.system.nav_layout();
-        if self.keys.nav_layout != expected_nav {
-            self.keys.nav_layout = expected_nav;
-            repaired |= DIRTY_KEYS;
-        }
-
         if self.system.is_k1() {
             if self.battery.battery_type < 3 || self.battery.battery_type > 5 {
                 self.battery.battery_type = 3;
