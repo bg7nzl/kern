@@ -462,20 +462,23 @@ fn on_handle_get(
         }
         (DOMAIN_STORAGE, FACET_STORAGE_DIAG) => {
             let jedec = hw.filesystem.dev.read_jedec_id();
-            let mut sb = [0u8; 32];
-            let addr = if c.inp.len() >= 4 {
-                c.rd_u32()?
+            let is_page = handle.instance == 1;
+            let addr = c.rd_u32().unwrap_or(if is_page { 0x2100 } else { 0x1000 });
+            let staging = crate::data::arena::staging_buf();
+            let (ok, crc_len, stored_off) = if is_page {
+                let tag_addr = (addr & !0xFFF) | ((addr & 0xF00) >> 4);
+                let ok = hw.filesystem.dev.read_data(addr, &mut staging[..256]).is_ok()
+                    && hw.filesystem.dev.read_data(tag_addr, &mut staging[256..272]).is_ok();
+                (ok, 256usize, 268usize)
             } else {
-                (handle.instance as u32) << 12
+                (hw.filesystem.dev.read_data(addr, &mut staging[..32]).is_ok(), 28usize, 28usize)
             };
-            let mut read_ok = hw.filesystem.dev.read_data(addr, &mut sb).is_ok();
-            let mut fourcc = u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]);
-            if c.inp.is_empty() && handle.instance == 0 && fourcc == 0xFFFF_FFFF {
-                read_ok = hw.filesystem.dev.read_data(0x1000, &mut sb).is_ok();
-                fourcc = u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]);
-            }
-            let stored_crc = u32::from_le_bytes([sb[28], sb[29], sb[30], sb[31]]);
-            let calc_crc = crypto::crc::CrcEngine::crc32(&sb[..28]);
+            let rd = |off: usize| unsafe {
+                (staging.as_ptr().add(off) as *const u32).read_unaligned()
+            };
+            let fc = rd(0);
+            let stored_crc = rd(stored_off);
+            let calc_crc = crypto::crc::CrcEngine::crc32(&staging[..crc_len]);
             let (spi2_cr1, gpioa_moder) = {
                 #[cfg(target_arch = "arm")]
                 unsafe {
@@ -489,13 +492,13 @@ fn on_handle_get(
                     (0u16, 0u32)
                 }
             };
-            let flags = (read_ok as u16)
-                | ((fourcc == 0x3253_464B) as u16) << 1
+            let flags = (ok as u16)
+                | ((fc == 0x3253_464B) as u16) << 1
                 | ((stored_crc == calc_crc) as u16) << 2;
             c.wr_u32(jedec);
             c.wr_u16(spi2_cr1);
             c.wr_u16(flags);
-            c.wr_u32(fourcc);
+            c.wr_u32(fc);
             c.wr_u32(stored_crc);
             c.wr_u32(calc_crc);
             c.wr_u32(gpioa_moder);

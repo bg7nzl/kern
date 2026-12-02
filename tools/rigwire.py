@@ -1862,6 +1862,7 @@ def main():
     subparsers.add_parser("tables", help="Query structured binary table descriptors (CORE::TABLES)")
     diag_p = subparsers.add_parser("diag", help="Query live SPI2 flash & KernFS hardware diagnostics (FACET_STORAGE_DIAG)")
     diag_p.add_argument("--addr", type=lambda s: int(s, 0), default=None, help="Optional raw SPI flash byte address to read (32 B)")
+    diag_p.add_argument("--page", type=lambda s: int(s, 0), default=None, help="Read a 256 B KernFS data/meta page at flash byte address and compare PageTag CRC-32")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -1994,8 +1995,11 @@ def main():
                 )
 
         elif args.command == "diag":
-            params = struct.pack("<I", args.addr) if args.addr is not None else b""
-            raw = client.handle_get(DOMAIN_STORAGE, 0, FACET_STORAGE_DIAG, params)
+            if args.page is not None:
+                raw = client.handle_get(DOMAIN_STORAGE, 1, FACET_STORAGE_DIAG, struct.pack("<I", args.page))
+            else:
+                params = struct.pack("<I", args.addr) if args.addr is not None else b""
+                raw = client.handle_get(DOMAIN_STORAGE, 0, FACET_STORAGE_DIAG, params)
             if len(raw) < 24:
                 raise ValueError(f"Short FACET_STORAGE_DIAG response: {len(raw)} bytes")
             jedec, spi2_cr1, flags, fourcc, stored_crc, calc_crc, gpioa_moder = struct.unpack(
