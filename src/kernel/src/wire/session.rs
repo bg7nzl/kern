@@ -100,11 +100,14 @@ impl WireSession {
 
     fn build_frame_nonce(&self, dir: u8, channel: u8, seq: u16) -> [u8; 16] {
         let mut n = [0u8; 16];
-        n[..8].copy_from_slice(&self.session_salt);
-        n[8] = dir;
-        n[9] = channel;
-        n[10..14].copy_from_slice(&self.session_epoch.to_le_bytes());
-        n[14..16].copy_from_slice(&seq.to_le_bytes());
+        let p = n.as_mut_ptr();
+        unsafe {
+            core::ptr::copy_nonoverlapping(self.session_salt.as_ptr(), p, 8);
+            *p.add(8) = dir;
+            *p.add(9) = channel;
+            core::ptr::copy_nonoverlapping(self.session_epoch.to_le_bytes().as_ptr(), p.add(10), 4);
+            core::ptr::copy_nonoverlapping(seq.to_le_bytes().as_ptr(), p.add(14), 2);
+        }
         n
     }
 

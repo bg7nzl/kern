@@ -144,6 +144,235 @@ fn require_no_write_transfer(t: &mut ActiveTransfer, now: u32) -> Result<(), Sta
     Ok(())
 }
 
+#[inline(never)]
+fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
+    c: &mut WireCursor<'_>,
+    fs: &mut kernfs::KernFS<'_, D>,
+    t: &mut ActiveTransfer,
+    next_tid: &mut u16,
+    now: u32,
+    host: &mut H,
+) -> Result<(), Status> {
+    let mode = c.rd_u8()?;
+    let total_size = c.rd_u32()?;
+    let req_chunk = c.rd_u16()?;
+    let path = c.rd_path()?;
+    if mode > TRANSFER_MODE_WRITE {
+        return Err(Status::InvalidArg);
+    }
+    let is_write = mode == TRANSFER_MODE_WRITE;
+    if is_write {
+        host.require_write_auth()?;
+    }
+    let existing = validate_regular_file(fs, path, is_write, is_write)?;
+    let open_ino = if is_write {
+        let req_sz = total_size as usize;
+        if req_sz > MAX_WIRE_FILE_SIZE {
+            return Err(Status::BadLength);
+        }
+        let is_calib = path == CALIB_PATH;
+        if is_calib {
+            if !host.is_authenticated() {
+                return Err(Status::PermissionDenied);
+            }
+            if req_sz != 512 {
+                return Err(Status::SafetyBlocked);
+            }
+        }
+        if req_sz > fs.stats().avail_bytes() + existing as usize {
+            return Err(Status::NoSpace);
+        }
+        if !is_calib {
+            fs.write_file(path, &[]).map_err(map_fs_err)?;
+        }
+        0
+    } else {
+        fs.open(path, false).map_err(map_fs_err)?.ino
+    };
+
+    let tid = *next_tid;
+    *next_tid = tid.wrapping_add(1).max(1);
+    let max_c = c.max_out.saturating_sub(8).min(256) as u16;
+    let chunk_size = req_chunk.max(16).min(max_c);
+    *t = ActiveTransfer::empty();
+    t.active = true;
+    t.mode = mode;
+    t.transfer_id = tid;
+    t.chunk_size = chunk_size;
+    t.ino = open_ino;
+    t.total_size = total_size;
+    t.last_activity_ms = now;
+    t.path.set(path);
+
+    c.wr_u16(tid);
+    c.wr_u16(chunk_size);
+    c.wr_u32(existing);
+    Ok(())
+}
+
+#[inline(never)]
+fn op_transfer_chunk<D: kernfs::BlockDevice, H: WireDataHost>(
+    c: &mut WireCursor<'_>,
+    fs: &mut kernfs::KernFS<'_, D>,
+    t: &mut ActiveTransfer,
+    now: u32,
+    host: &mut H,
+) -> Result<(), Status> {
+    let tid = c.rd_u16()?;
+    let off = c.rd_u32()? as usize;
+    let length = c.rd_u16()?;
+    require_active_transfer(t, tid, now)?;
+    if t.mode == TRANSFER_MODE_WRITE {
+        let data = c.inp;
+        let end = off.checked_add(data.len()).ok_or(Status::InvalidArg)?;
+        if end > MAX_WIRE_FILE_SIZE {
+            return Err(Status::BadLength);
+        }
+        if t.path_str() == CALIB_PATH {
+            let staging = host.staging_buf();
+            if end > staging.len() {
+                return Err(Status::BadLength);
+            }
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    data.as_ptr(),
+                    staging.as_mut_ptr().add(off),
+                    data.len(),
+                );
+            }
+        } else {
+            let mut ptr = data.as_ptr();
+            let mut left = data.len();
+            let mut cur_off = off;
+            while left > 0 {
+                let expected_off = (t.stage_off as usize) + (t.stage_len as usize);
+                if t.stage_len > 0 && cur_off != expected_off {
+                    flush_write_stage(fs, t, host)?;
+                }
+                if t.stage_len == 0 {
+                    t.stage_off = cur_off as u32;
+                }
+                let st_len = t.stage_len as usize;
+                let take = left.min(512 - st_len);
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        ptr,
+                        host.staging_buf().as_mut_ptr().add(st_len),
+                        take,
+                    );
+                    ptr = ptr.add(take);
+                }
+                t.stage_len = (st_len + take) as u16;
+                left -= take;
+                cur_off += take;
+                if t.stage_len as usize == 512 {
+                    flush_write_stage(fs, t, host)?;
+                }
+            }
+        }
+        t.current_len = t.current_len.max(end as u32);
+        c.wr_u16(tid);
+        c.wr_u16(data.len() as u16);
+        c.wr_u32(end as u32);
+    } else {
+        let len = (length as usize).min(c.max_out.saturating_sub(8).min(256));
+        let dst = unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(8), len) };
+        let n = fs.read_ino_at(t.ino, off, dst).unwrap_or(0);
+        c.wr_u16(tid);
+        c.wr_u32(off as u32);
+        c.wr_u16(n as u16);
+        c.pos = 8 + n;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_transfer_close<D: kernfs::BlockDevice, H: WireDataHost>(
+    c: &mut WireCursor<'_>,
+    fs: &mut kernfs::KernFS<'_, D>,
+    t: &mut ActiveTransfer,
+    now: u32,
+    host: &mut H,
+) -> Result<(), Status> {
+    let tid = c.rd_u16()?;
+    let expected_crc = c.rd_u32()?;
+    require_active_transfer(t, tid, now)?;
+    t.active = false;
+    let mut actual_crc = 0u32;
+    if t.mode == TRANSFER_MODE_WRITE {
+        let total_len = t.current_len as usize;
+        let is_calib = t.path_str() == CALIB_PATH;
+        if is_calib {
+            if total_len != 512 {
+                return Err(Status::SafetyBlocked);
+            }
+            actual_crc = host.commit_calib(fs)?;
+            if expected_crc != 0 && expected_crc != actual_crc {
+                return Err(Status::CorruptData);
+            }
+        } else {
+            flush_write_stage(fs, t, host)?;
+            let path = t.path_str();
+            actual_crc = stream_file_crc32(fs, path, total_len, host.staging_buf());
+            if expected_crc != 0 && expected_crc != actual_crc {
+                let _ = fs.remove(path);
+                return Err(Status::CorruptData);
+            }
+        }
+        host.on_path_mutated(t.path_str());
+    }
+    c.wr_u16(tid);
+    c.wr_u32(actual_crc);
+    Ok(())
+}
+
+#[inline(never)]
+fn op_transfer_list<D: kernfs::BlockDevice>(
+    c: &mut WireCursor<'_>,
+    fs: &mut kernfs::KernFS<'_, D>,
+    t: &mut ActiveTransfer,
+    now: u32,
+) -> Result<(), Status> {
+    let start = c.rd_u16()?;
+    let path = trim_trailing_slash(c.rd_path()?);
+    require_no_write_transfer(t, now)?;
+    match stat_or_root(fs, path) {
+        Ok((_, true)) => {}
+        Ok((_, false)) => return Err(Status::InvalidArg),
+        Err(e) => return Err(map_fs_err(e)),
+    }
+    let mut idx = 0u16;
+    let mut next_cursor = 0xFFFFu16;
+    let mut written = 0u8;
+    let max_pos = c.max_out;
+    c.pos = 3;
+    fs.list_dir(path, |name, size, _perm, is_dir| {
+        if next_cursor == 0xFFFF {
+            if idx >= start {
+                let b = name.as_bytes();
+                let nlen = b.len().min(24);
+                if c.pos + 6 + nlen > max_pos {
+                    next_cursor = idx;
+                    return;
+                }
+                c.wr_u8(is_dir as u8);
+                c.wr_u32(size as u32);
+                c.wr_u8(nlen as u8);
+                c.put(&b[..nlen]);
+                written += 1;
+            }
+            idx += 1;
+        }
+    })
+    .map_err(map_fs_err)?;
+    let end_pos = c.pos;
+    c.pos = 0;
+    c.wr_u16(next_cursor);
+    c.wr_u8(written);
+    c.pos = end_pos;
+    Ok(())
+}
+
 /// Dispatch a `CH_DATA` (0x03) opcode directly against `KernFS`.
 #[inline(never)]
 pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
@@ -156,166 +385,9 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
     host: &mut H,
 ) -> Option<Status> {
     let res: Result<(), Status> = (|| match opcode {
-        OP_TRANSFER_OPEN => {
-            let mode = c.rd_u8()?;
-            let total_size = c.rd_u32()?;
-            let req_chunk = c.rd_u16()?;
-            let path = c.rd_path()?;
-            if mode > TRANSFER_MODE_WRITE {
-                return Err(Status::InvalidArg);
-            }
-            let is_write = mode == TRANSFER_MODE_WRITE;
-            if is_write {
-                host.require_write_auth()?;
-            }
-            let existing = validate_regular_file(fs, path, is_write, is_write)?;
-            let open_ino = if is_write {
-                let req_sz = total_size as usize;
-                if req_sz > MAX_WIRE_FILE_SIZE {
-                    return Err(Status::BadLength);
-                }
-                let is_calib = path == CALIB_PATH;
-                if is_calib {
-                    if !host.is_authenticated() {
-                        return Err(Status::PermissionDenied);
-                    }
-                    if req_sz != 512 {
-                        return Err(Status::SafetyBlocked);
-                    }
-                }
-                if req_sz > fs.stats().avail_bytes() + existing as usize {
-                    return Err(Status::NoSpace);
-                }
-                if !is_calib {
-                    fs.write_file(path, &[]).map_err(map_fs_err)?;
-                }
-                0
-            } else {
-                fs.open(path, false).map_err(map_fs_err)?.ino
-            };
-
-            let tid = *next_tid;
-            *next_tid = tid.wrapping_add(1).max(1);
-            let max_c = c.max_out.saturating_sub(8).min(256) as u16;
-            let chunk_size = req_chunk.max(16).min(max_c);
-            *t = ActiveTransfer::empty();
-            t.active = true;
-            t.mode = mode;
-            t.transfer_id = tid;
-            t.chunk_size = chunk_size;
-            t.ino = open_ino;
-            t.total_size = total_size;
-            t.last_activity_ms = now;
-            t.path.set(path);
-
-            c.wr_u16(tid);
-            c.wr_u16(chunk_size);
-            c.wr_u32(existing);
-            Ok(())
-        }
-        OP_TRANSFER_CHUNK => {
-            let tid = c.rd_u16()?;
-            let off = c.rd_u32()? as usize;
-            let length = c.rd_u16()?;
-            require_active_transfer(t, tid, now)?;
-            if t.mode == TRANSFER_MODE_WRITE {
-                let data = c.inp;
-                let end = off.checked_add(data.len()).ok_or(Status::InvalidArg)?;
-                if end > MAX_WIRE_FILE_SIZE {
-                    return Err(Status::BadLength);
-                }
-                if t.path_str() == CALIB_PATH {
-                    let staging = host.staging_buf();
-                    if end > staging.len() {
-                        return Err(Status::BadLength);
-                    }
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            data.as_ptr(),
-                            staging.as_mut_ptr().add(off),
-                            data.len(),
-                        );
-                    }
-                } else {
-                    // Coalesce sequential chunks in the 512 B staging buffer into aligned
-                    // 256/512 B full-page KernFS writes (3x less flash wear, ~5x fewer commits).
-                    let mut ptr = data.as_ptr();
-                    let mut left = data.len();
-                    let mut cur_off = off;
-                    while left > 0 {
-                        let expected_off = (t.stage_off as usize) + (t.stage_len as usize);
-                        if t.stage_len > 0 && cur_off != expected_off {
-                            flush_write_stage(fs, t, host)?;
-                        }
-                        if t.stage_len == 0 {
-                            t.stage_off = cur_off as u32;
-                        }
-                        let st_len = t.stage_len as usize;
-                        let take = left.min(512 - st_len);
-                        unsafe {
-                            core::ptr::copy_nonoverlapping(
-                                ptr,
-                                host.staging_buf().as_mut_ptr().add(st_len),
-                                take,
-                            );
-                            ptr = ptr.add(take);
-                        }
-                        t.stage_len = (st_len + take) as u16;
-                        left -= take;
-                        cur_off += take;
-                        if t.stage_len as usize == 512 {
-                            flush_write_stage(fs, t, host)?;
-                        }
-                    }
-                }
-                t.current_len = t.current_len.max(end as u32);
-                c.wr_u16(tid);
-                c.wr_u16(data.len() as u16);
-                c.wr_u32(end as u32);
-            } else {
-                let len = (length as usize).min(c.max_out.saturating_sub(8).min(256));
-                let dst =
-                    unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(8), len) };
-                let n = fs.read_ino_at(t.ino, off, dst).unwrap_or(0);
-                c.wr_u16(tid);
-                c.wr_u32(off as u32);
-                c.wr_u16(n as u16);
-                c.pos = 8 + n;
-            }
-            Ok(())
-        }
-        OP_TRANSFER_CLOSE => {
-            let tid = c.rd_u16()?;
-            let expected_crc = c.rd_u32()?;
-            require_active_transfer(t, tid, now)?;
-            t.active = false;
-            let mut actual_crc = 0u32;
-            if t.mode == TRANSFER_MODE_WRITE {
-                let total_len = t.current_len as usize;
-                let is_calib = t.path_str() == CALIB_PATH;
-                if is_calib {
-                    if total_len != 512 {
-                        return Err(Status::SafetyBlocked);
-                    }
-                    actual_crc = host.commit_calib(fs)?;
-                    if expected_crc != 0 && expected_crc != actual_crc {
-                        return Err(Status::CorruptData);
-                    }
-                } else {
-                    flush_write_stage(fs, t, host)?;
-                    let path = t.path_str();
-                    actual_crc = stream_file_crc32(fs, path, total_len, host.staging_buf());
-                    if expected_crc != 0 && expected_crc != actual_crc {
-                        let _ = fs.remove(path);
-                        return Err(Status::CorruptData);
-                    }
-                }
-                host.on_path_mutated(t.path_str());
-            }
-            c.wr_u16(tid);
-            c.wr_u32(actual_crc);
-            Ok(())
-        }
+        OP_TRANSFER_OPEN => op_transfer_open(c, fs, t, next_tid, now, host),
+        OP_TRANSFER_CHUNK => op_transfer_chunk(c, fs, t, now, host),
+        OP_TRANSFER_CLOSE => op_transfer_close(c, fs, t, now, host),
         OP_TRANSFER_ABORT => {
             let tid = c.rd_u16()?;
             let _ = c.rd_u8()?;
@@ -353,46 +425,7 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
             c.wr_u32(crc);
             Ok(())
         }
-        OP_TRANSFER_LIST => {
-            let start = c.rd_u16()?;
-            let path = trim_trailing_slash(c.rd_path()?);
-            require_no_write_transfer(t, now)?;
-            match stat_or_root(fs, path) {
-                Ok((_, true)) => {}
-                Ok((_, false)) => return Err(Status::InvalidArg),
-                Err(e) => return Err(map_fs_err(e)),
-            }
-            let mut idx = 0u16;
-            let mut next_cursor = 0xFFFFu16;
-            let mut written = 0u8;
-            let max_pos = c.max_out;
-            c.pos = 3;
-            fs.list_dir(path, |name, size, _perm, is_dir| {
-                if next_cursor == 0xFFFF {
-                    if idx >= start {
-                        let b = name.as_bytes();
-                        let nlen = b.len().min(24);
-                        if c.pos + 6 + nlen > max_pos {
-                            next_cursor = idx;
-                            return;
-                        }
-                        c.wr_u8(is_dir as u8);
-                        c.wr_u32(size as u32);
-                        c.wr_u8(nlen as u8);
-                        c.put(&b[..nlen]);
-                        written += 1;
-                    }
-                    idx += 1;
-                }
-            })
-            .map_err(map_fs_err)?;
-            let end_pos = c.pos;
-            c.pos = 0;
-            c.wr_u16(next_cursor);
-            c.wr_u8(written);
-            c.pos = end_pos;
-            Ok(())
-        }
+        OP_TRANSFER_LIST => op_transfer_list(c, fs, t, now),
         OP_TRANSFER_REMOVE => {
             host.require_write_auth()?;
             let path = c.rd_path()?;
