@@ -145,12 +145,13 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     set_title(api, nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter));
                     return 1;
                 }
+                let flip = api.prop_get(kern_sdk::prop::NAV_LAYOUT) != 0;
                 if k == key::UP || k == key::KEY2 {
-                    step_list(api, st, -1);
+                    step_list(api, st, if k == key::UP && flip { 1 } else { -1 });
                     return 1;
                 }
                 if k == key::DOWN || k == key::KEY8 {
-                    step_list(api, st, 1);
+                    step_list(api, st, if k == key::DOWN && flip { -1 } else { 1 });
                     return 1;
                 }
                 if (k == key::MENU || k == key::KEY5) && st.total > 0 {
@@ -233,17 +234,18 @@ fn render(api: &KrxApiTable, st: &State) {
         let mut sz = [0u8; 10];
         let p = push_size_short(&mut sz, 0, it.size);
         let lbl = cstr(&it.name);
+        let is_sel = (st.top + row as u16) == st.sel;
         let widget = KrxWidget {
             p0: lbl.as_ptr(),
             p1: sz.as_ptr(),
             x: 2,
-            y: 11 + (row as i16) * 12,
+            y: 9 + (row as i16) * 13,
             len0: lbl.len() as u16,
             len1: p as u16,
             extra: 0,
-            w: 119,
-            h: 11,
-            a: u8::from((st.top + row as u16) == st.sel),
+            w: 120,
+            h: 13,
+            a: if is_sel { 1 | 2 } else { 0 },
             b: it.icon_id,
             _pad: [0; 2],
         };
@@ -255,8 +257,8 @@ fn render(api: &KrxApiTable, st: &State) {
         );
         row += 1;
     }
-    // Proper proportional scrollbar (x=123, y=11, h=51, scroll, total, visible=4)
-    api.draw_scrollbar(123, 11, 51, st.top, st.total, WINDOW_ROWS as u16);
+    // Exact Settings proportional scrollbar (x=124, y=9, h=52, scroll, total, visible=4)
+    api.draw_scrollbar(124, 9, 52, st.top, st.total, WINDOW_ROWS as u16);
 }
 
 fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
