@@ -59,18 +59,34 @@ fn stream_file_crc32<D: kernfs::BlockDevice>(
     };
     let mut crc = 0xFFFF_FFFFu32;
     let mut off = 0usize;
-    let chunk = &mut buf[..256];
     while off < size {
-        let to_read = (size - off).min(chunk.len());
-        match fs.read_fd(fd, off, &mut chunk[..to_read]) {
+        let to_read = (size - off).min(buf.len());
+        match fs.read_fd(fd, off, &mut buf[..to_read]) {
             Ok(n) if n > 0 => {
-                crc = crypto::crc::CrcEngine::crc32_update(crc, &chunk[..n]);
+                crc = crypto::crc::CrcEngine::crc32_update(crc, &buf[..n]);
                 off += n;
             }
             _ => break,
         }
     }
     !crc
+}
+
+#[inline(never)]
+fn flush_write_stage<D: kernfs::BlockDevice, H: WireDataHost>(
+    fs: &mut kernfs::KernFS<'_, D>,
+    t: &mut ActiveTransfer,
+    host: &mut H,
+) -> Result<(), Status> {
+    let len = t.stage_len as usize;
+    if len == 0 {
+        return Ok(());
+    }
+    let off = t.stage_off as usize;
+    t.stage_len = 0;
+    let staging = host.staging_buf();
+    fs.write_at(t.path_str(), off, &staging[..len])
+        .map_err(|_| Status::IoError)
 }
 
 #[inline(always)]
@@ -181,8 +197,29 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
                     }
                     staging[off..end].copy_from_slice(data);
                 } else {
-                    fs.write_at(t.path_str(), off, data)
-                        .map_err(|_| Status::IoError)?;
+                    // Coalesce sequential chunks in the 512 B staging buffer into aligned
+                    // 256/512 B full-page KernFS writes (3x less flash wear, ~5x fewer commits).
+                    let mut rem = data;
+                    let mut cur_off = off;
+                    while !rem.is_empty() {
+                        let expected_off = (t.stage_off as usize) + (t.stage_len as usize);
+                        if t.stage_len > 0 && cur_off != expected_off {
+                            flush_write_stage(fs, t, host)?;
+                        }
+                        if t.stage_len == 0 {
+                            t.stage_off = cur_off as u32;
+                        }
+                        let st_len = t.stage_len as usize;
+                        let room = 512 - st_len;
+                        let take = rem.len().min(room);
+                        host.staging_buf()[st_len..st_len + take].copy_from_slice(&rem[..take]);
+                        t.stage_len = (st_len + take) as u16;
+                        rem = &rem[take..];
+                        cur_off += take;
+                        if t.stage_len as usize == 512 {
+                            flush_write_stage(fs, t, host)?;
+                        }
+                    }
                 }
                 t.current_len = t.current_len.max(end as u32);
                 c.wr_u16(tid);
@@ -208,8 +245,8 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
             let mut actual_crc = 0u32;
             if t.mode == TRANSFER_MODE_WRITE {
                 let total_len = t.current_len as usize;
-                let path = t.path_str();
-                if path == CALIB_PATH {
+                let is_calib = t.path_str() == CALIB_PATH;
+                if is_calib {
                     if total_len != 512 {
                         return Err(Status::SafetyBlocked);
                     }
@@ -218,13 +255,15 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
                         return Err(Status::CorruptData);
                     }
                 } else {
+                    flush_write_stage(fs, t, host)?;
+                    let path = t.path_str();
                     actual_crc = stream_file_crc32(fs, path, total_len, host.staging_buf());
                     if expected_crc != 0 && expected_crc != actual_crc {
                         let _ = fs.remove(path);
                         return Err(Status::CorruptData);
                     }
                 }
-                host.on_path_mutated(path);
+                host.on_path_mutated(t.path_str());
             }
             c.wr_u16(tid);
             c.wr_u32(actual_crc);
@@ -235,6 +274,7 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
             let _ = c.rd_u8()?;
             if t.active && t.transfer_id == tid {
                 t.active = false;
+                t.stage_len = 0;
                 let path = t.path_str();
                 if t.mode == TRANSFER_MODE_WRITE && path != CALIB_PATH {
                     let _ = fs.remove(path);

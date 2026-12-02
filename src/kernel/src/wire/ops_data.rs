@@ -30,6 +30,9 @@ pub struct ActiveTransfer {
     pub total_size: u32,
     pub current_len: u32,
     pub last_activity_ms: u32,
+    pub stage_off: u32,
+    pub stage_len: u16,
+    pub _pad_stage: u16,
     pub path: utils::format::InlineStr<31>,
 }
 
@@ -44,6 +47,9 @@ impl ActiveTransfer {
             total_size: 0,
             current_len: 0,
             last_activity_ms: 0,
+            stage_off: 0,
+            stage_len: 0,
+            _pad_stage: 0,
             path: utils::format::InlineStr::new(),
         }
     }

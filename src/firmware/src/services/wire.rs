@@ -13,6 +13,13 @@ pub static mut CURRENT_TRANSFER: ActiveTransfer = ActiveTransfer::empty();
 static mut NEXT_TRANSFER_ID: u16 = 1;
 pub static mut ACTIVE_SUBSCRIPTION: EventSubscription = EventSubscription::empty();
 
+/// Returns `true` while a RigWire `CH_DATA` write transfer owns `KERNEL_IO_SCRATCH` (`staging_buf()`).
+#[inline(always)]
+pub fn is_write_transfer_active() -> bool {
+    let t = unsafe { &*core::ptr::addr_of!(CURRENT_TRANSFER) };
+    t.active && t.mode == TRANSFER_MODE_WRITE
+}
+
 /// Wire-ready `CORE::CAPS` reply: `[gen: u32, next_cursor: u16, count: u8, SemanticCap[7]]`.
 #[repr(C, packed)]
 struct CapsReplyWire {

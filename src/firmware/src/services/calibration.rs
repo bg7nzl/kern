@@ -255,7 +255,9 @@ pub fn reformat_storage<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     keep_calib: bool,
 ) -> Result<(), ()> {
-    let staging = crate::services::staging_buf();
+    let Some(staging) = crate::data::arena::try_staging_buf() else {
+        return Err(());
+    };
     if keep_calib {
         let loaded = read_valid_calib(vfs, CALIB_FILE_PATH, staging)
             || read_valid_calib(vfs, CALIB_BAK_PATH, staging);
@@ -274,7 +276,9 @@ pub fn reformat_storage<D: BlockDevice>(
 
 /// Populate `ActiveCalib` with compiled factory defaults using `staging_buf()`.
 pub fn init_active_defaults(active: &mut ActiveCalib) {
-    let staging = crate::services::staging_buf();
+    let Some(staging) = crate::data::arena::try_staging_buf() else {
+        return;
+    };
     fill_default_calibration(staging);
     active.load_from_block(
         CalibrationBlock::from_bytes(staging),
@@ -291,7 +295,9 @@ pub fn load_active_calib<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     mcu_uid: &[u8; 12],
 ) {
-    let staging = crate::services::staging_buf();
+    let Some(staging) = crate::data::arena::try_staging_buf() else {
+        return;
+    };
     let mut loaded = read_valid_calib(vfs, CALIB_FILE_PATH, staging);
     if !loaded {
         if read_valid_calib(vfs, CALIB_BAK_PATH, staging) {
@@ -343,7 +349,9 @@ pub fn refresh_active_band<D: BlockDevice>(
     if active.is_valid() && active.band_idx == band && active.squelch_lvl == squelch_lvl.min(9) {
         return;
     }
-    let staging = crate::services::staging_buf();
+    let Some(staging) = crate::data::arena::try_staging_buf() else {
+        return;
+    };
     if !read_valid_calib(vfs, CALIB_FILE_PATH, staging) {
         fill_default_calibration(staging);
     }
@@ -358,30 +366,35 @@ pub fn refresh_active_band<D: BlockDevice>(
     );
 }
 
-/// Stream-copy a 512-byte protected `/sys/*` file in 64-byte chunks without allocating a 512 B stack copy.
+/// Stream-copy a 512-byte protected `/sys/*` file in 32-byte chunks without allocating a 512 B stack copy.
 #[inline(never)]
 fn copy_protected_calib_file<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     src: &str,
     dst: &str,
-    chunk: &mut [u8; 64],
+    chunk: &mut [u8; 32],
 ) -> bool {
-    if vfs.file_size(src) != Ok(512) {
+    let Ok(src_fd) = vfs.open(src, false) else {
+        return false;
+    };
+    if src_fd.size != 512 {
         return false;
     }
     let _ = vfs.set_permission(dst, 0);
-    if vfs.write_file(dst, &[]).is_err() {
+    let Ok(mut dst_fd) = vfs.open(dst, true) else {
         let _ = vfs.set_permission(dst, ATTR_SYSTEM | ATTR_READ_ONLY);
         return false;
-    }
+    };
     let mut off = 0usize;
     let mut ok = true;
     while off < 512 {
-        if vfs.read_file_at(src, off, chunk) != Ok(64) || vfs.write_at(dst, off, chunk).is_err() {
+        if vfs.read_fd(src_fd, off, chunk) != Ok(32)
+            || vfs.write_fd(&mut dst_fd, off, chunk).is_err()
+        {
             ok = false;
             break;
         }
-        off += 64;
+        off += 32;
     }
     let _ = vfs.set_permission(dst, ATTR_SYSTEM | ATTR_READ_ONLY);
     ok
@@ -399,9 +412,9 @@ pub fn commit_calib_slice<D: BlockDevice>(
     }
     let new_calib: &[u8; 512] = unsafe { &*(data.as_ptr() as *const [u8; 512]) };
     let mcu_uid = bsp::uid::read_mcu_uid();
-    let mut chunk = [0u8; 64];
+    let mut chunk = [0u8; 32];
 
-    // Stream-backup existing valid calib to `/sys/calib.bak` using the 64 B scratch chunk
+    // Stream-backup existing valid calib to `/sys/calib.bak` using the 32 B scratch chunk
     // instead of holding a 512 B copy on the Cortex-M0+ call stack across KernFS GC.
     let backed_up = copy_protected_calib_file(vfs, CALIB_FILE_PATH, CALIB_BAK_PATH, &mut chunk);
 
@@ -410,13 +423,13 @@ pub fn commit_calib_slice<D: BlockDevice>(
     if read_ok {
         let mut off = 0usize;
         while off < 512 {
-            if vfs.read_file_at(CALIB_FILE_PATH, off, &mut chunk) != Ok(64)
-                || chunk != new_calib[off..off + 64]
+            if vfs.read_file_at(CALIB_FILE_PATH, off, &mut chunk) != Ok(32)
+                || chunk != new_calib[off..off + 32]
             {
                 read_ok = false;
                 break;
             }
-            off += 64;
+            off += 32;
         }
     }
 

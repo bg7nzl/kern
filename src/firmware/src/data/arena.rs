@@ -73,8 +73,13 @@ pub fn scratch_tail_bytes_mut()
 }
 
 /// Safe fallible staging buffer accessor backed by dedicated `KERNEL_IO_SCRATCH` (`512 B`).
+/// Returns `None` while an active RigWire `CH_DATA` write transfer owns the staging buffer.
 #[inline(always)]
 pub fn try_staging_buf() -> Option<&'static mut [u8; 512]> {
+    #[cfg(feature = "wire")]
+    if crate::services::wire::is_write_transfer_active() {
+        return None;
+    }
     Some(staging_buf())
 }
 
