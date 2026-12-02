@@ -35,25 +35,28 @@ pub(crate) struct PagedWindowState {
 
 #[repr(C, align(4))]
 pub(crate) struct NativeExecSlot {
+    // ── Hot 1-byte / 2-byte scalars (offset 0..16: 1-insn ldrb/ldrh) ────────
     pub(crate) pid: kernel::proc::Pid,
     pub(crate) is_loaded: bool,
     pub(crate) is_paged: bool,
     pub(crate) profile: KrxProfile,
-    pub(crate) current_page: u16,
     pub(crate) current_slot: u8,
     pub(crate) status_bar_has_custom: bool,
-    pub(crate) code_size: u16,
-    pub(crate) pkg_ino: u16,
     pub(crate) l1_depth: u8,
     pub(crate) inline_bmap_len: u8,
-    pub(crate) l1_pages: [u16; kernfs::format::MAX_L1_ROOTS],
-    #[cfg(feature = "krx_paged")]
-    pub(crate) inline_bmap: [kernel::runtime::BlockEntry; INLINE_BMAP_CAP],
+    pub(crate) current_page: u16,
+    pub(crate) code_size: u16,
+    pub(crate) pkg_ino: u16,
+    // ── Hot 4-byte / 8-byte scalars (offset 16..40: 1-insn ldr) ─────────────
     pub(crate) file_size: u32,
     pub(crate) entry_point: usize,
     pub(crate) got_base: u32,
     pub(crate) pending_start_arg: u32,
     pub(crate) caps: CapabilitySet,
+    // ── Large arrays & sub-structs at tail ──────────────────────────────────
+    pub(crate) l1_pages: [u16; kernfs::format::MAX_L1_ROOTS],
+    #[cfg(feature = "krx_paged")]
+    pub(crate) inline_bmap: [kernel::runtime::BlockEntry; INLINE_BMAP_CAP],
     pub(crate) pkg_path: utils::format::InlineStr<31>,
     #[cfg(feature = "krx_paged")]
     pub(crate) window: PagedWindowState,

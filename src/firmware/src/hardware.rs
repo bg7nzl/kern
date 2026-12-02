@@ -164,17 +164,20 @@ impl kernel::service::SerialPort for SystemSerialPort {
 
 #[repr(C)]
 pub struct SystemHardware<'a> {
+    // Hot byte-addressed orchestrator & tiny drivers first so Thumb-1 imm5/imm8 offsets reach
+    // `orchestrator.lock_mgr`, `backlight`, `audio`, `filesystem`, `lcd` without literal pools;
+    // large buffer-bearing engines (`usb`, `wire`) sit at the tail.
+    pub orchestrator: crate::orchestrator::Orchestrator,
     pub backlight: BacklightController<bsp::BspBacklight>,
     pub audio: AudioAmplifier<bsp::BspAudioPa>,
     pub filesystem: &'a mut kernfs::KernFS<'a, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+    pub lcd: St7565<bsp::LcdBus>,
     pub key_scanner: KeypadScanner<bsp::BspKeyMatrix>,
+    pub radio: kernel::service::radio::Radio<Bk4829<'a, bsp::RadioBus>>,
     #[cfg(feature = "usb")]
     pub usb: drivers::usb::UsbDriver<bsp::BspUsbBus>,
-    pub orchestrator: crate::orchestrator::Orchestrator,
     #[cfg(any(feature = "uart", feature = "usb_cdc"))]
     pub wire: kernel::wire::WireEngine<SystemSerialPort>,
-    pub radio: kernel::service::radio::Radio<Bk4829<'a, bsp::RadioBus>>,
-    pub lcd: St7565<bsp::LcdBus>,
 }
 
 pub fn apply_audio_hardware(
