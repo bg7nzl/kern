@@ -1,10 +1,12 @@
-//! Shared State & Zero-Panic Formatting Helpers for `power.mod` (Battery & Power Lab).
+//! Shared State & Helpers for `power.mod` (Battery & Power Lab) — powered by `kern_sdk::util`.
 #![allow(dead_code)]
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB,
-    KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE, KrxApiTable, KrxStatusBar,
-    Op, div_rem_10_u16,
+    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable,
+};
+pub use kern_sdk::util::{
+    byte_at, call_paged, copy_bytes, push_fixed2, push_signed_fixed1, push_u16_dec, set_byte,
+    set_status_title as set_title, subslice, udiv32,
 };
 
 pub const PAGE_LIVE: u8 = 0;
@@ -44,7 +46,6 @@ pub struct PowerState {
     pub i_ma: u16,
     pub temp_dc: i16,
     pub dv_dt_mv_min: i16,
-    // Load-sag internal resistance test state
     pub sag_v0: u16,
     pub sag_i0: u16,
     pub sag_r_mohm: u16,
@@ -53,7 +54,7 @@ pub struct PowerState {
     pub sag_saved_torch: u8,
     pub pct: u8,
     pub tab: u8,
-    pub graph_mode: u8, // 0 = Voltage mV, 1 = Current mA
+    pub graph_mode: u8,
     pub lab_sel: u8,
     pub ring_head: u8,
     pub ring_len: u8,
@@ -96,102 +97,8 @@ impl PowerState {
 }
 
 #[inline(always)]
-pub fn byte_at(s: &[u8], i: usize) -> u8 {
-    unsafe { *s.as_ptr().add(i) }
-}
-
-#[inline(always)]
-pub fn set_byte(s: &mut [u8], i: usize, v: u8) {
-    unsafe { core::ptr::write_volatile(s.as_mut_ptr().add(i), v) };
-}
-
-#[inline(always)]
-pub fn subslice(s: &[u8], a: usize, b: usize) -> &[u8] {
-    unsafe { core::slice::from_raw_parts(s.as_ptr().add(a), b.saturating_sub(a)) }
-}
-
-#[inline(never)]
-pub fn copy_bytes(dst: &mut [u8], off: usize, src: &[u8]) -> usize {
-    let cap = dst.len().saturating_sub(off);
-    let n = src.len().min(cap);
-    let mut i = 0usize;
-    while i < n {
-        set_byte(dst, off + i, byte_at(src, i));
-        i += 1;
-    }
-    off + n
-}
-
-#[inline(never)]
-pub fn udiv32(api: &KrxApiTable, n: u32, d: u32) -> u32 {
-    if d == 0 {
-        return 0;
-    }
-    api.call_op(Op::SysDiv, 0, n as usize, d as usize) as u32
-}
-
-#[inline(never)]
-pub fn push_u16_dec(buf: &mut [u8], mut pos: usize, mut v: u16, min_digits: u8) -> usize {
-    let mut tmp = [0u8; 5];
-    let mut n = 0usize;
-    while v > 0 || n == 0 || (n as u8) < min_digits {
-        let (q, r) = div_rem_10_u16(v);
-        set_byte(&mut tmp, n, b'0' + (r as u8));
-        n += 1;
-        v = q;
-        if n >= 5 {
-            break;
-        }
-    }
-    while n > 0 {
-        n -= 1;
-        if pos < buf.len() {
-            set_byte(buf, pos, byte_at(&tmp, n));
-            pos += 1;
-        }
-    }
-    pos
-}
-
-/// Format fixed-point decimal with 2 fractional digits (e.g. `784` -> `"7.84"`).
-#[inline(never)]
-pub fn push_fixed2(buf: &mut [u8], mut pos: usize, val: u16) -> usize {
-    let (hi, r1) = div_rem_10_u16(val);
-    let (whole, r10) = div_rem_10_u16(hi);
-    pos = push_u16_dec(buf, pos, whole, 1);
-    if pos + 3 <= buf.len() {
-        set_byte(buf, pos, b'.');
-        set_byte(buf, pos + 1, b'0' + (r10 as u8));
-        set_byte(buf, pos + 2, b'0' + (r1 as u8));
-        pos += 3;
-    }
-    pos
-}
-
-/// Format signed fixed-point decimal with 1 fractional digit (e.g. `-42` -> `"-4.2"`).
-#[inline(never)]
-pub fn push_signed_fixed1(buf: &mut [u8], mut pos: usize, val: i16, plus: bool) -> usize {
-    let abs_v = if val < 0 {
-        if pos < buf.len() {
-            set_byte(buf, pos, b'-');
-            pos += 1;
-        }
-        val.wrapping_neg() as u16
-    } else {
-        if plus && pos < buf.len() {
-            set_byte(buf, pos, b'+');
-            pos += 1;
-        }
-        val as u16
-    };
-    let (whole, frac) = div_rem_10_u16(abs_v);
-    pos = push_u16_dec(buf, pos, whole, 1);
-    if pos + 2 <= buf.len() {
-        set_byte(buf, pos, b'.');
-        set_byte(buf, pos + 1, b'0' + (frac as u8));
-        pos += 2;
-    }
-    pos
+pub fn call_page(api: &KrxApiTable, page_id: u8, st: &mut PowerState, cmd: u8) -> u32 {
+    call_paged(api, page_id, st, cmd)
 }
 
 #[inline(never)]
@@ -218,31 +125,6 @@ pub fn draw_tab_bar(api: &KrxApiTable, active: u8) {
         );
         i += 1;
     }
-}
-
-#[inline(never)]
-pub fn call_page(api: &KrxApiTable, page_id: u8, st: &mut PowerState, cmd: u8) -> u32 {
-    let addr = api.call_op(
-        Op::ProcExec,
-        kern_sdk::sub::proc_exec::PAGED_FAULT as usize,
-        page_id as usize,
-        0,
-    );
-    if addr == 0 {
-        return 0;
-    }
-    let f: unsafe extern "C" fn(u32, &KrxApiTable, *mut PowerState) -> u32 =
-        unsafe { core::mem::transmute(addr) };
-    unsafe { f(cmd as u32, api, st as *mut PowerState) }
-}
-
-#[inline(never)]
-pub fn set_title(api: &KrxApiTable, title: &[u8]) {
-    let mut sb: KrxStatusBar = unsafe { core::mem::zeroed() };
-    sb.flags = KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE;
-    sb.signal_level = 0xFF;
-    let _ = copy_bytes(&mut sb.title, 0, title);
-    api.set_status_bar(&sb);
 }
 
 #[inline(always)]

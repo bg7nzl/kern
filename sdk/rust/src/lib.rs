@@ -6,7 +6,7 @@
 #![no_std]
 
 pub mod hooks;
-pub use hooks::{KrxHookEntry, scan_hooks};
+pub mod util;
 pub use abi::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_DARK_GRAY, COLOR_FILL, COLOR_INVERT,
     COLOR_LIGHT_GRAY, Cap, CapabilitySet, FONT_MUMATRIX, FONT_TOMTHUMB, INTERFACE_SVC_AX25,
@@ -33,9 +33,9 @@ pub use abi::{
     SEC_FLAG_AVAILABLE, SEC_FLAG_DIGITS_ONLY, SEC_FLAG_EXPOSE_LEN, SEC_FLAG_IS_SET,
     SEC_FLAG_STEALTH, Status, TEXT_FLAG_DIGITS_ONLY, TEXT_FLAG_EXPOSE_LEN, TEXT_FLAG_PASSCODE,
     VERSION, domain, hash_app_action, hook_id, icon, idx, ipc_flags, ipc_msg_type, ipc_target,
-    pack_xy,
-    prop, scope, sub, types,
+    pack_xy, prop, scope, sub, types,
 };
+pub use hooks::{KrxHookEntry, scan_hooks};
 
 /// Divisionless `/ 10` and `% 10` for `0..=255` on ARM Cortex-M0+ (`__aeabi_uidiv`-free).
 #[inline(always)]
