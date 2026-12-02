@@ -4,7 +4,10 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice};
+use kern_sdk::textinput::{FLAG_DIGITS_ONLY, FLAG_SINGLE_LINE, FLAG_UPPER, REQ_PATH};
+use kern_sdk::{
+    KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxWidget, Op, krx_entry, nth_packed_slice,
+};
 use shared::*;
 
 /// Curated amateur radio + everyday dictionary (zero-reloc packed byte table).
@@ -91,15 +94,86 @@ fn insert_preset(st: &mut TextState) {
     st.sug_len = 0;
 }
 
-fn page_entry(cmd: u32, _api: &KrxApiTable, arg: *const ()) -> u32 {
+#[inline(never)]
+fn load_request(api: &KrxApiTable, st: &mut TextState) {
+    set_title(api, b"Text Input");
+    let nr = api.read_file(REQ_PATH, &mut st.io_scratch);
+    if nr < 6 {
+        return;
+    }
+    let _ = api.remove_file(REQ_PATH);
+    st.req_tag = byte_at(&st.io_scratch, 0);
+    st.max_len = byte_at(&st.io_scratch, 1).clamp(1, MAX_TEXT as u8);
+    st.req_flags = byte_at(&st.io_scratch, 2);
+    if (st.req_flags & FLAG_DIGITS_ONLY) != 0 {
+        st.mode = MODE_DIGITS;
+    } else if (st.req_flags & FLAG_UPPER) != 0 {
+        st.mode = MODE_UPPER;
+    }
+    if (st.req_flags & FLAG_SINGLE_LINE) != 0 {
+        st.multiline = 0;
+    }
+    let t_len = (byte_at(&st.io_scratch, 3) as usize).min(16);
+    let r_len = (byte_at(&st.io_scratch, 4) as usize).min(32);
+    let i_len = (byte_at(&st.io_scratch, 5) as usize).min(st.max_len as usize);
+    let mut pos = 6usize;
+    if pos + t_len <= nr && t_len > 0 {
+        let _ = copy_bytes(&mut st.title, 0, subslice(&st.io_scratch, pos, pos + t_len));
+        set_title(api, subslice(&st.title, 0, t_len));
+    }
+    pos += t_len;
+    if pos + r_len <= nr && r_len > 0 {
+        let _ = copy_bytes(&mut st.ret_path, 0, subslice(&st.io_scratch, pos, pos + r_len));
+        st.ret_len = r_len as u8;
+    }
+    pos += r_len;
+    if pos + i_len <= nr && i_len > 0 {
+        let _ = copy_bytes(&mut st.buf, 0, subslice(&st.io_scratch, pos, pos + i_len));
+        st.len = i_len as u8;
+        st.cursor = i_len as u8;
+    }
+}
+
+#[inline(never)]
+fn draw_presets(api: &KrxApiTable, st: &TextState) {
+    let top = if st.preset_sel >= 4 { st.preset_sel - 3 } else { 0 };
+    let mut r = 0u8;
+    while r < 4 {
+        let idx = top + r;
+        if idx >= PRESET_COUNT {
+            break;
+        }
+        let lbl = nth_packed_slice(PRESETS, idx);
+        let w = KrxWidget {
+            p0: lbl.as_ptr(),
+            p1: b"".as_ptr(),
+            x: 2,
+            y: 9 + (r as i16) * 13,
+            len0: lbl.len() as u16,
+            len1: 0,
+            extra: 0,
+            w: 120,
+            h: 13,
+            a: u8::from(idx == st.preset_sel),
+            b: 0,
+            _pad: [0; 2],
+        };
+        let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const w as usize, 0);
+        r += 1;
+    }
+    api.draw_scrollbar(124, 9, 52, top as u16, PRESET_COUNT as u16, 4);
+}
+
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut TextState) };
-    if cmd == 1 {
-        insert_preset(st);
-    } else {
-        update_suggestion(st);
+    match cmd {
+        3 => draw_presets(api, st),
+        2 => load_request(api, st),
+        1 => insert_preset(st),
+        _ => update_suggestion(st),
     }
     0
 }

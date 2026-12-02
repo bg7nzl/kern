@@ -18,6 +18,7 @@ root = "main.rs"
 blocks = [
     "page_render.rs",
     "page_dict.rs",
+    "page_guide.rs",
 ]
 
 [[action]]

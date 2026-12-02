@@ -1,5 +1,5 @@
 //! Shared State for `textinput.mod` (Full-Featured Multiline, Selection, Dictionary & Presets).
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{
     byte_at, call_paged, copy_bytes, fill_bytes, set_byte, set_status_title as set_title, subslice,
@@ -7,6 +7,7 @@ pub use kern_sdk::util::{
 
 pub const PAGE_RENDER: u8 = 0;
 pub const PAGE_DICT: u8 = 1;
+pub const PAGE_GUIDE: u8 = 2;
 
 pub const MODE_ABC_TITLE: u8 = 0; // Abc
 pub const MODE_UPPER: u8 = 1;     // ABC
@@ -19,6 +20,7 @@ pub const MAX_TEXT: usize = 128;
 #[repr(C, align(4))]
 pub struct TextState {
     pub buf: [u8; MAX_TEXT],
+    pub tap_ms: u16,
     pub len: u8,
     pub max_len: u8,
     pub cursor: u8,
@@ -27,27 +29,29 @@ pub struct TextState {
     pub multiline: u8,
     pub preset_open: u8,
     pub preset_sel: u8,
+    pub show_grid: u8,
+    pub exit_pressed: u8,
     pub req_tag: u8,
     pub req_flags: u8,
     pub ret_len: u8,
     pub scroll_row: u8,
-    // Active multi-tap state
     pub tap_key: u8,     // 0 = idle, 1..=10 = digit key 0..9 + 1
     pub tap_idx: u8,
-    pub tap_ms: u16,
     pub blink_ticks: u8,
-    // Live dictionary suggestion match
     pub sug_word_start: u8,
     pub sug_len: u8,
+    pub _pad: [u8; 3],
     pub sug_buf: [u8; 16],
     pub title: [u8; 16],
     pub ret_path: [u8; 32],
+    pub io_scratch: [u8; 192],
 }
 
 impl TextState {
     pub const fn new() -> Self {
         Self {
             buf: [0; MAX_TEXT],
+            tap_ms: 0,
             len: 0,
             max_len: 120,
             cursor: 0,
@@ -56,19 +60,22 @@ impl TextState {
             multiline: 1,
             preset_open: 0,
             preset_sel: 0,
+            show_grid: 0,
+            exit_pressed: 0,
             req_tag: 0,
             req_flags: 0,
             ret_len: 0,
             scroll_row: 0,
             tap_key: 0,
             tap_idx: 0,
-            tap_ms: 0,
             blink_ticks: 0,
             sug_word_start: 0,
             sug_len: 0,
+            _pad: [0; 3],
             sug_buf: [0; 16],
             title: [0; 16],
             ret_path: [0; 32],
+            io_scratch: [0; 192],
         }
     }
 }
