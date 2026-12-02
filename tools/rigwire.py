@@ -2002,6 +2002,19 @@ def main():
     insp_p = subparsers.add_parser("inspect", help="Zero-Flash live PY32F071 + BK4829 + KernOS silicon inspector via FACET_SYS_DEBUG")
     insp_p.add_argument("target", nargs="?", default="all", choices=["cpu", "radio", "dma", "gpio", "stack", "krx", "fs", "all"], help="Subsystem to inspect (default: all)")
     insp_p.add_argument("--elf", default=None, help="Optional firmware ELF path for symbol-aware stack/KRX inspection (auto-detects latest target/dist/*.elf)")
+
+    watch_p = subparsers.add_parser("watch", help="Zero-Flash live register/SRAM/radio diff monitor (highlights bit changes in real time)")
+    watch_p.add_argument("space", choices=["mem", "flash", "radio"], help="Address space: mem (MCU/MMIO), flash (PY25Q16), radio (BK4829 regs)")
+    watch_p.add_argument("addr", type=lambda s: int(s, 0), help="Start address or register index (hex or dec)")
+    watch_p.add_argument("length", nargs="?", type=lambda s: int(s, 0), default=4, help="Byte length (or register count for radio, default: 4)")
+    watch_p.add_argument("--interval", type=float, default=0.2, help="Poll interval in seconds (default: 0.2)")
+    watch_p.add_argument("--count", type=int, default=0, help="Optional max poll iterations (0 = run until Ctrl-C)")
+
+    dump_p = subparsers.add_parser("dump", help="Zero-Flash full MCU Flash/SRAM/OTP or SPI Flash binary snapshot via FACET_SYS_DEBUG")
+    dump_p.add_argument("space", choices=["mem", "flash"], help="Address space: mem (MCU Flash/OTP/SRAM), flash (PY25Q16 SPI Flash)")
+    dump_p.add_argument("addr", type=lambda s: int(s, 0), help="Start byte address (e.g. 0x20000000 for SRAM, 0x08000000 for MCU Flash)")
+    dump_p.add_argument("length", type=lambda s: int(s, 0), help="Total bytes to dump (e.g. 16384 for full SRAM)")
+    dump_p.add_argument("output", help="Local output file path")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -2308,6 +2321,65 @@ def main():
                 print("  [KernFS v2.1 & PY25Q16 SPI Flash]")
                 print(f"    JEDEC={jedec:#08x}  SPI2_CR1={spi2_cr1:#06x} (SPE={(spi2_cr1 >> 6) & 1}, BR={(spi2_cr1 >> 3) & 7})")
                 print(f"    Files={active_f}  Sectors: used={used_s} free={free_s} del={del_s} total={tot_s}  Wear={wear}")
+
+        elif args.command == "watch":
+            sp_map = {"mem": DEBUG_SPACE_MCU, "flash": DEBUG_SPACE_FLASH, "radio": DEBUG_SPACE_RADIO}
+            sp = sp_map[args.space]
+            byte_len = args.length * 2 if sp == DEBUG_SPACE_RADIO else args.length
+            prev: bytes | None = None
+            n = 0
+            print(f"  Watching {args.space} @ {args.addr:#010x} ({args.length} {'regs' if sp == DEBUG_SPACE_RADIO else 'B'}) every {args.interval:.2f}s (Ctrl-C to stop)...")
+            try:
+                while args.count == 0 or n < args.count:
+                    cur = client.debug_read(sp, args.addr, byte_len)
+                    n += 1
+                    if cur != prev:
+                        ts = time.strftime("%H:%M:%S")
+                        if sp == DEBUG_SPACE_RADIO:
+                            parts = []
+                            for i in range(0, len(cur) - 1, 2):
+                                v = struct.unpack_from("<H", cur, i)[0]
+                                reg = args.addr + (i >> 1)
+                                if prev is not None and len(prev) > i + 1:
+                                    pv = struct.unpack_from("<H", prev, i)[0]
+                                    if pv != v:
+                                        parts.append(f"R{reg:02X}={v:#06x}(Δ{pv ^ v:#06x})")
+                                        continue
+                                parts.append(f"R{reg:02X}={v:#06x}")
+                            print(f"  [{ts} #{n}] " + " ".join(parts))
+                        elif len(cur) == 4:
+                            v = struct.unpack("<I", cur)[0]
+                            delta = f" (Δ {struct.unpack('<I', prev)[0] ^ v:#010x})" if prev is not None else ""
+                            print(f"  [{ts} #{n}] {args.addr:#010x} = {v:#010x}{delta}")
+                        else:
+                            print(f"  [{ts} #{n}] {cur.hex()}")
+                        prev = cur
+                    if args.count == 0 or n < args.count:
+                        time.sleep(max(0.02, args.interval))
+            except KeyboardInterrupt:
+                print("\n  Watch stopped.")
+
+        elif args.command == "dump":
+            sp = DEBUG_SPACE_MCU if args.space == "mem" else DEBUG_SPACE_FLASH
+            t0 = time.monotonic()
+            out = bytearray()
+            chunk_sz = max(16, (client.max_payload - 4) & ~3)
+            cur = args.addr
+            rem = args.length
+            print(f"  Dumping {args.length} B from {args.space} @ {args.addr:#010x} -> {args.output} ...")
+            while rem > 0:
+                take = min(rem, chunk_sz)
+                blk = client.debug_read(sp, cur, take)
+                if not blk:
+                    break
+                out.extend(blk)
+                cur += len(blk)
+                rem -= len(blk)
+            with open(args.output, "wb") as f:
+                f.write(out)
+            dt = max(1e-6, time.monotonic() - t0)
+            crc = crc32_ieee(bytes(out))
+            print(f"  Saved {len(out)} B in {dt:.2f}s ({len(out) / 1024.0 / dt:.1f} KB/s, CRC-32 {crc:#010x}).")
 
         elif args.command in ("info", "status"):
             sys_t = client.get_system_telemetry()
