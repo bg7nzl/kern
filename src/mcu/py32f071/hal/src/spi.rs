@@ -77,6 +77,20 @@ pub fn init() {
     set_spi_br(SPI1, 0b001);
 }
 
+/// Select `SPI2` prescaler (`BR[2:0]`) keeping `PY25Q16` flash clock `<= 12 MHz` across all
+/// `PCLK` frequencies (`24 MHz / 2 = 12 MHz`, `48 MHz / 4 = 12 MHz`, `72 MHz / 8 = 9 MHz`) so
+/// back-to-back `DMA1_Ch3/Ch4` flash reads never violate MISO setup/hold on UV-K1/K5/K10Pro PCBs.
+#[inline(always)]
+const fn spi2_br_for_pclk(pclk_hz: u32) -> u32 {
+    if pclk_hz > 48_000_000 {
+        0b010 // /8 = 9 MHz @ 72 MHz
+    } else if pclk_hz > 24_000_000 {
+        0b001 // /4 = 12 MHz @ 48 MHz (8 MHz @ 32 MHz)
+    } else {
+        0b000 // /2 = 12 MHz @ 24 MHz (8 MHz @ 16 MHz)
+    }
+}
+
 /// Initialize SPI2 peripheral for Flash + DMA1 Ch3 (`SPI2_RX`) and Ch4 (`SPI2_TX`).
 /// PA0 (SCK, AF8), PA1 (MOSI, AF9), PA2 (MISO, AF9).
 pub fn init_spi2() {
@@ -88,27 +102,21 @@ pub fn init_spi2() {
 
     let sck = Pin::new(gpio::GPIOA_BASE, 0);
     sck.set_pull(pac::gpio::PULL_UP);
-    sck.configure_af(8, pac::gpio::SPEED_MEDIUM);
+    sck.configure_af(8, pac::gpio::SPEED_HIGH);
 
     let mosi = Pin::new(gpio::GPIOA_BASE, 1);
     mosi.set_pull(pac::gpio::PULL_NONE);
-    mosi.configure_af(9, pac::gpio::SPEED_MEDIUM);
+    mosi.configure_af(9, pac::gpio::SPEED_HIGH);
 
     let miso = Pin::new(gpio::GPIOA_BASE, 2);
     miso.set_pull(pac::gpio::PULL_NONE);
-    miso.configure_af(9, pac::gpio::SPEED_MEDIUM);
+    miso.configure_af(9, pac::gpio::SPEED_HIGH);
 
     // Bind DMA1 Channel 3 -> SPI2_RX (0x05) and Channel 4 -> SPI2_TX (0x06)
     DmaChannel::new(CH_SPI2_RX).remap(req::SPI2_RX);
     DmaChannel::new(CH_SPI2_TX).remap(req::SPI2_TX);
 
-    // BR=/2 = 24MHz (or /4 = 18MHz when PCLK > 48MHz)
-    let br = if rcc::sysclk_hz() > 48_000_000 {
-        0b001
-    } else {
-        0b000
-    };
-    set_spi_br(SPI2, br);
+    set_spi_br(SPI2, spi2_br_for_pclk(rcc::sysclk_hz()));
 }
 
 static SPI1_BASE_BR: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0b001);
@@ -158,7 +166,7 @@ pub fn set_spi1_speed(speed: Spi1Speed) {
 }
 
 /// Resynchronize SPI1 (LCD) and SPI2 (Flash) prescalers after APB clock changes
-/// so LCD SCK stays <= 12 MHz and Flash SCK stays <= 24 MHz.
+/// so LCD SCK stays <= 12 MHz and Flash SCK stays <= 12 MHz.
 pub fn resync_clock(pclk_hz: u32) {
     let apb2 = unsafe { pac::rcc::RCC_APB2ENR.read_volatile() };
     if (apb2 & pac::rcc::APB2ENR_SPI1) != 0 {
@@ -172,8 +180,7 @@ pub fn resync_clock(pclk_hz: u32) {
     }
     let apb1 = unsafe { pac::rcc::RCC_APB1ENR.read_volatile() };
     if (apb1 & pac::rcc::APB1ENR_SPI2) != 0 {
-        let br = if pclk_hz > 48_000_000 { 0b001 } else { 0b000 };
-        set_spi_br(SPI2, br);
+        set_spi_br(SPI2, spi2_br_for_pclk(pclk_hz));
     }
 }
 

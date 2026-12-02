@@ -238,16 +238,25 @@ STATUS_NAMES = {
 }
 
 # ── PROTOCOL PRIMITIVES ───────────────────────────────────────────────────────
-def crc16_ccitt(data: bytes) -> int:
-    """CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF)."""
-    crc = 0xFFFF
-    for b in data:
-        crc ^= (b << 8)
+def _build_crc16_table() -> tuple[int, ...]:
+    tbl = []
+    for i in range(256):
+        c = i << 8
         for _ in range(8):
-            if crc & 0x8000:
-                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
-            else:
-                crc = (crc << 1) & 0xFFFF
+            c = ((c << 1) ^ 0x1021) & 0xFFFF if (c & 0x8000) else (c << 1) & 0xFFFF
+        tbl.append(c)
+    return tuple(tbl)
+
+
+_CRC16_LUT = _build_crc16_table()
+
+
+def crc16_ccitt(data: bytes) -> int:
+    """CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) via 256-entry lookup table."""
+    crc = 0xFFFF
+    lut = _CRC16_LUT
+    for b in data:
+        crc = ((crc << 8) ^ lut[((crc >> 8) ^ b) & 0xFF]) & 0xFFFF
     return crc
 
 
@@ -565,7 +574,7 @@ class RigWireClient:
         self.timeout = timeout
         self.session_id = 0x4B45524E  # "KERN"
         self.sequence = 1
-        self.max_payload = 264
+        self.max_payload = 208  # Safe UART baseline until hello() negotiates USB 264B MTU
         self._ser_rx = bytearray()
         self.last_rtt_ms = 0.0
         self._fb_cache: bytearray | None = None
@@ -603,6 +612,10 @@ class RigWireClient:
                             rx.extend(c2)
 
     def _encode_record(self, service: int, opcode: int, payload: bytes = b"") -> bytes:
+        frame, _seq = self._encode_record_with_seq(service, opcode, payload)
+        return frame
+
+    def _encode_record_with_seq(self, service: int, opcode: int, payload: bytes = b"") -> tuple[bytes, int]:
         seq = 0 if service == SERVICE_CORE else self.sequence
         if service != SERVICE_CORE:
             self.sequence = (self.sequence + 1) & 0xFFFF
@@ -621,13 +634,17 @@ class RigWireClient:
         raw = header + payload
         crc = crc16_ccitt(raw)
         raw += struct.pack("<H", crc)
-        return cobs_encode(raw) + b"\x00"
+        return cobs_encode(raw) + b"\x00", seq
 
     def send_record(self, service: int, opcode: int, payload: bytes = b"") -> bytes:
         t0 = time.monotonic()
-        frame = self._encode_record(service, opcode, payload)
+        frame, seq = self._encode_record_with_seq(service, opcode, payload)
         self.ser.write(frame)
-        resp = self.read_response(expected_service=service, expected_opcode=opcode)
+        resp = self.read_response(
+            expected_service=service,
+            expected_opcode=opcode,
+            expected_seq=None if service == SERVICE_CORE else seq,
+        )
         self.last_rtt_ms = (time.monotonic() - t0) * 1000.0
         return resp
 
@@ -643,7 +660,13 @@ class RigWireClient:
             pass
         return self.hello()
 
-    def read_response(self, expected_service: int, expected_opcode: int, timeout_override: float | None = None) -> bytes:
+    def read_response(
+        self,
+        expected_service: int,
+        expected_opcode: int,
+        timeout_override: float | None = None,
+        expected_seq: int | None = None,
+    ) -> bytes:
         wait_s = max(0.15, float(self.timeout if timeout_override is None else timeout_override))
         wall_deadline = time.time() + wait_s
         mono_deadline = time.monotonic() + wait_s
@@ -669,6 +692,10 @@ class RigWireClient:
                 continue
             if cand[2] != expected_service or cand[3] != expected_opcode:
                 continue
+            if expected_seq is not None:
+                rx_seq = struct.unpack_from("<H", cand, 4)[0]
+                if rx_seq != expected_seq:
+                    continue
             decoded = cand
             break
 
@@ -1289,8 +1316,8 @@ class RigWireClient:
 
     def _validate_remote_path(self, path: str):
         raw = path.encode("utf-8")
-        if not path.startswith("/") or len(raw) > 32 or "//" in path or ".." in path:
-            raise ValueError(f"Invalid KernFS path '{path}' (must start with /, <= 32 bytes)")
+        if not path.startswith("/") or len(raw) > 31 or "//" in path or ".." in path:
+            raise ValueError(f"Invalid KernFS path '{path}' (must start with /, <= 31 bytes)")
 
     def _abort_transfer(self, tid: int, reason: int = 0):
         try:
@@ -1710,16 +1737,60 @@ def run_protocol_tests():
     if os.path.exists(sample_krx):
         kinfo = validate_krx_package(open(sample_krx, "rb").read())
         assert kinfo["name"] and kinfo["class_name"] == "Native"
-    bad_crc = bytearray(open(sample_krx, "rb").read())
-    bad_crc[-1] ^= 0xFF
-    try:
-        validate_krx_package(bytes(bad_crc))
-        raise AssertionError("Corrupt KRX CRC should fail")
-    except ValueError:
-        pass
+        bad_crc = bytearray(open(sample_krx, "rb").read())
+        bad_crc[-1] ^= 0xFF
+        try:
+            validate_krx_package(bytes(bad_crc))
+            raise AssertionError("Corrupt KRX CRC should fail")
+        except ValueError:
+            pass
     page_blob = struct.pack("<HBBIB", 4, 1, 0, 1234, 5) + b"a.krx"
     nc, ents = parse_dir_list_page(page_blob)
     assert nc == 4 and len(ents) == 1 and ents[0]["name"] == "a.krx" and ents[0]["size"] == 1234
+    print("PASSED")
+
+    print("Test 9: Sequence Filtering, Error Decoding & Path Limits...", end=" ")
+    class _LoopbackSer:
+        def __init__(self, frames: bytes):
+            self.buf = bytearray(frames)
+            self.is_open = True
+        def read_until_zero(self, _deadline: float):
+            idx = self.buf.find(0)
+            if idx == -1:
+                return None
+            out = bytes(self.buf[:idx])
+            del self.buf[:idx + 1]
+            return out
+        def close(self):
+            self.is_open = False
+
+    def _mk_resp(svc: int, op: int, seq: int, payload: bytes, err: bool = False) -> bytes:
+        fl = FLAG_RESP | (FLAG_ERR if err else 0)
+        raw = struct.pack("<BBBBHH", WIRE_IDENT, fl, svc, op, seq, len(payload)) + payload
+        raw += struct.pack("<H", crc16_ccitt(raw))
+        return cobs_encode(raw) + b"\x00"
+
+    c = RigWireClient.__new__(RigWireClient)
+    c.timeout = 0.5
+    c._ser_rx = bytearray()
+    c.ser = _LoopbackSer(
+        _mk_resp(SERVICE_DATA, OP_TRANSFER_STAT, 1, b"\x00" * 10)
+        + _mk_resp(SERVICE_DATA, OP_TRANSFER_STAT, 2, b"\x01\x00" + struct.pack("<II", 42, 0x12345678))
+        + _mk_resp(SERVICE_DATA, OP_TRANSFER_OPEN, 3, bytes([12]), err=True)
+    )
+    got = c.read_response(SERVICE_DATA, OP_TRANSFER_STAT, expected_seq=2)
+    assert got[:2] == b"\x01\x00" and struct.unpack("<I", got[2:6])[0] == 42
+    try:
+        c.read_response(SERVICE_DATA, OP_TRANSFER_OPEN, expected_seq=3)
+        raise AssertionError("Expected RigWireError for FLAG_ERR")
+    except RigWireError as e:
+        assert e.status_code == 12 and e.status_name == "LOW_POWER"
+    c._validate_remote_path("/apps/" + "a" * 25)  # 31 bytes OK
+    try:
+        c._validate_remote_path("/apps/" + "a" * 26)  # 32 bytes rejected
+        raise AssertionError("32-byte path must be rejected")
+    except ValueError:
+        pass
     print("PASSED")
 
     print("\n✨ All RigWire protocol self-tests passed with 100% conformance!")
@@ -1781,6 +1852,7 @@ def main():
     subparsers.add_parser("hello", help="Perform HELLO handshake and inspect device profiles")
     subparsers.add_parser("ping", help="Ping device and measure round-trip latency and uptime")
     subparsers.add_parser("caps", help="Query advertised hardware capabilities catalogue")
+    subparsers.add_parser("tables", help="Query structured binary table descriptors (CORE::TABLES)")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -1898,7 +1970,19 @@ def main():
             recs = client.caps()
             print(f"  Discovered {len(recs)} capability records:")
             for r in recs:
-                print(f"    - Type 0x{r['type']:02x} ({len(r['data'])} bytes): {r['data'].hex()}")
+                print(
+                    f"    - {r['domain']}/{r['driver']}#{r['instance']} "
+                    f"(rev={r['rev']}, obj={r['object']:#06x}, flags={r['flags']:#010x})"
+                )
+
+        elif args.command == "tables":
+            tbls = client.tables()
+            print(f"  Discovered {len(tbls)} structured tables:")
+            for t in tbls:
+                print(
+                    f"    - {t['tag']}  rec={t['record_size']}B  cap={t['capacity']}  "
+                    f"v{t['schema_ver']}  flags={t['flags']:#04x}"
+                )
 
         elif args.command in ("info", "status"):
             sys_t = client.get_system_telemetry()
