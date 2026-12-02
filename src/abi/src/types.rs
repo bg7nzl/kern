@@ -928,6 +928,24 @@ impl KrxApiTable {
     }
 
     #[inline(always)]
+    pub fn append_file(&self, path: &[u8], data: &[u8]) -> bool {
+        let req = KrxFsReq {
+            path: path.as_ptr(),
+            buf: data.as_ptr() as *mut u8,
+            offset: 0,
+            len: data.len() as u16,
+            path_len: path.len() as u8,
+            extra: 0,
+        };
+        self.call_op(
+            Op::FsWrite,
+            crate::sub::fs_write::APPEND as usize,
+            &req as *const KrxFsReq as usize,
+            0,
+        ) == 0
+    }
+
+    #[inline(always)]
     pub fn read_file_at(&self, path: &[u8], offset: u32, out: &mut [u8]) -> usize {
         let req = KrxFsReq {
             path: path.as_ptr(),

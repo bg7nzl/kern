@@ -24,8 +24,8 @@ fn dev_prompt(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
 
 #[inline(never)]
 fn dev_apply(api: &KrxApiTable, st: &mut SharedState, is_model_pick: bool, arg: u8) {
-    let mut cfg = [0u8; 80];
-    if api.read_file(b"/pref/system.cfg", &mut cfg) < 80 {
+    let cfg = unsafe { &mut *(st.sheet_buf.as_mut_ptr() as *mut [u8; 80]) };
+    if api.read_file(b"/pref/system.cfg", cfg) < 80 {
         return;
     }
     if is_model_pick {
@@ -34,22 +34,22 @@ fn dev_apply(api: &KrxApiTable, st: &mut SharedState, is_model_pick: bool, arg: 
             return;
         }
         let m = arg.min(1);
-        set_byte(&mut cfg, 1, m);
+        set_byte(cfg, 1, m);
         st.dev_model_idx = m;
         copy_trimmed(&mut st.str_fields[4], if m == 0 { b"UV-K1" } else { b"UV-K5 V3" });
     } else {
-        let mut txt = [0u8; 16];
-        let n = api.get_modal_text(&mut txt);
-        let s = subslice(&txt, 0, n);
+        let txt = unsafe { &mut *(st.fmt_buf.as_mut_ptr() as *mut [u8; 16]) };
+        let n = api.get_modal_text(txt);
+        let s = subslice(txt, 0, n);
         match arg {
             MODAL_TEXT_OWNER => {
-                let f = subslice_mut(&mut cfg, 8, 20);
+                let f = subslice_mut(cfg, 8, 20);
                 fill_bytes(f, b' ');
                 let _ = copy_bytes(f, 0, s);
                 copy_trimmed(&mut st.str_fields[5], f);
             }
             MODAL_TEXT_TAG => {
-                let f = subslice_mut(&mut cfg, 20, 28);
+                let f = subslice_mut(cfg, 20, 28);
                 fill_bytes(f, b' ');
                 let _ = copy_bytes(f, 0, s);
                 copy_trimmed(&mut st.str_fields[6], f);
@@ -58,27 +58,27 @@ fn dev_apply(api: &KrxApiTable, st: &mut SharedState, is_model_pick: bool, arg: 
                 let mut val = 0u32;
                 let mut i = 0usize;
                 while i < n {
-                    let b = byte_at(&txt, i);
+                    let b = byte_at(txt, i);
                     if b >= b'0' && b <= b'9' {
                         val = val.saturating_mul(10).saturating_add((b - b'0') as u32);
                     }
                     i += 1;
                 }
-                let _ = copy_bytes(&mut cfg, 4, &val.to_le_bytes());
+                let _ = copy_bytes(cfg, 4, &val.to_le_bytes());
                 fill_bytes(&mut st.str_fields[7], 0);
                 let _ = format_u32_into(api, val, &mut st.str_fields[7]);
             }
             _ => {
-                set_byte(&mut cfg, 1, 2);
+                set_byte(cfg, 1, 2);
                 st.dev_model_idx = 2;
-                let f = subslice_mut(&mut cfg, 28, 40);
+                let f = subslice_mut(cfg, 28, 40);
                 fill_bytes(f, b' ');
                 let _ = copy_bytes(f, 0, s);
                 copy_trimmed(&mut st.str_fields[4], f);
             }
         }
     }
-    save_cfg_crc(api, b"/pref/system.cfg", &mut cfg, 80);
+    save_cfg_crc(api, b"/pref/system.cfg", cfg, 80);
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {

@@ -81,8 +81,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let file = nth_packed_slice(FILES, d);
     let [clen, flag_off, path_off] = unsafe { *META.get_unchecked(d as usize) };
     let clen = clen as usize;
-    let mut cfg_slot = core::mem::MaybeUninit::<[u8; 80]>::uninit();
-    let cfg = unsafe { cfg_slot.assume_init_mut() };
+    let cfg = &mut st.sheet_buf;
     if api.read_file(file, subslice_mut(cfg, 0, clen)) < clen {
         return 0;
     }

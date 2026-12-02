@@ -329,8 +329,8 @@ pub struct SharedState {
     pub confirm_cancel: [u8; 8],
     pub fmt_buf: [u8; 20],
     pub pin_buf: [u8; 16],
-    pub hooks: [kern_sdk::KrxHookEntry; MAX_CAT_HOOKS],
     pub cache: ViewCache,
+    pub hooks: [kern_sdk::KrxHookEntry; MAX_CAT_HOOKS],
 }
 
 impl SharedState {
@@ -393,8 +393,8 @@ impl SharedState {
             confirm_cancel: [0; 8],
             fmt_buf: [0; 20],
             pin_buf: [0; 16],
-            hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
             cache: ViewCache { raw: [0; 164] },
+            hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
         }
     }
 

@@ -28,8 +28,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
     let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(8)) };
-    let mut hdr_scratch = [0u8; 384];
-    let n = scan_hooks(api, target, &mut hdr_scratch, &mut st.hooks);
+    let n = scan_hooks(api, target, &mut st.hooks);
     st.hook_count = n as u8;
     let total = st.slice_count + st.hook_count;
     scroll_adjust(st, st.sel.min(total.saturating_sub(1)), total, false);

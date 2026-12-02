@@ -1,0 +1,57 @@
+name = "Power Lab"
+output = "power.mod"
+author = "KERN-SYS"
+type = "module"
+profile = "p1"
+page_size = 2048
+cache_blocks = 0
+root_max = 3072
+icon = "BATTERY"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "POWER_MANAGE",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+]
+root = "main.rs"
+blocks = [
+    "page_live.rs",
+    "page_graph.rs",
+    "page_lab.rs",
+]
+
+[[action]]
+hook = "settings.battery"
+label = "Power Lab"
+
+icon_8 = """
+..####..
+.######.
+.#....#.
+.######.
+.######.
+.######.
+.######.
+........
+"""
+
+icon_16 = """
+................
+.....######.....
+....########....
+...##########...
+...##......##...
+...##..##..##...
+...##.####.##...
+...##..##..##...
+...##......##...
+...##########...
+...##########...
+...##########...
+...##########...
+....########....
+................
+................
+"""
