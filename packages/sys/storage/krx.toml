@@ -2,10 +2,17 @@ name = "Storage"
 output = "storage.mod"
 author = "KERN-SYS"
 type = "module"
-profile = "n1"
-icon = "APP_DIAG"
+profile = "p1"
+page_size = 2048
+cache_blocks = 0
+root_max = 3072
+icon = "STORAGE"
 caps = ["DISPLAY_DIRECT", "KEYPAD", "STORAGE_READ", "STORAGE_ADMIN"]
 root = "main.rs"
+blocks = [
+    "page_scan.rs",
+    "page_render.rs",
+]
 
 [[action]]
 scope = ["SYSTEM_PAGE"]
