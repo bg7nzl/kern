@@ -61,15 +61,28 @@ def _draw_tapered_antenna(
         if label:
             draw_pango_text(cr, label, ax, 16.0, font_desc="Adwaita Sans Bold 8.2", rgba=(0.74, 0.76, 0.80, 0.54), halign="center")
     else:
+        # Authentic Quansheng U/V rubber antenna boot + molded SMA base collar
         cr.new_path()
-        cr.move_to(ax - 23.5, by + 4.0)
-        cr.line_to(ax - 19.5, 2.0)
-        cr.line_to(ax + 19.5, 2.0)
-        cr.line_to(ax + 23.5, by + 4.0)
+        cr.move_to(ax - 22.0, by - 7.0)
+        cr.line_to(ax - 20.5, 2.0)
+        cr.line_to(ax + 20.5, 2.0)
+        cr.line_to(ax + 22.0, by - 7.0)
         cr.close_path()
         cr.fill()
+
+        # Subtle embossed vertical "U/V" rib on antenna boot (visible in studio photos)
+        cr.save()
+        cr.translate(ax, by * 0.42)
+        cr.rotate(-math.pi * 0.5)
+        draw_pango_text(
+            cr, "U/V", 0.0, 0.0,
+            font_desc="Adwaita Sans Bold 7.8", rgba=(0.03, 0.035, 0.045, 0.48), halign="center", valign="center",
+        )
+        cr.restore()
+
+        # Molded cylindrical SMA base collar seated on the top deck
+        round_rect(cr, ax - 24.5, by - 11.0, 49.0, 14.0, 3.0)
         if cyan_collar:
-            round_rect(cr, ax - 24.5, by - 13.5, 49.0, 15.0, 3.0)
             pat_c = cairo.LinearGradient(ax - 24.5, 0, ax + 24.5, 0)
             pat_c.add_color_stop_rgb(0.0, 0.05, 0.44, 0.70)
             pat_c.add_color_stop_rgb(0.36, 0.22, 0.82, 0.99)
@@ -79,6 +92,23 @@ def _draw_tapered_antenna(
             cr.fill_preserve()
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
             cr.set_line_width(0.8)
+            cr.stroke()
+        else:
+            pat_b = cairo.LinearGradient(ax - 24.5, 0, ax + 24.5, 0)
+            pat_b.add_color_stop_rgb(0.00, 0.05, 0.055, 0.065)
+            pat_b.add_color_stop_rgb(0.30, 0.23, 0.24, 0.265)
+            pat_b.add_color_stop_rgb(0.65, 0.125, 0.13, 0.148)
+            pat_b.add_color_stop_rgb(1.00, 0.04, 0.045, 0.055)
+            cr.set_source(pat_b)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+            cr.set_line_width(0.75)
+            cr.stroke()
+            # Crisp dark seam groove between rubber boot and SMA base collar
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
+            cr.set_line_width(1.1)
+            cr.move_to(ax - 22.5, by - 10.6)
+            cr.line_to(ax + 22.5, by - 10.6)
             cr.stroke()
 
 
@@ -681,12 +711,19 @@ def build_k5_black(
 
 
 # =============================================================================
-# 3. Quansheng UV-K5(99) Charcoal & Red (`media_1795271225079` & `media_1795271243258`)
+# 3. Quansheng UV-K5(99) Charcoal & Red (`k10_extra_sites/11.png`)
 # =============================================================================
 def build_k5_99(
     rend: Any, back_cr: Any, cr: Any, W: int, H: int, lcd_st: LcdSettings, spec: HandsetSpec
 ) -> None:
-    """UV-K5(99): wide flared cheek-ribbed armor, visibly narrower stepped lower keypad skirt & 4-slat speaker."""
+    """
+    Quansheng UV-K5(99) (Charcoal & Red):
+      • Matte-black top brow & recessed LCD face framed by sculpted left/right C-shaped armor wings
+      • Recessed mid-bar holding M [A] (left) and glossy QUANSHENG plaque (right)
+      • Flared lower armor wings cradling Up [B] / Down [C] (left) and 3 stadium grip grooves (right)
+      • Deep black center speaker cavity with 5 beveled horizontal louver bars
+      • Narrower stepped lower skirt with vertical side grip ribs, EXIT [D], mic pill & 4×3 keypad
+    """
     import cairo
 
     bx, by, bw, bh = 31.0, 62.0, W - 47.0, H - 76.0
@@ -699,16 +736,27 @@ def build_k5_99(
     for kn, sx, sy, sw, sh, _p, _d in rend._side_specs:
         rend.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
-    # Stepped lower-skirt shadow
-    arm_h = 316.0
+    arm_h = 318.0
     skirt_in = 10.0
-    round_rect(back_cr, bx + 4, by + 10, bw, arm_h, 16.0)
-    back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.40)
-    back_cr.fill()
-    round_rect(back_cr, bx + skirt_in + 4, by + arm_h - 10, bw - skirt_in * 2, bh - arm_h + 18, 16.0)
-    back_cr.fill()
-    draw_k5_side_shroud(back_cr, bx, by, bh, rend._side_specs)
 
+    # --- Back layer: symmetric soft drop shadow, flush K5 side shroud & right port-cover cheek ---
+    for pad, alpha in ((3.5, 0.16), (1.5, 0.24)):
+        round_rect(back_cr, bx - pad, by + 7.0 - pad * 0.5, bw + pad * 2.0, arm_h + pad, 17.0)
+        back_cr.set_source_rgba(0.0, 0.0, 0.0, alpha)
+        back_cr.fill()
+        round_rect(back_cr, bx + skirt_in - pad, by + arm_h - 10.0, bw - skirt_in * 2.0 + pad * 2.0, bh - arm_h + 17.0 + pad, 17.0)
+        back_cr.fill()
+    draw_k5_side_shroud(back_cr, bx, by, bh, rend._side_specs)
+    # Subtle right-side Kenwood/USB-C port flap balancing the left PTT shroud
+    round_rect(back_cr, bx + bw - 4.0, by + 56.0, 8.0, 196.0, 3.5)
+    pat_rc = cairo.LinearGradient(bx + bw - 4.0, 0, bx + bw + 4.0, 0)
+    pat_rc.add_color_stop_rgb(0.0, 0.04, 0.045, 0.055)
+    pat_rc.add_color_stop_rgb(0.55, 0.15, 0.16, 0.18)
+    pat_rc.add_color_stop_rgb(1.0, 0.05, 0.055, 0.065)
+    back_cr.set_source(pat_rc)
+    back_cr.fill()
+
+    # --- Top Hardware: tapered antenna, V-notch orange-cap volume knob, right shoulder ear ---
     ax = bx + 60.0
     _draw_tapered_antenna(cr, ax, by)
     rend.register_volume_knob(bx + bw - 62.0, by - 42.0, 62.0, 46.0, style="v-notch", accent=spec.accent)
@@ -718,128 +766,242 @@ def build_k5_99(
     rend.hitboxes["_torch"] = (bx + bw * 0.48 - 18.0, by - 16.0, 36.0, 20.0)
     rend._led_anchor = (bx + 46.0, by - 6.0, 22.0, 8.5, True)
 
-    # Narrower black lower keypad body stepping inward below the wide upper armor cheeks!
+    # --- Lower Stepped Matte-Black Skirt with Vertical Side Grip Rails ---
     sx_l, sx_w = bx + skirt_in, bw - skirt_in * 2.0
-    round_rect(cr, sx_l, by + arm_h - 18.0, sx_w, bh - arm_h + 18.0, 18.0)
+    sk_y = by + arm_h - 14.0
+    sk_h = bh - arm_h + 14.0
+    round_rect(cr, sx_l, sk_y, sx_w, sk_h, 17.0)
     pat_sk = cairo.LinearGradient(sx_l, 0, sx_l + sx_w, 0)
-    pat_sk.add_color_stop_rgb(0.0, 0.22, 0.23, 0.25)
-    pat_sk.add_color_stop_rgb(0.08, 0.08, 0.085, 0.095)
-    pat_sk.add_color_stop_rgb(0.92, 0.08, 0.085, 0.095)
-    pat_sk.add_color_stop_rgb(1.0, 0.20, 0.21, 0.23)
+    pat_sk.add_color_stop_rgb(0.00, 0.22, 0.23, 0.25)
+    pat_sk.add_color_stop_rgb(0.07, 0.095, 0.10, 0.112)
+    pat_sk.add_color_stop_rgb(0.50, 0.075, 0.08, 0.092)
+    pat_sk.add_color_stop_rgb(0.93, 0.095, 0.10, 0.112)
+    pat_sk.add_color_stop_rgb(1.00, 0.20, 0.21, 0.23)
     cr.set_source(pat_sk)
     cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.11)
     cr.set_line_width(1.0)
     cr.stroke()
 
-    # Recessed charcoal keypad inner frame on the stepped narrow skirt
-    round_rect(cr, sx_l + 9.0, by + arm_h + 2.0, sx_w - 18.0, bh - arm_h - 14.0, 12.0)
-    cr.set_source_rgb(0.14, 0.145, 0.16)
+    # Vertical molded side grip rails on left & right of the lower skirt
+    for rx in (sx_l + 2.5, sx_l + sx_w - 7.0):
+        round_rect(cr, rx, by + arm_h + 12.0, 4.5, bh - arm_h - 32.0, 2.2)
+        cr.set_source_rgba(0.02, 0.022, 0.028, 0.72)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.09)
+        cr.set_line_width(0.7)
+        cr.stroke()
+
+    # Recessed charcoal keypad basin inside the lower skirt
+    round_rect(cr, sx_l + 10.0, by + arm_h + 3.0, sx_w - 20.0, bh - arm_h - 14.0, 12.0)
+    pat_kb = cairo.LinearGradient(0, by + arm_h + 3.0, 0, by + bh - 11.0)
+    pat_kb.add_color_stop_rgb(0.0, 0.135, 0.14, 0.155)
+    pat_kb.add_color_stop_rgb(1.0, 0.095, 0.10, 0.112)
+    cr.set_source(pat_kb)
     cr.fill_preserve()
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.55)
-    cr.set_line_width(1.0)
-    cr.stroke()
-
-    # Molded bottom feet
-    cr.set_source_rgb(0.07, 0.075, 0.085)
-    round_rect(cr, sx_l + 22.0, by + bh - 2.0, 24.0, 6.0, 2.0)
-    round_rect(cr, sx_l + sx_w - 46.0, by + bh - 2.0, 24.0, 6.0, 2.0)
-    cr.fill()
-
-    # Wide upper black outer frame + colored/metallic sculpted cheek armor (`k5-99` charcoal or `k5-99-red` crimson!)
-    round_rect(cr, bx, by, bw, arm_h, 16.0)
-    cr.set_source_rgb(0.075, 0.08, 0.09)
-    cr.fill()
-
-    # Sculpted colored armor mask with angled corners & stepped cheek wings
-    ax0, ay0, aw0, ah0 = bx + 6.0, by + 6.0, bw - 12.0, arm_h - 12.0
-    cr.new_sub_path()
-    cr.move_to(ax0 + 14.0, ay0)
-    cr.line_to(ax0 + aw0 - 14.0, ay0)
-    cr.line_to(ax0 + aw0, ay0 + 16.0)
-    cr.line_to(ax0 + aw0, ay0 + ah0 - 18.0)
-    cr.line_to(ax0 + aw0 - 14.0, ay0 + ah0)
-    cr.line_to(ax0 + 14.0, ay0 + ah0)
-    cr.line_to(ax0, ay0 + ah0 - 18.0)
-    cr.line_to(ax0, ay0 + 16.0)
-    cr.close_path()
-    pa = cairo.LinearGradient(ax0, ay0, ax0 + aw0, ay0)
-    pa.add_color_stop_rgb(0.00, *spec.armor_stops[0][1])
-    pa.add_color_stop_rgb(0.16, *spec.armor_stops[1][1])
-    pa.add_color_stop_rgb(0.50, *spec.armor_stops[2][1])
-    pa.add_color_stop_rgb(0.84, *spec.armor_stops[1][1])
-    pa.add_color_stop_rgb(1.00, *spec.armor_stops[0][1])
-    cr.set_source(pa)
-    cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.22)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
     cr.set_line_width(1.1)
     cr.stroke()
+    round_rect(cr, sx_l + 11.0, by + arm_h + 4.0, sx_w - 22.0, bh - arm_h - 16.0, 11.0)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.07)
+    cr.set_line_width(0.7)
+    cr.stroke()
 
-    # Proper 1.50:1 amber ST7565 LCD
+    # Molded rubber bottom feet
+    cr.set_source_rgb(0.055, 0.06, 0.07)
+    round_rect(cr, sx_l + 24.0, by + bh - 2.0, 26.0, 5.5, 2.0)
+    round_rect(cr, sx_l + sx_w - 50.0, by + bh - 2.0, 26.0, 5.5, 2.0)
+    cr.fill()
+
+    # --- Upper Matte-Black Core Chassis (top brow, LCD surround & recessed M/QUANSHENG island) ---
+    round_rect(cr, bx + 2.0, by, bw - 4.0, arm_h, 15.0)
+    pat_up = cairo.LinearGradient(bx, by, bx + bw, by)
+    pat_up.add_color_stop_rgb(0.00, 0.18, 0.19, 0.21)
+    pat_up.add_color_stop_rgb(0.09, 0.10, 0.105, 0.118)
+    pat_up.add_color_stop_rgb(0.50, 0.085, 0.09, 0.102)
+    pat_up.add_color_stop_rgb(0.91, 0.10, 0.105, 0.118)
+    pat_up.add_color_stop_rgb(1.00, 0.17, 0.18, 0.20)
+    cr.set_source(pat_up)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+    # Subtle top brow bevel highlight
+    pat_brow = cairo.LinearGradient(0, by, 0, by + 18.0)
+    pat_brow.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.14)
+    pat_brow.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    round_rect(cr, bx + 14.0, by + 1.0, bw - 28.0, 16.0, 8.0)
+    cr.set_source(pat_brow)
+    cr.fill()
+
+    # --- Sculpted Left & Right C-Shaped Armor Wings (Crimson Red or Gunmetal Charcoal) ---
+    # Matches real UV-K5(99) (`11.png`): narrow vertical side rails flanking the LCD/M-bar,
+    # flaring inward below the M/QUANSHENG bar to house Up/Down (left) & 3 grip grooves (right)!
     lz_w = 216
-    lz_h = int(round(lz_w / 1.38))  # 148px -> inner 204x136
+    lz_h = int(round(lz_w / 1.38))  # 157px
     lz_x = int(bx + (bw - lz_w) * 0.5)
-    lz_y = int(by + 20)
-    rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=5.0, glow_alpha=0.22)
+    lz_y = int(by + 16)
+    bar_y = lz_y + lz_h + 10.0
+    flare_y = bar_y + 38.0
+    wing_bot = by + arm_h - 2.0
 
-    # Stepped mid-bar carrying M [A] (left) and glossy black QUANSHENG plaque (right)
-    bar_y = lz_y + lz_h + 12.0
-    np_x, np_w = bx + 98.0, bw - 118.0
-    round_rect(cr, np_x, bar_y, np_w, 32.0, 6.0)
-    cr.set_source_rgb(0.05, 0.055, 0.065)
+    sp_x = bx + 84.0
+    sp_w = bw - 168.0
+    sp_y = flare_y + 4.0
+    sp_h = wing_bot - sp_y - 4.0
+
+    c_hi, c_mid, c_lo = spec.armor_stops[0][1], spec.armor_stops[1][1], spec.armor_stops[2][1]
+
+    def _fill_armor_wing(is_right: bool) -> None:
+        if not is_right:
+            x_out = bx
+            x_rail = bx + 18.0
+            x_flare = sp_x - 6.0
+            cr.new_sub_path()
+            cr.move_to(x_out + 12.0, by + 8.0)
+            cr.line_to(x_rail + 4.0, by + 12.0)
+            cr.curve_to(x_rail, by + 16.0, x_rail, by + 24.0, x_rail, by + 32.0)
+            cr.line_to(x_rail, flare_y - 12.0)
+            cr.curve_to(x_rail, flare_y - 2.0, x_rail + 6.0, flare_y, x_rail + 18.0, flare_y)
+            cr.line_to(x_flare - 6.0, flare_y)
+            cr.curve_to(x_flare, flare_y, x_flare, flare_y + 4.0, x_flare, flare_y + 10.0)
+            cr.line_to(x_flare, wing_bot - 6.0)
+            cr.curve_to(x_flare, wing_bot, x_flare - 4.0, wing_bot, x_flare - 10.0, wing_bot)
+            cr.line_to(x_out + 16.0, wing_bot)
+            cr.curve_to(x_out + 5.0, wing_bot, x_out, wing_bot - 6.0, x_out, wing_bot - 18.0)
+            cr.line_to(x_out, by + 24.0)
+            cr.curve_to(x_out, by + 13.0, x_out + 4.0, by + 8.0, x_out + 12.0, by + 8.0)
+            cr.close_path()
+            pat = cairo.LinearGradient(x_out, 0, x_flare, 0)
+            pat.add_color_stop_rgb(0.00, *c_lo)
+            pat.add_color_stop_rgb(0.18, *c_hi)
+            pat.add_color_stop_rgb(0.52, *c_mid)
+            pat.add_color_stop_rgb(1.00, *c_lo)
+        else:
+            x_out = bx + bw
+            x_rail = bx + bw - 18.0
+            x_flare = sp_x + sp_w + 6.0
+            cr.new_sub_path()
+            cr.move_to(x_out - 12.0, by + 8.0)
+            cr.line_to(x_rail - 4.0, by + 12.0)
+            cr.curve_to(x_rail, by + 16.0, x_rail, by + 24.0, x_rail, by + 32.0)
+            cr.line_to(x_rail, flare_y - 12.0)
+            cr.curve_to(x_rail, flare_y - 2.0, x_rail - 6.0, flare_y, x_rail - 18.0, flare_y)
+            cr.line_to(x_flare + 6.0, flare_y)
+            cr.curve_to(x_flare, flare_y, x_flare, flare_y + 4.0, x_flare, flare_y + 10.0)
+            cr.line_to(x_flare, wing_bot - 6.0)
+            cr.curve_to(x_flare, wing_bot, x_flare + 4.0, wing_bot, x_flare + 10.0, wing_bot)
+            cr.line_to(x_out - 16.0, wing_bot)
+            cr.curve_to(x_out - 5.0, wing_bot, x_out, wing_bot - 6.0, x_out, wing_bot - 18.0)
+            cr.line_to(x_out, by + 24.0)
+            cr.curve_to(x_out, by + 13.0, x_out - 4.0, by + 8.0, x_out - 12.0, by + 8.0)
+            cr.close_path()
+            pat = cairo.LinearGradient(x_flare, 0, x_out, 0)
+            pat.add_color_stop_rgb(0.00, *c_lo)
+            pat.add_color_stop_rgb(0.48, *c_mid)
+            pat.add_color_stop_rgb(0.82, *c_hi)
+            pat.add_color_stop_rgb(1.00, *c_lo)
+        cr.set_source(pat)
+        cr.fill_preserve()
+        # Soft vertical shading & specular top bevel inside wing
+        cr.save()
+        cr.clip_preserve()
+        pat_sh = cairo.LinearGradient(0, by + 8.0, 0, wing_bot)
+        pat_sh.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.16)
+        pat_sh.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, 0.0)
+        pat_sh.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.24)
+        cr.set_source(pat_sh)
+        cr.paint()
+        cr.restore()
+        # Crisp molded rim highlight
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.24)
+        cr.set_line_width(1.0)
+        cr.stroke()
+
+    _fill_armor_wing(is_right=False)
+    _fill_armor_wing(is_right=True)
+
+    # --- Recessed Matte-Black LCD Bezel + Amber ST7565 Viewport ---
+    rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=4.5, glow_alpha=0.22)
+
+    # --- Mid-Bar: Recessed Dark Island with M [A] (left) & Glossy QUANSHENG Plaque (right) ---
+    isl_x, isl_w = bx + 22.0, bw - 44.0
+    round_rect(cr, isl_x, bar_y - 3.0, isl_w, 36.0, 7.0)
+    cr.set_source_rgb(0.055, 0.06, 0.07)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
+    cr.set_line_width(0.85)
+    cr.stroke()
+
+    np_x, np_w = bx + 98.0, bw - 124.0
+    round_rect(cr, np_x, bar_y + 1.0, np_w, 28.0, 5.5)
+    pat_np = cairo.LinearGradient(0, bar_y + 1.0, 0, bar_y + 29.0)
+    pat_np.add_color_stop_rgb(0.0, 0.13, 0.135, 0.15)
+    pat_np.add_color_stop_rgb(0.45, 0.075, 0.08, 0.09)
+    pat_np.add_color_stop_rgb(1.0, 0.045, 0.05, 0.06)
+    cr.set_source(pat_np)
     cr.fill_preserve()
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
-    cr.set_line_width(0.9)
+    cr.set_line_width(0.8)
     cr.stroke()
-    draw_quansheng_logo(cr, np_x + np_w * 0.5, bar_y + 16.0, scale=0.74)
+    draw_quansheng_logo(cr, np_x + np_w * 0.5, bar_y + 15.0, scale=0.72)
 
-    # Center recessed black speaker cavity with 4 bold beveled horizontal louver slats
-    sp_x, sp_y, sp_w, sp_h = bx + 86.0, bar_y + 38.0, bw - 156.0, 92.0
-    round_rect(cr, sp_x - 4.0, sp_y - 4.0, sp_w + 8.0, sp_h + 8.0, 6.0)
-    cr.set_source_rgb(0.035, 0.04, 0.045)
+    # --- Center Deep Black Speaker Cavity with 5 Beveled Horizontal Louver Slats ---
+    round_rect(cr, sp_x - 3.0, sp_y - 2.0, sp_w + 6.0, sp_h + 4.0, 5.5)
+    cr.set_source_rgb(0.025, 0.028, 0.032)
     cr.fill()
-    for si in range(4):
-        sy = sp_y + 2.0 + si * 22.5
-        round_rect(cr, sp_x, sy, sp_w, 15.5, 3.0)
-        pat_sl = cairo.LinearGradient(0, sy, 0, sy + 15.5)
-        pat_sl.add_color_stop_rgb(0.0, 0.30, 0.31, 0.34)
-        pat_sl.add_color_stop_rgb(0.55, 0.20, 0.21, 0.23)
-        pat_sl.add_color_stop_rgb(1.0, 0.12, 0.13, 0.15)
+    n_slats = 5
+    slat_step = (sp_h - 4.0) / n_slats
+    slat_h = slat_step * 0.64
+    for si in range(n_slats):
+        sy = sp_y + 3.0 + si * slat_step
+        round_rect(cr, sp_x + 2.0, sy, sp_w - 4.0, slat_h, 2.5)
+        pat_sl = cairo.LinearGradient(0, sy, 0, sy + slat_h)
+        pat_sl.add_color_stop_rgb(0.0, 0.28, 0.29, 0.32)
+        pat_sl.add_color_stop_rgb(0.55, 0.18, 0.19, 0.21)
+        pat_sl.add_color_stop_rgb(1.0, 0.10, 0.11, 0.125)
         cr.set_source(pat_sl)
         cr.fill_preserve()
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
-        cr.set_line_width(0.75)
+        cr.set_line_width(0.7)
         cr.stroke()
 
-    # Right cheek: 3 deeply recessed horizontal stadium grip grooves (signature UV-K5(99) detail!)
-    rc_x = sp_x + sp_w + 14.0
+    # --- Right Flared Armor Wing: 3 Recessed Horizontal Stadium Grip Grooves ---
+    rc_x = sp_x + sp_w + 15.0
+    rc_w = (bx + bw - 12.0) - rc_x
     for gi in range(3):
-        gy = sp_y + 10.0 + gi * 25.5
-        round_rect(cr, rc_x, gy, 40.0, 12.0, 6.0)
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.30)
+        gy = sp_y + 8.0 + gi * ((sp_h - 24.0) / 2.55)
+        round_rect(cr, rc_x, gy, rc_w, 12.0, 5.5)
+        pat_gr = cairo.LinearGradient(0, gy, 0, gy + 12.0)
+        pat_gr.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.44)
+        pat_gr.add_color_stop_rgba(0.6, 0.0, 0.0, 0.0, 0.22)
+        pat_gr.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.18)
+        cr.set_source(pat_gr)
         cr.fill_preserve()
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.22)
-        cr.set_line_width(0.85)
+        cr.set_line_width(0.8)
         cr.stroke()
 
-    # Vertical recessed pill microphone slot on lower-right apron next to EXIT [D]
+    # --- Vertical Recessed Pill Microphone Slot on Lower-Right Apron next to EXIT [D] ---
     round_rect(cr, sx_l + sx_w - 28.0, by + arm_h + 12.0, 8.0, 22.0, 4.0)
-    cr.set_source_rgb(0.04, 0.045, 0.05)
+    cr.set_source_rgb(0.03, 0.035, 0.04)
     cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
-    cr.set_line_width(0.75)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+    cr.set_line_width(0.8)
     cr.stroke()
 
+    # --- Function Keys: M [A], Up [B], Down [C], EXIT [D] ---
     for kn, x, y, w, h, pri, s1 in (
-        ("menu", bx + 20.0, bar_y, 68.0, 30.0, "M", "[A]"),
-        ("up", bx + 20.0, sp_y + 6.0, 52.0, 34.0, "_CHEV_UP_", "[B]"),
-        ("down", bx + 20.0, sp_y + 48.0, 52.0, 34.0, "_CHEV_DN_", "[C]"),
-        ("exit", sx_l + 16.0, by + arm_h + 10.0, 64.0, 28.0, "EXIT", "[D]"),
+        ("menu", bx + 26.0, bar_y + 1.0, 64.0, 28.0, "M", "[A]"),
+        ("up", bx + 16.0, sp_y + 4.0, 54.0, 36.0, "_CHEV_UP_", "[B]"),
+        ("down", bx + 16.0, sp_y + sp_h - 40.0, 54.0, 36.0, "_CHEV_DN_", "[C]"),
+        ("exit", sx_l + 16.0, by + arm_h + 10.0, 62.0, 27.0, "EXIT", "[D]"),
     ):
         rend.hitboxes[kn] = (x, y, w, h)
         rend._key_specs.append((kn, x, y, w, h, pri, s1, "", 8.0, True, False, "k5"))
 
-    # Stepped narrow 4×3 UV-K5(99) Step / Vox / TDR keypad
+    # --- Stepped Narrow 4×3 UV-K5(99) Step / Vox / TDR Keypad ---
     kp_x, kp_y, kp_w = sx_l + 16.0, by + arm_h + 46.0, sx_w - 32.0
     gap_c, gap_r, kh = 5.5, 6.5, 30.0
     kw = (kp_w - gap_c * 3.0) / 4.0
@@ -852,15 +1014,22 @@ def build_k5_99(
 
 
 # =============================================================================
-# 4. Quansheng UV-5R Plus (`media_1795271406435`)
+# 4. Quansheng UV-5R Plus (`uv5r_amazon.jpg` & `uv5r_moonraker.jpg`)
 # =============================================================================
 def build_uv5r_plus(
     rend: Any, back_cr: Any, cr: Any, W: int, H: int, lcd_st: LcdSettings, spec: HandsetSpec
 ) -> None:
-    """Quansheng UV-5R Plus: all-black knob, cobalt-blue LCD, orange M [A], blue EXIT [D], 6×7 perforated grille."""
+    """
+    Quansheng UV-5R Plus:
+      • Sculpted charcoal-black upper chassis with bold raised LCD bezel wrapping tightly around Orange M [A]
+      • Cobalt-blue ST7565 LCD (`1.38:1`), low-profile all-black sculpted rotary knob & domed glass torch
+      • Authentic 7×7 stepped perforated speaker matrix with metallic dark-mesh openings & bottom-lip highlights
+      • Glossy recessed QUANSHENG plaque above the iconic diagonal S-curve waist channel cradling Sky-Blue EXIT [D]
+      • Chunky notched black rubber bumper rails (5 notches/side) flanking 4×3 pill keypad & raised UV-5R PLUS chin bridge
+    """
     import cairo
 
-    bx, by, bw, bh = 31.0, 60.0, W - 47.0, H - 72.0
+    bx, by, bw, bh = 31.0, 62.0, W - 47.0, H - 74.0
     rend._body_bx = bx
     rend._side_specs = [
         ("ptt", bx - 7.0, by + 62.0, 10.5, 110.0, True, 0),
@@ -870,116 +1039,259 @@ def build_uv5r_plus(
     for kn, sx, sy, sw, sh, _p, _d in rend._side_specs:
         rend.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
-    skirt_in = 7.0
-    split_y = by + 314.0
-    round_rect(back_cr, bx + 4, by + 10, bw, bh, 18.0)
-    back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
-    back_cr.fill()
+    skirt_in = 8.5
+    split_y = by + 312.0
+
+    # --- Back layer: symmetric soft ambient shadow, compact left PTT shroud & right Kenwood port flap ---
+    for pad, alpha in ((3.5, 0.16), (1.5, 0.24)):
+        round_rect(back_cr, bx - pad, by + 7.0 - pad * 0.5, bw + pad * 2.0, split_y - by + pad, 17.0)
+        back_cr.set_source_rgba(0.0, 0.0, 0.0, alpha)
+        back_cr.fill()
+        round_rect(back_cr, bx + skirt_in - pad, split_y - 6.0, bw - skirt_in * 2.0 + pad * 2.0, by + bh - split_y + 13.0 + pad, 17.0)
+        back_cr.fill()
     draw_k5_side_shroud(back_cr, bx, by, bh, rend._side_specs)
 
+    # Tall right-side Kenwood + USB-C rubber port flap (clearly visible on right flank in studio photos)
+    round_rect(back_cr, bx + bw - 4.0, by + 48.0, 8.5, 206.0, 3.5)
+    pat_rf = cairo.LinearGradient(bx + bw - 4.0, 0, bx + bw + 4.5, 0)
+    pat_rf.add_color_stop_rgb(0.0, 0.04, 0.045, 0.055)
+    pat_rf.add_color_stop_rgb(0.55, 0.165, 0.175, 0.195)
+    pat_rf.add_color_stop_rgb(1.0, 0.05, 0.055, 0.065)
+    back_cr.set_source(pat_rf)
+    back_cr.fill()
+
+    # --- Top Hardware: tapered U/V antenna + collar, low-profile UV-5R rotary knob, right shoulder ear ---
     ax = bx + 58.0
     _draw_tapered_antenna(cr, ax, by)
-    rend.register_volume_knob(bx + bw - 62.0, by - 39.0, 58.0, 43.0, style="uv5r", accent=None)
-    _draw_right_shoulder_ear(cr, bx, by, bw, (0.11, 0.115, 0.13))
+    rend.register_volume_knob(bx + bw - 62.0, by - 36.0, 58.0, 40.0, style="uv5r", accent=None)
+    _draw_right_shoulder_ear(cr, bx, by, bw, (0.115, 0.12, 0.135))
 
     rend._torch_anchor = (bx + bw * 0.47, by, True)
     rend.hitboxes["_torch"] = (bx + bw * 0.47 - 18.0, by - 16.0, 36.0, 20.0)
     rend._led_anchor = (bx + 54.0, by - 5.5, 20.0, 7.5, True)
 
-    # Classic UV-5R contoured silhouette (wider upper body + stepped lower skirt with black bumper rails)
+    # --- Outer Matte-Black Sculpted Chassis Silhouette ---
     cr.new_sub_path()
     cr.move_to(bx + 18.0, by)
     cr.line_to(bx + bw - 18.0, by)
-    cr.curve_to(bx + bw, by, bx + bw, by + 10.0, bx + bw, by + 20.0)
-    cr.line_to(bx + bw, split_y - 8.0)
-    cr.line_to(bx + bw - skirt_in, split_y + 10.0)
-    cr.line_to(bx + bw - skirt_in, by + bh - 18.0)
-    cr.curve_to(bx + bw - skirt_in, by + bh, bx + bw - skirt_in - 16.0, by + bh, bx + bw - skirt_in - 24.0, by + bh)
-    cr.line_to(bx + skirt_in + 24.0, by + bh)
-    cr.curve_to(bx + skirt_in + 16.0, by + bh, bx + skirt_in, by + bh, bx + skirt_in, by + bh - 18.0)
-    cr.line_to(bx + skirt_in, split_y + 10.0)
-    cr.line_to(bx, split_y - 8.0)
+    cr.curve_to(bx + bw - 2.0, by, bx + bw, by + 8.0, bx + bw, by + 20.0)
+    cr.line_to(bx + bw, split_y - 12.0)
+    cr.curve_to(bx + bw, split_y - 2.0, bx + bw - skirt_in, split_y + 4.0, bx + bw - skirt_in, split_y + 12.0)
+    cr.line_to(bx + bw - skirt_in, by + bh - 16.0)
+    cr.curve_to(bx + bw - skirt_in, by + bh - 3.0, bx + bw - skirt_in - 10.0, by + bh, bx + bw - skirt_in - 20.0, by + bh)
+    cr.line_to(bx + skirt_in + 20.0, by + bh)
+    cr.curve_to(bx + skirt_in + 10.0, by + bh, bx + skirt_in, by + bh - 3.0, bx + skirt_in, by + bh - 16.0)
+    cr.line_to(bx + skirt_in, split_y + 12.0)
+    cr.curve_to(bx + skirt_in, split_y + 4.0, bx, split_y - 2.0, bx, split_y - 12.0)
     cr.line_to(bx, by + 20.0)
-    cr.curve_to(bx, by + 10.0, bx, by, bx + 18.0, by)
+    cr.curve_to(bx, by + 8.0, bx + 2.0, by, bx + 18.0, by)
     cr.close_path()
     pb = cairo.LinearGradient(bx, by, bx + bw, by)
-    pb.add_color_stop_rgb(0.0, 0.22, 0.23, 0.25)
-    pb.add_color_stop_rgb(0.08, 0.12, 0.125, 0.14)
-    pb.add_color_stop_rgb(0.50, 0.095, 0.10, 0.115)
-    pb.add_color_stop_rgb(0.92, 0.12, 0.125, 0.14)
-    pb.add_color_stop_rgb(1.0, 0.21, 0.22, 0.24)
+    pb.add_color_stop_rgb(0.00, 0.25, 0.26, 0.285)
+    pb.add_color_stop_rgb(0.07, 0.145, 0.152, 0.17)
+    pb.add_color_stop_rgb(0.50, 0.112, 0.118, 0.132)
+    pb.add_color_stop_rgb(0.93, 0.145, 0.152, 0.17)
+    pb.add_color_stop_rgb(1.00, 0.23, 0.24, 0.265)
     cr.set_source(pb)
     cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.13)
     cr.set_line_width(1.0)
     cr.stroke()
 
-    # Recessed upper charcoal LCD surround frame
-    round_rect(cr, bx + 14.0, by + 12.0, bw - 28.0, 182.0, 12.0)
-    cr.set_source_rgba(0.04, 0.045, 0.055, 0.55)
+    # Soft upper-brow highlight sheen
+    cr.save()
+    cr.clip_preserve()
+    pat_sh = cairo.LinearGradient(0, by, 0, by + 36.0)
+    pat_sh.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.15)
+    pat_sh.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0)
+    cr.set_source(pat_sh)
+    cr.rectangle(bx, by, bw, 36.0)
+    cr.fill()
+    cr.restore()
+
+    # --- Signature Bold Raised LCD Bezel Wrapping Tightly Around Orange M [A] (`uv5r_moonraker.jpg`) ---
+    lz_w = 222
+    lz_h = int(round(lz_w / 1.38))  # 161px
+    lz_x = int(bx + (bw - lz_w) * 0.5)
+    lz_y = int(by + 18)
+
+    fx0, fy0, fw0 = bx + 12.0, by + 8.0, bw - 24.0
+    m_x, m_y, m_w, m_h = bx + 20.0, lz_y + lz_h + 7.0, 62.0, 29.0
+    bz_bot_r = lz_y + lz_h + 9.0
+    bz_bot_l = m_y + m_h + 7.0
+    bz_step_x = m_x + m_w + 9.0
+
+    # Subtle cast shadow beneath the raised LCD/M-button bezel collar
+    cr.save()
+    cr.translate(0.0, 2.2)
+    cr.new_sub_path()
+    cr.move_to(fx0 + 13.0, fy0)
+    cr.line_to(fx0 + fw0 - 13.0, fy0)
+    cr.curve_to(fx0 + fw0, fy0, fx0 + fw0, fy0 + 5.0, fx0 + fw0, fy0 + 13.0)
+    cr.line_to(fx0 + fw0, bz_bot_r - 10.0)
+    cr.curve_to(fx0 + fw0, bz_bot_r, fx0 + fw0 - 4.0, bz_bot_r, fx0 + fw0 - 13.0, bz_bot_r)
+    cr.line_to(bz_step_x + 12.0, bz_bot_r)
+    cr.curve_to(bz_step_x + 2.0, bz_bot_r, bz_step_x, bz_bot_r + 5.0, bz_step_x, bz_bot_r + 13.0)
+    cr.line_to(bz_step_x, bz_bot_l - 10.0)
+    cr.curve_to(bz_step_x, bz_bot_l, bz_step_x - 4.0, bz_bot_l, bz_step_x - 12.0, bz_bot_l)
+    cr.line_to(fx0 + 13.0, bz_bot_l)
+    cr.curve_to(fx0, bz_bot_l, fx0, bz_bot_l - 4.0, fx0, bz_bot_l - 12.0)
+    cr.line_to(fx0, fy0 + 13.0)
+    cr.curve_to(fx0, fy0 + 5.0, fx0, fy0, fx0 + 13.0, fy0)
+    cr.close_path()
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.50)
+    cr.fill()
+    cr.restore()
+
+    # Raised satin charcoal bezel frame
+    cr.new_sub_path()
+    cr.move_to(fx0 + 13.0, fy0)
+    cr.line_to(fx0 + fw0 - 13.0, fy0)
+    cr.curve_to(fx0 + fw0, fy0, fx0 + fw0, fy0 + 5.0, fx0 + fw0, fy0 + 13.0)
+    cr.line_to(fx0 + fw0, bz_bot_r - 10.0)
+    cr.curve_to(fx0 + fw0, bz_bot_r, fx0 + fw0 - 4.0, bz_bot_r, fx0 + fw0 - 13.0, bz_bot_r)
+    cr.line_to(bz_step_x + 12.0, bz_bot_r)
+    cr.curve_to(bz_step_x + 2.0, bz_bot_r, bz_step_x, bz_bot_r + 5.0, bz_step_x, bz_bot_r + 13.0)
+    cr.line_to(bz_step_x, bz_bot_l - 10.0)
+    cr.curve_to(bz_step_x, bz_bot_l, bz_step_x - 4.0, bz_bot_l, bz_step_x - 12.0, bz_bot_l)
+    cr.line_to(fx0 + 13.0, bz_bot_l)
+    cr.curve_to(fx0, bz_bot_l, fx0, bz_bot_l - 4.0, fx0, bz_bot_l - 12.0)
+    cr.line_to(fx0, fy0 + 13.0)
+    cr.curve_to(fx0, fy0 + 5.0, fx0, fy0, fx0 + 13.0, fy0)
+    cr.close_path()
+    pat_fr = cairo.LinearGradient(0, fy0, 0, bz_bot_l)
+    pat_fr.add_color_stop_rgb(0.0, 0.195, 0.205, 0.225)
+    pat_fr.add_color_stop_rgb(0.5, 0.14, 0.148, 0.165)
+    pat_fr.add_color_stop_rgb(1.0, 0.095, 0.10, 0.115)
+    cr.set_source(pat_fr)
     cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.09)
-    cr.set_line_width(0.9)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+    cr.set_line_width(1.0)
     cr.stroke()
 
-    # Proper 1.49:1 Cobalt-blue ST7565 LCD
-    lz_w = 218
-    lz_h = int(round(lz_w / 1.38))  # 149px -> inner 206x137
-    lz_x = int(bx + (bw - lz_w) * 0.5)
-    lz_y = int(by + 24)
-    rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=4.5, glow_alpha=0.26)
+    # Cobalt-blue ST7565 LCD inside glossy black recessed glass
+    rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=6.5, chamfer=4.2, glow_alpha=0.26)
 
-    # Signature UV-5R Plus 6×7 horizontal-oval perforated speaker matrix (stepped at top-left for orange M key!)
-    gx, gy, gw, gh = bx + 84.0, lz_y + lz_h + 26.0, bw - 104.0, 92.0
-    round_rect(cr, gx - 4.0, gy - 4.0, gw + 8.0, gh + 8.0, 8.0)
-    cr.set_source_rgb(0.13, 0.135, 0.15)
-    cr.fill()
-    cols, rows = 7, 6
-    cell_w = (gw - 12.0) / cols
-    cell_h = (gh - 8.0) / rows
+    # --- Authentic UV-5R Plus 7×7 Stepped Perforated Speaker Matrix (metallic dark mesh visible inside) ---
+    sp_top = bz_bot_r + 7.0
+    sp_left = bx + 79.0
+    sp_right = bx + bw - 16.0
+    cols = 7
+    rows = 7
+    cell_w = (sp_right - sp_left) / cols
+    cell_h = 12.8
     for r in range(rows):
         for c in range(cols):
-            # Subtle UV-5R stepped top-left cutout near orange M key
-            if r == 0 and c == 0:
+            # Stepped cutout around the Orange M [A] bezel pocket
+            if r == 0 and c < 2:
                 continue
-            px = gx + 6.0 + c * cell_w + 2.0
-            py = gy + 4.0 + r * cell_h + 2.0
-            round_rect(cr, px, py, cell_w - 5.0, 6.8, 3.0)
-            cr.set_source_rgb(0.025, 0.028, 0.032)
+            if r == 1 and c < 1:
+                continue
+            px = sp_left + c * cell_w + 2.0
+            py = sp_top + r * cell_h + 1.5
+            sw = cell_w - 4.8
+            sh = 6.4
+            round_rect(cr, px, py, sw, sh, 1.8)
+            pat_sl = cairo.LinearGradient(0, py, 0, py + sh)
+            pat_sl.add_color_stop_rgb(0.0, 0.025, 0.028, 0.035)
+            pat_sl.add_color_stop_rgb(0.65, 0.065, 0.072, 0.088)
+            pat_sl.add_color_stop_rgb(1.0, 0.115, 0.125, 0.145)
+            cr.set_source(pat_sl)
             cr.fill()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.09)
-            cr.set_line_width(0.6)
-            cr.move_to(px + 2.0, py + 7.4)
-            cr.line_to(px + cell_w - 7.0, py + 7.4)
+            # Crisp molded bottom lip highlight under each perforation
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+            cr.set_line_width(0.65)
+            cr.move_to(px + 1.2, py + sh + 0.65)
+            cr.line_to(px + sw - 1.2, py + sh + 0.65)
             cr.stroke()
 
-    # Glossy recessed QUANSHENG plaque below perforated speaker grille
-    pl_x, pl_y, pl_w, pl_h = gx + 14.0, gy + gh + 8.0, gw - 16.0, 21.0
-    round_rect(cr, pl_x, pl_y, pl_w, pl_h, 4.0)
-    cr.set_source_rgb(0.055, 0.06, 0.07)
-    cr.fill()
-    draw_quansheng_logo(cr, pl_x + pl_w * 0.5, pl_y + pl_h * 0.52, scale=0.66)
+    # Recessed dark pockets behind Up [B] and Down [C] on the left cheek (matching real molded collars)
+    for by_btn in (sp_top + 31.0, sp_top + 69.0):
+        round_rect(cr, bx + 15.0, by_btn - 3.0, 54.0, 38.0, 9.0)
+        cr.set_source_rgba(0.03, 0.035, 0.042, 0.72)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.08)
+        cr.set_line_width(0.75)
+        cr.stroke()
 
-    # Signature colored keys: Vibrant Orange M [A] & Sky-Blue EXIT [D]
+    # --- Glossy Recessed QUANSHENG Plaque on Right below Speaker Grille ---
+    pl_x = bx + 108.0
+    pl_y = sp_top + rows * cell_h + 6.0
+    pl_w = (bx + bw - 16.0) - pl_x
+    pl_h = 22.0
+    round_rect(cr, pl_x, pl_y, pl_w, pl_h, 5.0)
+    pat_pl = cairo.LinearGradient(0, pl_y, 0, pl_y + pl_h)
+    pat_pl.add_color_stop_rgb(0.0, 0.038, 0.042, 0.050)
+    pat_pl.add_color_stop_rgb(1.0, 0.085, 0.092, 0.108)
+    cr.set_source(pat_pl)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.15)
+    cr.set_line_width(0.8)
+    cr.stroke()
+    draw_quansheng_logo(cr, pl_x + pl_w * 0.5, pl_y + pl_h * 0.52, scale=0.70)
+
+    # --- Iconic Deep Diagonal S-Curve Waist Channel & Lower Keypad Basin (`uv5r_moonraker.jpg`) ---
+    exit_x, exit_y, exit_w, exit_h = bx + skirt_in + 16.0, split_y + 9.0, 58.0, 27.0
+    kp_x, kp_y, kp_w = bx + skirt_in + 16.0, split_y + 43.0, bw - (skirt_in + 16.0) * 2.0
+    gap_c, gap_r, kh = 5.5, 6.2, 29.0
+    kw = (kp_w - gap_c * 3.0) / 4.0
+    kp_bot = kp_y + 3 * kh + 2 * gap_r + 10.0
+
+    # Deep dark sculpted S-curve seam groove separating upper deck from lower keypad tray
+    cr.new_sub_path()
+    cr.move_to(bx + skirt_in + 8.0, exit_y - 7.5)
+    cr.line_to(exit_x + exit_w + 10.0, exit_y - 7.5)
+    cr.curve_to(exit_x + exit_w + 24.0, exit_y - 7.5, exit_x + exit_w + 26.0, kp_y - 8.5, exit_x + exit_w + 42.0, kp_y - 8.5)
+    cr.line_to(bx + bw - skirt_in - 8.0, kp_y - 8.5)
+    cr.set_source_rgba(0.015, 0.018, 0.024, 0.90)
+    cr.set_line_width(3.6)
+    cr.stroke()
+
+    # Recessed satin charcoal keypad basin below the S-curve
+    cr.new_sub_path()
+    cr.move_to(bx + skirt_in + 10.0, exit_y - 5.0)
+    cr.line_to(exit_x + exit_w + 10.0, exit_y - 5.0)
+    cr.curve_to(exit_x + exit_w + 22.0, exit_y - 5.0, exit_x + exit_w + 24.0, kp_y - 6.5, exit_x + exit_w + 38.0, kp_y - 6.5)
+    cr.line_to(bx + bw - skirt_in - 10.0, kp_y - 6.5)
+    cr.curve_to(bx + bw - skirt_in - 6.0, kp_y - 6.5, bx + bw - skirt_in - 6.0, kp_y - 2.0, bx + bw - skirt_in - 6.0, kp_y + 4.0)
+    cr.line_to(bx + bw - skirt_in - 6.0, kp_bot - 10.0)
+    cr.curve_to(bx + bw - skirt_in - 6.0, kp_bot, bx + bw - skirt_in - 11.0, kp_bot, bx + bw - skirt_in - 18.0, kp_bot)
+    cr.line_to(bx + skirt_in + 18.0, kp_bot)
+    cr.curve_to(bx + skirt_in + 11.0, kp_bot, bx + skirt_in + 6.0, kp_bot, bx + skirt_in + 6.0, kp_bot - 10.0)
+    cr.line_to(bx + skirt_in + 6.0, exit_y + 4.0)
+    cr.curve_to(bx + skirt_in + 6.0, exit_y - 2.0, bx + skirt_in + 7.0, exit_y - 5.0, bx + skirt_in + 10.0, exit_y - 5.0)
+    cr.close_path()
+    pat_kp = cairo.LinearGradient(0, exit_y - 5.0, 0, kp_bot)
+    pat_kp.add_color_stop_rgb(0.0, 0.165, 0.172, 0.19)
+    pat_kp.add_color_stop_rgb(1.0, 0.105, 0.112, 0.128)
+    cr.set_source(pat_kp)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
+    cr.set_line_width(0.85)
+    cr.stroke()
+
+    # Signature UV-5R Plus 5-notch vertical rubber bumper rails down left & right edges of the lower skirt
+    for rx in (bx + skirt_in + 0.5, bx + bw - skirt_in - 5.0):
+        for ni in range(5):
+            ny = split_y + 20.0 + ni * 25.0
+            round_rect(cr, rx, ny, 4.5, 17.0, 1.6)
+            cr.set_source_rgba(0.025, 0.028, 0.035, 0.84)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
+            cr.set_line_width(0.6)
+            cr.stroke()
+
+    # --- Signature Colored Keys: Vibrant Orange M [A], Up [B], Down [C], Sky-Blue EXIT [D] ---
     for kn, x, y, w, h, pri, s1, style in (
-        ("menu", bx + 18.0, lz_y + lz_h + 10.0, 68.0, 30.0, "M", "[A]", "k5-orange"),
-        ("up", bx + 18.0, gy + 14.0, 48.0, 35.0, "_CHEV_UP_", "[B]", "k5"),
-        ("down", bx + 18.0, gy + 55.0, 48.0, 35.0, "_CHEV_DN_", "[C]", "k5"),
-        ("exit", bx + skirt_in + 12.0, split_y + 8.0, 66.0, 28.0, "EXIT", "[D]", "k5-blue"),
+        ("menu", m_x, m_y, m_w, m_h, "M", "[A]", "k5-orange"),
+        ("up", bx + 18.0, sp_top + 31.0, 48.0, 32.0, "_CHEV_UP_", "[B]", "k5"),
+        ("down", bx + 18.0, sp_top + 69.0, 48.0, 32.0, "_CHEV_DN_", "[C]", "k5"),
+        ("exit", exit_x, exit_y, exit_w, exit_h, "EXIT", "[D]", "k5-blue"),
     ):
         rend.hitboxes[kn] = (x, y, w, h)
         rend._key_specs.append((kn, x, y, w, h, pri, s1, "", 8.0, True, False, style))
 
-    # Recessed lower keypad tray on the stepped narrow skirt
-    kp_x, kp_y, kp_w = bx + skirt_in + 12.0, split_y + 44.0, bw - (skirt_in + 12.0) * 2.0
-    gap_c, gap_r, kh = 5.5, 6.5, 29.0
-    kw = (kp_w - gap_c * 3.0) / 4.0
-    round_rect(cr, kp_x - 5.0, kp_y - 6.0, kp_w + 10.0, 3 * kh + 2 * gap_r + 12.0, 10.0)
-    cr.set_source_rgba(0.03, 0.035, 0.042, 0.72)
-    cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.09)
-    cr.stroke()
-
+    # --- 4×3 Oval Keypad (`K5_BOTTOM_MATRIX`) ---
     for r_i, row_keys in enumerate(K5_BOTTOM_MATRIX):
         ky = kp_y + r_i * (kh + gap_r)
         for c_i, (kn, pri, s1, s2) in enumerate(row_keys):
@@ -987,14 +1299,33 @@ def build_uv5r_plus(
             rend.hitboxes[kn] = (kx, ky, kw, kh)
             rend._key_specs.append((kn, kx, ky, kw, kh, pri, s1, s2, 11.5, False, kn == "5", "k5"))
 
-    # Glossy sculpted chin nameplate (`UV-5R PLUS`)
-    ch_w = 114.0
-    round_rect(cr, bx + (bw - ch_w) * 0.5, by + bh - 20.0, ch_w, 15.0, 4.0)
-    cr.set_source_rgba(0.03, 0.035, 0.045, 0.80)
+    # --- Flush Sculpted Chin Bridge (`UV-5R PLUS`) Flanked by Corner Bumper Feet ---
+    ch_w = 122.0
+    ch_x = bx + (bw - ch_w) * 0.5
+    ch_y = by + bh - 20.0
+    # Corner bumper notches on left & right of bottom chin
+    cr.set_source_rgb(0.055, 0.06, 0.07)
+    round_rect(cr, bx + skirt_in + 16.0, by + bh - 3.0, 36.0, 5.5, 2.0)
+    round_rect(cr, bx + bw - skirt_in - 52.0, by + bh - 3.0, 36.0, 5.5, 2.0)
     cr.fill()
+    # Raised beveled trapezoidal UV-5R PLUS chin bridge
+    cr.new_sub_path()
+    cr.move_to(ch_x + 7.0, ch_y)
+    cr.line_to(ch_x + ch_w - 7.0, ch_y)
+    cr.line_to(ch_x + ch_w, by + bh + 1.0)
+    cr.line_to(ch_x, by + bh + 1.0)
+    cr.close_path()
+    pat_ch = cairo.LinearGradient(0, ch_y, 0, by + bh + 1.0)
+    pat_ch.add_color_stop_rgb(0.0, 0.14, 0.148, 0.165)
+    pat_ch.add_color_stop_rgb(1.0, 0.06, 0.065, 0.075)
+    cr.set_source(pat_ch)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+    cr.set_line_width(0.8)
+    cr.stroke()
     draw_pango_text(
-        cr, "UV-5R PLUS", bx + bw * 0.50, by + bh - 12.5,
-        font_desc="Adwaita Sans Bold 7.4", rgba=(0.76, 0.80, 0.85, 0.86), halign="center", valign="center",
+        cr, "UV-5R PLUS", bx + bw * 0.50, ch_y + 10.0,
+        font_desc="Adwaita Sans Bold 7.6", rgba=(0.86, 0.89, 0.93, 0.92), halign="center", valign="center",
     )
 
 

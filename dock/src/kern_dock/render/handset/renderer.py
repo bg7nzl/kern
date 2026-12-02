@@ -21,6 +21,13 @@ from .parts import (
     draw_k10_logo_led,
     draw_k10_quick_key,
     draw_pango_text,
+    draw_pcb_ic,
+    draw_pcb_mounting_hole,
+    draw_pcb_smd,
+    draw_pcb_sot23,
+    draw_pcb_trace,
+    draw_pcb_via,
+    draw_pcb_zif_connector,
     draw_phillips_screw,
     draw_quansheng_logo,
     draw_snap_dome,
@@ -1053,23 +1060,25 @@ class HandsetRenderer:
             [(bx + 144, by + 316), (bx + 144, by + 346)],
         ]
         for pts in real_traces:
-            cr.new_path()
-            cr.move_to(*pts[0])
-            for px_t, py_t in pts[1:]:
-                cr.line_to(px_t, py_t)
-            cr.set_source_rgba(0.045, 0.20, 0.095, 0.85)
-            cr.set_line_width(2.6)
-            cr.stroke_preserve()
-            cr.set_source_rgba(0.18, 0.60, 0.30, 0.92)
-            cr.set_line_width(1.1)
-            cr.stroke()
+            draw_pcb_trace(cr, pts, width=1.35)
+        # Additional fine 45° copper signal buses between MCU/Flash/Audio/Keypad
+        for pts in (
+            [(bx + 80, by + 258), (bx + 108, by + 258), (bx + 122, by + 244), (bx + 148, by + 244)],
+            [(bx + 80, by + 264), (bx + 112, by + 264), (bx + 126, by + 250), (bx + 154, by + 250)],
+            [(bx + 158, by + 256), (bx + 184, by + 256), (bx + 196, by + 268), (bx + 196, by + 292)],
+            [(bx + 162, by + 262), (bx + 180, by + 262), (bx + 190, by + 272), (bx + 190, by + 292)],
+            [(bx + 104, by + 312), (bx + 104, by + 338), (bx + 116, by + 350)],
+            [(bx + 198, by + 318), (bx + 198, by + 346)],
+        ):
+            draw_pcb_trace(cr, pts, width=1.0)
 
         # Left-edge exposed tin-plated ground shield castellations & solder fillets
         for cy_tab in (by + 98.0, by + 128.0, by + 188.0, by + 266.0):
-            round_rect(cr, bx - 1.0, cy_tab, 8.5, 11.5, 2.0)
-            pat_sn = cairo.LinearGradient(bx, cy_tab, bx + 8.0, cy_tab + 11.0)
-            pat_sn.add_color_stop_rgb(0.0, 0.88, 0.90, 0.90)
-            pat_sn.add_color_stop_rgb(1.0, 0.56, 0.58, 0.60)
+            round_rect(cr, bx - 1.0, cy_tab, 9.0, 12.0, 2.2)
+            pat_sn = cairo.LinearGradient(bx, cy_tab, bx + 8.5, cy_tab + 11.5)
+            pat_sn.add_color_stop_rgb(0.0, 0.94, 0.96, 0.98)
+            pat_sn.add_color_stop_rgb(0.55, 0.72, 0.75, 0.78)
+            pat_sn.add_color_stop_rgb(1.0, 0.48, 0.52, 0.56)
             cr.set_source(pat_sn)
             cr.fill()
 
@@ -1082,35 +1091,35 @@ class HandsetRenderer:
         cr.line_to(bx + 72.0, by + 206.0)
         cr.close_path()
         pat_au = cairo.LinearGradient(bx + 72.0, by + 162.0, bx + 144.0, by + 206.0)
-        pat_au.add_color_stop_rgb(0.0, 0.88, 0.74, 0.44)
-        pat_au.add_color_stop_rgb(0.55, 0.76, 0.62, 0.34)
-        pat_au.add_color_stop_rgb(1.0, 0.62, 0.48, 0.25)
+        pat_au.add_color_stop_rgb(0.0, 0.94, 0.82, 0.48)
+        pat_au.add_color_stop_rgb(0.50, 0.80, 0.66, 0.34)
+        pat_au.add_color_stop_rgb(1.0, 0.60, 0.48, 0.22)
         cr.set_source(pat_au)
-        cr.fill()
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 0.96, 0.82, 0.28)
+        cr.set_line_width(0.6)
+        cr.stroke()
 
-        # Stitched gold micro-vias + circular tin test points across the board
-        via_pts = [
+        # Stitched ENIG gold thermal vias + solder-mask-tented emerald micro-vias
+        for vx, vy in (
             (bx + 82, by + 171), (bx + 98, by + 171), (bx + 114, by + 171), (bx + 132, by + 171),
             (bx + 82, by + 188), (bx + 132, by + 188), (bx + 112, by + 199),
+        ):
+            draw_pcb_via(cr, vx, vy, gold=True, r=2.3)
+        for vx, vy in (
             (bx + 168, by + 216), (bx + 186, by + 228), (bx + 208, by + 246),
             (bx + 124, by + 258), (bx + 140, by + 276), (bx + 224, by + 278),
             (bx + 240, by + 240), (bx + 240, by + 256), (bx + 240, by + 274),
-        ]
-        for vx, vy in via_pts:
-            cr.new_path()
-            cr.arc(vx, vy, 2.2, 0, 2 * math.pi)
-            cr.set_source_rgb(0.86, 0.72, 0.38)
-            cr.fill()
-            cr.new_path()
-            cr.arc(vx, vy, 0.95, 0, 2 * math.pi)
-            cr.set_source_rgb(0.03, 0.12, 0.06)
-            cr.fill()
+            (bx + 152, by + 278), (bx + 166, by + 282), (bx + 112, by + 306),
+            (bx + 132, by + 318), (bx + 186, by + 324), (bx + 208, by + 306),
+        ):
+            draw_pcb_via(cr, vx, vy, gold=False, r=2.0)
 
         # Bright circular ENIG/tin test points along right speaker/debug edge
         for tpx, tpy in ((bx + 242, by + 294), (bx + 242, by + 306), (bx + 144, by + 244), (bx + 214, by + 218)):
             cr.new_path()
             cr.arc(tpx, tpy, 3.6, 0, 2 * math.pi)
-            cr.set_source_rgb(0.88, 0.76, 0.40)
+            cr.set_source_rgb(0.90, 0.78, 0.40)
             cr.fill_preserve()
             cr.set_source_rgba(0.28, 0.22, 0.08, 0.55)
             cr.set_line_width(0.6)
@@ -1123,35 +1132,21 @@ class HandsetRenderer:
         draw_pango_text(cr, "XHR 2547", bx + bw * 0.62, by + 244.0, font_desc="Monospace 6.8", rgba=(0.90, 0.96, 0.90, 0.78), halign="center")
         draw_pango_text(cr, "SP", bx + bw - 22.0, by + 286.0, font_desc="Monospace Bold 6.0", rgba=(0.94, 0.98, 0.94, 0.88), halign="center")
 
-        # Multi-pin black SMD ICs (SPI Flash 25Q64, Audio Amp LM4890, LDO) with shiny tin leads & pin-1 dot
-        for ix_ic, iy_ic, iw_ic, ih_ic, n_pins, ic_lbl in (
-            (bx + 72.0, by + 272.0, 23.0, 21.0, 4, "25Q"),
-            (bx + 152.0, by + 294.0, 22.0, 14.5, 4, "4890"),
-            (bx + 190.0, by + 206.0, 14.5, 14.5, 3, ""),
-        ):
-            round_rect(cr, ix_ic + 1.0, iy_ic + 1.2, iw_ic, ih_ic, 2.0)
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
-            cr.fill()
-            round_rect(cr, ix_ic, iy_ic, iw_ic, ih_ic, 2.0)
-            cr.set_source_rgb(0.075, 0.08, 0.09)
-            cr.fill_preserve()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
-            cr.set_line_width(0.6)
-            cr.stroke()
-            cr.set_source_rgb(0.84, 0.86, 0.88)
-            for p_i in range(n_pins):
-                py_pin = iy_ic + 2.5 + p_i * ((ih_ic - 5.0) / max(1, n_pins - 1))
-                cr.rectangle(ix_ic - 3.0, py_pin - 0.9, 3.0, 1.8)
-                cr.rectangle(ix_ic + iw_ic, py_pin - 0.9, 3.0, 1.8)
-            cr.fill()
-            cr.new_path()
-            cr.arc(ix_ic + 3.5, iy_ic + 3.5, 1.1, 0, 2 * math.pi)
-            cr.set_source_rgba(0.88, 0.90, 0.92, 0.72)
-            cr.fill()
-            if ic_lbl:
-                draw_pango_text(cr, ic_lbl, ix_ic + iw_ic * 0.5, iy_ic + ih_ic * 0.55, font_desc="Monospace 4.4", rgba=(0.78, 0.80, 0.82, 0.68), halign="center")
+        # Macro-photo black SMD ICs (SPI Flash 25Q64, Audio Amp LM4890, LDO) with white courtyards & shiny gull-wing leads
+        draw_pcb_ic(cr, bx + 72.0, by + 272.0, 23.0, 21.0, n_pins=4, vertical_pins=False, line1="PUYA", line2="25Q64")
+        draw_pcb_ic(cr, bx + 152.0, by + 294.0, 22.0, 15.0, n_pins=4, vertical_pins=False, line1="4890")
+        draw_pcb_ic(cr, bx + 190.0, by + 204.0, 15.0, 15.0, n_pins=3, vertical_pins=False)
 
-        # Dense 0402 SMD ceramic capacitors (ochre/tan) & black chip resistors with realistic silver solder fillets
+        # SOT-23 transistors & regulators scattered across audio/power rail
+        for sx_t, sy_t, fl_t in (
+            (bx + 118.0, by + 240.0, False),
+            (bx + 178.0, by + 276.0, True),
+            (bx + 218.0, by + 236.0, False),
+            (bx + 114.0, by + 292.0, True),
+        ):
+            draw_pcb_sot23(cr, sx_t, sy_t, flip=fl_t)
+
+        # Dense 0402 SMD ceramic capacitors & black chip resistors with silkscreen courtyards & tin fillets
         smd_parts = [
             (bx + 156, by + 168, True, False), (bx + 166, by + 168, False, False), (bx + 178, by + 176, True, True),
             (bx + 198, by + 168, False, False), (bx + 212, by + 168, True, False), (bx + 158, by + 186, True, True),
@@ -1164,16 +1159,7 @@ class HandsetRenderer:
             (bx + 180, by + 270, False, True), (bx + 196, by + 272, True, False), (bx + 206, by + 226, False, True),
         ]
         for px_s, py_s, is_cap, horiz in smd_parts:
-            sw, sh = (7.2, 3.8) if horiz else (3.8, 7.2)
-            cr.set_source_rgb(0.84, 0.86, 0.88)
-            cr.rectangle(px_s, py_s, sw, sh)
-            cr.fill()
-            cr.set_source_rgb(0.70, 0.52, 0.26) if is_cap else cr.set_source_rgb(0.10, 0.11, 0.12)
-            if horiz:
-                cr.rectangle(px_s + 1.5, py_s, sw - 3.0, sh)
-            else:
-                cr.rectangle(px_s, py_s + 1.5, sw, sh - 3.0)
-            cr.fill()
+            draw_pcb_smd(cr, px_s, py_s, is_cap=is_cap, horiz=horiz)
 
         # Electret microphone brushed silver can + dark acoustic felt mesh (lower right)
         mic_cx, mic_cy = bx + bw - 32.0, by + 322.0
@@ -1294,361 +1280,336 @@ class HandsetRenderer:
         self, back_cr: Any, cr: Any, W: int, H: int, lcd_st: LcdSettings, spec: HandsetSpec
     ) -> None:
         """
-        Authentic Quansheng UV-K1 (`K1-V5.0 / ZG13`) Bare Front PCB traced from hardware teardown:
-          • CNC-routed notched FR-4 emerald solder-mask contour with ENIG gold plated mounting holes
-          • Brass threaded SMA bulkhead + translucent 5mm flashlight LED on Kapton flex + stainless encoder shaft
-          • Soldered left shield-can edge tabs + bare PTT/SK1/SK2 micro-switches + right Kenwood jacks & USB-C
-          • Real component placement: BK1080 FM RX (mid-left), LM4890 Audio PA (mid-right),
-            PY25Q16HB 2MB SPI Flash (bottom-left), white vertical ZIF keypad FPC connector (bottom-right),
-            SP+ / SP- ENIG speaker pads, SWD debug pads (GND/CLK/DIO/3V3)
-          • Plugged-in bench flex snap-dome keypad strip so all 16 keys remain fully interactive!
+        Authentic compact Quansheng UV-K1 (`K1-V5.0 / ZG13`) Bare Front PCB traced from `K1_VIEW_B_RECTO.png`:
+          • True compact 1:1.56 CNC-routed FR-4 emerald solder-mask board (stops cleanly below PY25Q16HB & ZIF)
+          • Squat silver/brass SMA bulkhead, 5mm clear glass LED on Kapton flex, tall stainless D-shaft on brass collar
+          • Full-width white LCD carrier with thick glossy-black top bezel bar
+          • Exact component layout: BK1080 (mid-left), SS14 diode, LM4890 (mid-right), SP pads, K1-V5.0/ZG13 silkscreen,
+            PUYA PY25Q16HB SPI Flash (bottom-left), white vertical ZIF FPC connector (bottom-right), and 4 gold SWD pads
         """
         import cairo
 
-        bx, by, bw, bh = 38.0, 56.0, W - 76.0, H - 68.0
+        bx, by, bw, bh = 42.0, 62.0, W - 84.0, H - 80.0  # 244 × 388 true compact K1-V5.0 proportions
         self._body_bx = bx
 
         # Bare tactile side-switch micro-buttons along left PCB edge
         self._side_specs = [
-            ("ptt", bx - 10.0, by + 132.0, 12.0, 26.0, True, 0),
-            ("side1", bx - 10.0, by + 174.0, 12.0, 18.0, False, 0),
-            ("side2", bx - 10.0, by + 204.0, 12.0, 18.0, False, 0),
+            ("ptt", bx - 9.0, by + 114.0, 10.5, 24.0, True, 0),
+            ("side1", bx - 9.0, by + 150.0, 10.5, 16.0, False, 0),
+            ("side2", bx - 9.0, by + 176.0, 10.5, 16.0, False, 0),
         ]
         for kn, sx, sy, sw, sh, _p, _d in self._side_specs:
             self.hitboxes[kn] = (sx - 4.0, sy - 2.0, sw + 8.0, sh + 4.0)
 
         # Authentic K1-V5.0 CNC-routed notched PCB perimeter path (`K1_VIEW_B_RECTO.png`)
-        def _pcb_outline() -> None:
-            cr_t = cr
-            cr_t.new_sub_path()
-            cr_t.move_to(bx + 12.0, by)
-            cr_t.line_to(bx + bw - 14.0, by)
-            cr_t.curve_to(bx + bw - 6.0, by, bx + bw - 4.0, by + 4.0, bx + bw - 4.0, by + 12.0)
-            cr_t.line_to(bx + bw - 4.0, by + 30.0)
+        def _pcb_outline(target_cr: Any, pad: float = 0.0, dy: float = 0.0) -> None:
+            x0, y0, w0, h0 = bx - pad, by + dy - pad * 0.5, bw + pad * 2.0, bh + pad
+            target_cr.new_sub_path()
+            target_cr.move_to(x0 + 10.0, y0)
+            target_cr.line_to(x0 + w0 - 12.0, y0)
+            target_cr.curve_to(x0 + w0 - 5.0, y0, x0 + w0 - 4.0, y0 + 4.0, x0 + w0 - 4.0, y0 + 10.0)
+            target_cr.line_to(x0 + w0 - 4.0, y0 + 24.0)
             # Top-right mounting ear bulge
-            cr_t.line_to(bx + bw + 2.0, by + 36.0)
-            cr_t.line_to(bx + bw + 2.0, by + 64.0)
-            cr_t.line_to(bx + bw - 4.0, by + 70.0)
-            cr_t.line_to(bx + bw - 4.0, by + bh - 34.0)
-            # Bottom-right cutout step around battery latch/screw tab
-            cr_t.line_to(bx + bw - 28.0, by + bh - 34.0)
-            cr_t.curve_to(bx + bw - 34.0, by + bh - 34.0, bx + bw - 36.0, by + bh - 28.0, bx + bw - 36.0, by + bh - 20.0)
-            cr_t.line_to(bx + bw - 36.0, by + bh - 4.0)
-            cr_t.curve_to(bx + bw - 36.0, by + bh, bx + bw - 40.0, by + bh, bx + bw - 46.0, by + bh)
-            cr_t.line_to(bx + 42.0, by + bh)
-            cr_t.curve_to(bx + 36.0, by + bh, bx + 32.0, by + bh - 4.0, bx + 32.0, by + bh - 10.0)
-            cr_t.line_to(bx + 32.0, by + bh - 26.0)
-            cr_t.curve_to(bx + 32.0, by + bh - 34.0, bx + 26.0, by + bh - 34.0, bx + 18.0, by + bh - 34.0)
-            cr_t.line_to(bx + 6.0, by + bh - 34.0)
-            cr_t.curve_to(bx, by + bh - 34.0, bx, by + bh - 40.0, bx, by + bh - 48.0)
-            cr_t.line_to(bx, by + 40.0)
-            cr_t.line_to(bx + 6.0, by + 32.0)
-            cr_t.line_to(bx + 6.0, by + 10.0)
-            cr_t.curve_to(bx + 6.0, by + 3.0, bx + 8.0, by, bx + 12.0, by)
-            cr_t.close_path()
+            target_cr.line_to(x0 + w0 + 3.0, y0 + 29.0)
+            target_cr.line_to(x0 + w0 + 3.0, y0 + 54.0)
+            target_cr.line_to(x0 + w0 - 4.0, y0 + 60.0)
+            target_cr.line_to(x0 + w0 - 4.0, y0 + h0 - 32.0)
+            # Bottom-right rounded cutout around battery latch tab
+            target_cr.line_to(x0 + w0 - 22.0, y0 + h0 - 32.0)
+            target_cr.curve_to(x0 + w0 - 32.0, y0 + h0 - 32.0, x0 + w0 - 34.0, y0 + h0 - 24.0, x0 + w0 - 34.0, y0 + h0 - 14.0)
+            target_cr.line_to(x0 + w0 - 34.0, y0 + h0 - 4.0)
+            target_cr.curve_to(x0 + w0 - 34.0, y0 + h0, x0 + w0 - 38.0, y0 + h0, x0 + w0 - 44.0, y0 + h0)
+            target_cr.line_to(x0 + 38.0, y0 + h0)
+            target_cr.curve_to(x0 + 32.0, y0 + h0, x0 + 28.0, y0 + h0 - 4.0, x0 + 28.0, y0 + h0 - 10.0)
+            target_cr.line_to(x0 + 28.0, y0 + h0 - 20.0)
+            target_cr.curve_to(x0 + 28.0, y0 + h0 - 30.0, x0 + 20.0, y0 + h0 - 32.0, x0 + 10.0, y0 + h0 - 32.0)
+            target_cr.line_to(x0 + 4.0, y0 + h0 - 32.0)
+            target_cr.curve_to(x0, y0 + h0 - 32.0, x0, y0 + h0 - 38.0, x0, y0 + h0 - 44.0)
+            target_cr.line_to(x0, y0 + 34.0)
+            target_cr.line_to(x0 + 6.0, y0 + 28.0)
+            target_cr.line_to(x0 + 6.0, y0 + 8.0)
+            target_cr.curve_to(x0 + 6.0, y0 + 2.0, x0 + 7.5, y0, x0 + 10.0, y0)
+            target_cr.close_path()
 
-        # Drop shadow on workbench
-        round_rect(back_cr, bx + 4.0, by + 10.0, bw - 4.0, bh - 10.0, 14.0)
-        back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.45)
-        back_cr.fill()
+        # Symmetric two-pass ambient shadow matching exact CNC board contour
+        for spad, salpha in ((3.5, 0.16), (1.5, 0.24)):
+            _pcb_outline(back_cr, pad=spad, dy=6.5)
+            back_cr.set_source_rgba(0.0, 0.0, 0.0, salpha)
+            back_cr.fill()
 
-        # Top-edge exposed hardware: Brass SMA bulkhead + hex collar, clear 5mm LED on Kapton flex, steel encoder shaft
-        sma_x = bx + 44.0
-        round_rect(back_cr, sma_x - 16.0, 25.0, 32.0, by - 16.0, 3.0)
-        pat_sma = cairo.LinearGradient(sma_x - 16.0, 0, sma_x + 16.0, 0)
-        pat_sma.add_color_stop_rgb(0.0, 0.50, 0.40, 0.16)
-        pat_sma.add_color_stop_rgb(0.32, 0.96, 0.86, 0.52)
-        pat_sma.add_color_stop_rgb(0.68, 0.74, 0.60, 0.28)
-        pat_sma.add_color_stop_rgb(1.0, 0.40, 0.30, 0.12)
-        back_cr.set_source(pat_sma)
+        # Top-edge exposed hardware (`K1_VIEW_B_RECTO.png`):
+        # 1) Squat stepped silver threaded SMA barrel on wider brass collar (top-left)
+        sma_x = bx + 36.0
+        pat_br = cairo.LinearGradient(sma_x - 22.0, 0, sma_x + 22.0, 0)
+        pat_br.add_color_stop_rgb(0.00, 0.48, 0.36, 0.14)
+        pat_br.add_color_stop_rgb(0.32, 0.95, 0.84, 0.48)
+        pat_br.add_color_stop_rgb(0.68, 0.72, 0.58, 0.26)
+        pat_br.add_color_stop_rgb(1.00, 0.38, 0.28, 0.10)
+        pat_ag = cairo.LinearGradient(sma_x - 16.0, 0, sma_x + 16.0, 0)
+        pat_ag.add_color_stop_rgb(0.00, 0.44, 0.46, 0.48)
+        pat_ag.add_color_stop_rgb(0.34, 0.92, 0.94, 0.96)
+        pat_ag.add_color_stop_rgb(0.68, 0.66, 0.68, 0.70)
+        pat_ag.add_color_stop_rgb(1.00, 0.36, 0.38, 0.40)
+        round_rect(back_cr, sma_x - 16.0, by - 22.0, 32.0, 14.0, 2.5)
+        back_cr.set_source(pat_ag)
         back_cr.fill()
-        back_cr.set_source_rgba(0.20, 0.14, 0.04, 0.68)
-        back_cr.set_line_width(1.1)
-        for ty in range(29, int(by - 5), 4):
-            back_cr.move_to(sma_x - 15.0, ty)
-            back_cr.line_to(sma_x + 15.0, ty)
+        back_cr.set_source_rgba(0.18, 0.20, 0.22, 0.58)
+        back_cr.set_line_width(1.0)
+        for ty in (by - 19.0, by - 15.5, by - 12.0):
+            back_cr.move_to(sma_x - 15.5, ty)
+            back_cr.line_to(sma_x + 15.5, ty)
         back_cr.stroke()
-        round_rect(back_cr, sma_x - 20.5, by - 11.0, 41.0, 12.5, 2.0)
-        back_cr.set_source(pat_sma)
+        round_rect(back_cr, sma_x - 23.0, by - 11.0, 46.0, 12.0, 2.2)
+        back_cr.set_source(pat_br)
         back_cr.fill()
 
-        # Golden Kapton flex bridge + translucent 5mm clear glass dome LED
+        # 2) Golden Kapton flex bridge + clear 5mm glass dome LED (top-center)
         led_cx = bx + bw * 0.49
-        round_rect(back_cr, led_cx - 17.0, by - 12.0, 34.0, 16.0, 3.0)
+        round_rect(back_cr, led_cx - 21.0, by - 10.0, 42.0, 14.0, 2.5)
         back_cr.set_source_rgb(0.76, 0.48, 0.12)
         back_cr.fill()
         back_cr.new_path()
-        back_cr.arc(led_cx, by - 25.0, 10.5, math.pi, 2 * math.pi)
-        back_cr.line_to(led_cx + 10.5, by - 10.0)
-        back_cr.line_to(led_cx - 10.5, by - 10.0)
+        back_cr.arc(led_cx, by - 26.0, 10.0, math.pi, 2 * math.pi)
+        back_cr.line_to(led_cx + 10.0, by - 8.0)
+        back_cr.line_to(led_cx - 10.0, by - 8.0)
         back_cr.close_path()
-        pat_dome = cairo.LinearGradient(led_cx - 10.5, 0, led_cx + 10.5, 0)
-        pat_dome.add_color_stop_rgba(0.0, 0.68, 0.72, 0.76, 0.78)
+        pat_dome = cairo.LinearGradient(led_cx - 10.0, 0, led_cx + 10.0, 0)
+        pat_dome.add_color_stop_rgba(0.0, 0.66, 0.70, 0.75, 0.78)
         pat_dome.add_color_stop_rgba(0.35, 0.96, 0.98, 1.0, 0.92)
         pat_dome.add_color_stop_rgba(0.75, 0.72, 0.76, 0.80, 0.82)
-        pat_dome.add_color_stop_rgba(1.0, 0.50, 0.54, 0.58, 0.74)
+        pat_dome.add_color_stop_rgba(1.0, 0.48, 0.52, 0.56, 0.74)
         back_cr.set_source(pat_dome)
         back_cr.fill_preserve()
         back_cr.set_source_rgba(1.0, 1.0, 1.0, 0.55)
         back_cr.set_line_width(0.8)
         back_cr.stroke()
         back_cr.set_source_rgb(0.46, 0.50, 0.54)
-        back_cr.rectangle(led_cx - 4.0, by - 23.0, 2.6, 10.0)
-        back_cr.rectangle(led_cx + 1.4, by - 25.0, 2.6, 12.0)
+        back_cr.rectangle(led_cx - 3.8, by - 23.0, 2.5, 11.0)
+        back_cr.rectangle(led_cx + 1.3, by - 25.0, 2.5, 13.0)
         back_cr.fill()
 
-        # Brushed stainless rotary potentiometer shaft (animated dynamically) + brass mounting collar
+        # 3) Tall brushed stainless D-shaft potentiometer + squat brass nut collar (top-right)
         sh_x = bx + bw - 34.0
-        self.register_volume_knob(sh_x, 6.0, 21.0, by - 4.0, style="bare-shaft", accent=None)
-        round_rect(back_cr, sh_x - 16.0, by - 11.0, 32.0, 12.0, 2.0)
-        back_cr.set_source(pat_sma)
+        self.register_volume_knob(sh_x, 8.0, 19.0, by - 6.0, style="bare-shaft", accent=None)
+        pat_sh_br = cairo.LinearGradient(sh_x - 16.0, 0, sh_x + 16.0, 0)
+        pat_sh_br.add_color_stop_rgb(0.0, 0.48, 0.36, 0.14)
+        pat_sh_br.add_color_stop_rgb(0.35, 0.95, 0.84, 0.48)
+        pat_sh_br.add_color_stop_rgb(1.0, 0.38, 0.28, 0.10)
+        round_rect(back_cr, sh_x - 16.5, by - 11.5, 33.0, 12.5, 2.0)
+        back_cr.set_source(pat_sh_br)
         back_cr.fill()
 
-        # Right-edge exposed chrome Kenwood 3.5mm + 2.5mm audio jacks & USB-C shell
-        for jy, jh, is_usb in ((by + 88.0, 20.0, False), (by + 122.0, 18.0, False), (by + 162.0, 24.0, True)):
-            round_rect(back_cr, bx + bw - 5.0, jy, 11.5 if not is_usb else 8.0, jh, 2.5)
-            back_cr.set_source_rgb(0.78, 0.80, 0.82) if is_usb else back_cr.set_source_rgb(0.64, 0.66, 0.69)
+        # Right-edge exposed chrome Kenwood 3.5mm + 2.5mm audio jacks & USB-C metal edge
+        for jy, jh, is_usb in ((by + 74.0, 22.0, False), (by + 126.0, 20.0, False), (by + 216.0, 28.0, True)):
+            round_rect(back_cr, bx + bw - 5.0, jy, 11.0 if not is_usb else 6.5, jh, 2.2)
+            back_cr.set_source_rgb(0.78, 0.80, 0.82) if is_usb else back_cr.set_source_rgb(0.68, 0.70, 0.74)
             back_cr.fill_preserve()
             back_cr.set_source_rgba(0.12, 0.14, 0.16, 0.72)
             back_cr.set_line_width(0.8)
             back_cr.stroke()
             if not is_usb:
-                round_rect(back_cr, bx + bw + 2.5, jy + 3.5, 3.8, jh - 7.0, 1.0)
+                round_rect(back_cr, bx + bw + 2.5, jy + 3.5, 3.5, jh - 7.0, 1.0)
                 back_cr.set_source_rgb(0.10, 0.11, 0.13)
                 back_cr.fill()
 
+        # Left-edge metallic RF shield can lip peeking behind board (`K1_VIEW_B_RECTO.png`)
+        round_rect(back_cr, bx - 3.5, by + 84.0, 6.0, 184.0, 1.5)
+        back_cr.set_source_rgb(0.56, 0.59, 0.62)
+        back_cr.fill()
+
         # Emerald-green FR-4 PCB body & continuous copper ground plane
-        _pcb_outline()
+        _pcb_outline(cr)
         pat_fr4 = cairo.LinearGradient(bx, by, bx + bw, by + bh)
-        pat_fr4.add_color_stop_rgb(0.00, 0.13, 0.49, 0.24)
-        pat_fr4.add_color_stop_rgb(0.50, 0.095, 0.41, 0.195)
-        pat_fr4.add_color_stop_rgb(1.00, 0.070, 0.33, 0.160)
+        pat_fr4.add_color_stop_rgb(0.00, 0.13, 0.51, 0.25)
+        pat_fr4.add_color_stop_rgb(0.50, 0.095, 0.42, 0.20)
+        pat_fr4.add_color_stop_rgb(1.00, 0.070, 0.34, 0.165)
         cr.set_source(pat_fr4)
         cr.fill_preserve()
         cr.save()
         cr.clip_preserve()
 
         # Glossy solder-mask diagonal specular sheen
-        pat_gl = cairo.LinearGradient(bx, by + 110.0, bx + bw, by + 370.0)
+        pat_gl = cairo.LinearGradient(bx, by + 90.0, bx + bw, by + 310.0)
         pat_gl.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.0)
-        pat_gl.add_color_stop_rgba(0.46, 1.0, 1.0, 1.0, 0.075)
+        pat_gl.add_color_stop_rgba(0.46, 1.0, 1.0, 1.0, 0.08)
         pat_gl.add_color_stop_rgba(0.54, 1.0, 1.0, 1.0, 0.0)
         cr.set_source(pat_gl)
         cr.rectangle(bx, by, bw, bh)
         cr.fill()
 
-        # Organic 45° routed copper signal traces matching K1-V5.0 layout
+        # Dense parallel 45° copper signal buses matching `K1_VIEW_B_RECTO.png` & `K1_VIEW_C_RECTO.png`
         k1_traces = [
-            [(bx + 52, by + 232), (bx + 76, by + 232), (bx + 90, by + 218), (bx + 90, by + 178)],
-            [(bx + 62, by + 244), (bx + 116, by + 244), (bx + 130, by + 230), (bx + 130, by + 194)],
-            [(bx + 104, by + 312), (bx + 126, by + 290), (bx + 168, by + 290), (bx + 186, by + 272)],
-            [(bx + 196, by + 242), (bx + 224, by + 242), (bx + 236, by + 230)],
-            [(bx + 196, by + 250), (bx + 218, by + 250), (bx + 228, by + 260)],
-            [(bx + 114, by + 332), (bx + 148, by + 298), (bx + 176, by + 298), (bx + 196, by + 318)],
-            [(bx + 212, by + 310), (bx + 212, by + 278), (bx + 236, by + 254)],
+            # SPI2 Flash bus fanning cleanly from PY25Q16HB up-right toward MCU & ZIF
+            [(bx + 64, by + 332), (bx + 64, by + 318), (bx + 112, by + 270), (bx + 152, by + 270)],
+            [(bx + 70, by + 332), (bx + 70, by + 322), (bx + 116, by + 276), (bx + 156, by + 276)],
+            [(bx + 76, by + 332), (bx + 76, by + 326), (bx + 120, by + 282), (bx + 160, by + 282)],
+            [(bx + 82, by + 332), (bx + 124, by + 290), (bx + 164, by + 290), (bx + 184, by + 310)],
+            [(bx + 88, by + 338), (bx + 128, by + 298), (bx + 166, by + 298), (bx + 184, by + 316)],
+            # BK1080 I2C & audio routing
+            [(bx + 44, by + 224), (bx + 68, by + 224), (bx + 82, by + 210), (bx + 82, by + 184)],
+            [(bx + 54, by + 244), (bx + 104, by + 244), (bx + 118, by + 230), (bx + 118, by + 194)],
+            [(bx + 54, by + 250), (bx + 108, by + 250), (bx + 122, by + 236), (bx + 122, by + 196)],
+            # Audio PA & SP+ / SP- speaker traces
+            [(bx + 178, by + 238), (bx + 206, by + 238), (bx + 218, by + 226)],
+            [(bx + 178, by + 246), (bx + 200, by + 246), (bx + 214, by + 260)],
+            # Keypad matrix bus into ZIF FPC connector
+            [(bx + 140, by + 326), (bx + 168, by + 326), (bx + 184, by + 342)],
+            [(bx + 136, by + 334), (bx + 164, by + 334), (bx + 184, by + 348)],
         ]
         for pts in k1_traces:
-            cr.new_path()
-            cr.move_to(*pts[0])
-            for px_t, py_t in pts[1:]:
-                cr.line_to(px_t, py_t)
-            cr.set_source_rgba(0.035, 0.18, 0.085, 0.86)
-            cr.set_line_width(2.5)
-            cr.stroke_preserve()
-            cr.set_source_rgba(0.18, 0.62, 0.30, 0.90)
-            cr.set_line_width(1.05)
-            cr.stroke()
+            draw_pcb_trace(cr, pts, width=1.15)
 
-        # Left-edge tin-soldered RF shield castellation tabs (`K1_VIEW_B_RECTO.png`)
-        for cy_tab in (by + 112.0, by + 148.0, by + 188.0, by + 228.0, by + 268.0):
-            round_rect(cr, bx - 1.0, cy_tab, 9.0, 12.0, 2.0)
-            pat_sn = cairo.LinearGradient(bx, cy_tab, bx + 8.5, cy_tab + 11.0)
-            pat_sn.add_color_stop_rgb(0.0, 0.90, 0.92, 0.94)
-            pat_sn.add_color_stop_rgb(1.0, 0.52, 0.55, 0.58)
+        # Left-edge shiny tin-soldered RF shield castellation blobs (`K1_VIEW_B_RECTO.png`)
+        for cy_tab in (by + 98.0, by + 132.0, by + 166.0, by + 202.0, by + 244.0):
+            round_rect(cr, bx - 1.0, cy_tab, 10.0, 12.0, 2.5)
+            pat_sn = cairo.LinearGradient(bx, cy_tab, bx + 9.5, cy_tab + 11.5)
+            pat_sn.add_color_stop_rgb(0.0, 0.95, 0.97, 0.99)
+            pat_sn.add_color_stop_rgb(0.55, 0.72, 0.75, 0.78)
+            pat_sn.add_color_stop_rgb(1.0, 0.46, 0.50, 0.54)
             cr.set_source(pat_sn)
             cr.fill()
 
-        # Stitched ENIG gold micro-vias
+        # Stitched solder-mask-tented emerald micro-vias & ENIG test vias
         for vx, vy in (
-            (bx + 76, by + 180), (bx + 94, by + 180), (bx + 112, by + 180), (bx + 146, by + 196),
-            (bx + 164, by + 196), (bx + 184, by + 210), (bx + 118, by + 260), (bx + 142, by + 274),
-            (bx + 162, by + 274), (bx + 182, by + 274), (bx + 92, by + 296), (bx + 150, by + 314),
-            (bx + 174, by + 324), (bx + 228, by + 278), (bx + 236, by + 294),
+            (bx + 68, by + 188), (bx + 86, by + 188), (bx + 104, by + 188), (bx + 136, by + 202),
+            (bx + 154, by + 202), (bx + 174, by + 212), (bx + 110, by + 258), (bx + 132, by + 270),
+            (bx + 152, by + 270), (bx + 172, by + 270), (bx + 86, by + 292), (bx + 142, by + 312),
+            (bx + 166, by + 322), (bx + 212, by + 276), (bx + 220, by + 292), (bx + 100, by + 318),
+            (bx + 118, by + 316), (bx + 148, by + 338), (bx + 160, by + 344), (bx + 36, by + 274),
         ):
-            cr.new_path()
-            cr.arc(vx, vy, 2.1, 0, 2 * math.pi)
-            cr.set_source_rgb(0.86, 0.72, 0.38)
-            cr.fill()
-            cr.new_path()
-            cr.arc(vx, vy, 0.9, 0, 2 * math.pi)
-            cr.set_source_rgb(0.03, 0.11, 0.05)
-            cr.fill()
+            draw_pcb_via(cr, vx, vy, gold=False, r=2.0)
+        # Signature ENIG gold circular test points (`K1_VIEW_B_RECTO.png` near ZG13 & lower-right)
+        for tpx, tpy in ((bx + 22.0, by + 318.0), (bx + 34.0, by + 328.0), (bx + bw - 14.0, by + 328.0)):
+            draw_pcb_via(cr, tpx, tpy, gold=True, r=3.2)
 
-        # ENIG Gold Plated Mounting Holes (`K1_VIEW_B_RECTO.png` left, right-top, right-lower, bottom-left)
-        for mx, my in ((bx + 14.0, by + 64.0), (bx + bw - 10.0, by + 48.0), (bx + bw - 14.0, by + 292.0), (bx + 62.0, by + bh - 16.0)):
-            cr.new_path()
-            cr.arc(mx, my, 8.2, 0, 2 * math.pi)
-            cr.set_source_rgb(0.88, 0.74, 0.38)
-            cr.fill()
-            cr.new_path()
-            cr.arc(mx, my, 4.4, 0, 2 * math.pi)
-            cr.set_source_rgb(0.08, 0.09, 0.10)
-            cr.fill()
+        # Brushed ENIG Gold Plated Mounting Holes (`K1_VIEW_B_RECTO.png`)
+        for mx, my in ((bx + 10.5, by + 56.0), (bx + bw - 8.5, by + 40.0), (bx + bw - 13.0, by + 296.0), (bx + 62.0, by + bh - 12.0)):
+            draw_pcb_mounting_hole(cr, mx, my, r_outer=8.4, r_inner=4.4)
 
-        # Gold SP+ / SP- speaker solder pads on mid-right (`K1_VIEW_B_RECTO.png`)
-        for sp_x in (bx + bw - 28.0, bx + bw - 15.0):
-            round_rect(cr, sp_x - 4.0, by + 206.0, 8.0, 12.0, 2.8)
-            cr.set_source_rgb(0.90, 0.76, 0.40)
+        # Gold SP+ / SP- oval speaker solder pads on mid-right (`K1_VIEW_B_RECTO.png`)
+        for sp_x in (bx + bw - 31.0, bx + bw - 17.0):
+            round_rect(cr, sp_x - 3.8, by + 196.0, 7.6, 12.0, 2.8)
+            pat_sp = cairo.LinearGradient(sp_x - 3.8, by + 196.0, sp_x + 3.8, by + 208.0)
+            pat_sp.add_color_stop_rgb(0.0, 0.95, 0.84, 0.48)
+            pat_sp.add_color_stop_rgb(1.0, 0.68, 0.54, 0.24)
+            cr.set_source(pat_sp)
             cr.fill()
         cr.restore()
 
         cr.set_source_rgba(0.56, 0.86, 0.60, 0.60)
-        cr.set_line_width(1.5)
+        cr.set_line_width(1.4)
         cr.stroke()
 
         # Authentic `K1-V5.0 / ZG13` & `SP` white PCB silkscreen
-        draw_pango_text(cr, "K1-V5.0", bx + 52.0, by + 286.0, font_desc="Monospace Bold 7.4", rgba=(0.96, 0.99, 0.96, 0.94), halign="left")
-        draw_pango_text(cr, "ZG13", bx + 62.0, by + 297.0, font_desc="Monospace Bold 6.2", rgba=(0.94, 0.98, 0.94, 0.86), halign="left")
-        draw_pango_text(cr, "SP", bx + bw - 21.0, by + 225.0, font_desc="Monospace Bold 6.0", rgba=(0.96, 0.99, 0.96, 0.90), halign="center")
+        draw_pango_text(cr, "K1-V5.0", bx + 26.0, by + 296.0, font_desc="Monospace Bold 7.4", rgba=(0.96, 0.99, 0.96, 0.94), halign="left")
+        draw_pango_text(cr, "ZG13", bx + 38.0, by + 308.0, font_desc="Monospace Bold 6.4", rgba=(0.94, 0.98, 0.94, 0.88), halign="left")
+        draw_pango_text(cr, "SP", bx + bw - 24.0, by + 216.0, font_desc="Monospace Bold 6.0", rgba=(0.96, 0.99, 0.96, 0.92), halign="center")
 
-        # Authentic K1-V5.0 ICs: BK1080 (mid-left), LM4890 (mid-right), PY25Q16HB SPI Flash (lower-left)
-        for ix_ic, iy_ic, iw_ic, ih_ic, n_pins, ic_lbl in (
-            (bx + 38.0, by + 222.0, 24.0, 20.0, 4, "1080"),
-            (bx + 174.0, by + 228.0, 21.0, 21.0, 4, "4890"),
-            (bx + 56.0, by + 312.0, 25.0, 22.0, 4, "25Q16"),
-        ):
-            round_rect(cr, ix_ic + 1.0, iy_ic + 1.2, iw_ic, ih_ic, 2.0)
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.44)
-            cr.fill()
-            round_rect(cr, ix_ic, iy_ic, iw_ic, ih_ic, 2.0)
-            cr.set_source_rgb(0.07, 0.075, 0.085)
-            cr.fill_preserve()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
-            cr.set_line_width(0.6)
-            cr.stroke()
-            cr.set_source_rgb(0.84, 0.86, 0.88)
-            for p_i in range(n_pins):
-                py_pin = iy_ic + 2.6 + p_i * ((ih_ic - 5.2) / max(1, n_pins - 1))
-                cr.rectangle(ix_ic - 3.0, py_pin - 0.9, 3.0, 1.8)
-                cr.rectangle(ix_ic + iw_ic, py_pin - 0.9, 3.0, 1.8)
-            cr.fill()
-            cr.new_path()
-            cr.arc(ix_ic + 3.4, iy_ic + 3.4, 1.1, 0, 2 * math.pi)
-            cr.set_source_rgba(0.88, 0.90, 0.92, 0.72)
-            cr.fill()
-            draw_pango_text(cr, ic_lbl, ix_ic + iw_ic * 0.5, iy_ic + ih_ic * 0.56, font_desc="Monospace 4.2", rgba=(0.80, 0.82, 0.85, 0.72), halign="center")
-
-        # White vertical ZIF FPC Keypad Connector (lower-right, iconic `K1_VIEW_B_RECTO.png` detail!)
-        fpc_x, fpc_y, fpc_w, fpc_h = bx + bw - 56.0, by + 278.0, 22.0, 56.0
-        round_rect(cr, fpc_x + 1.2, fpc_y + 1.5, fpc_w, fpc_h, 2.5)
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.40)
-        cr.fill()
-        round_rect(cr, fpc_x, fpc_y, fpc_w, fpc_h, 2.2)
-        cr.set_source_rgb(0.94, 0.94, 0.91)
-        cr.fill_preserve()
-        cr.set_source_rgba(0.20, 0.22, 0.24, 0.55)
-        cr.set_line_width(0.8)
+        # Horizontal SMD Schottky diode `SS14` right beneath lower-right of LCD (`K1_VIEW_B_RECTO.png`)
+        dd_x, dd_y = bx + bw - 82.0, by + 186.0
+        cr.set_source_rgba(0.95, 0.99, 0.95, 0.68)
+        cr.set_line_width(0.7)
+        cr.rectangle(dd_x - 4.2, dd_y - 1.2, 28.4, 14.4)
         cr.stroke()
-        # Black ZIF actuator locking bar along right edge of connector
-        round_rect(cr, fpc_x + fpc_w - 6.5, fpc_y + 4.0, 4.5, fpc_h - 8.0, 1.0)
-        cr.set_source_rgb(0.11, 0.12, 0.13)
+        round_rect(cr, dd_x - 3.0, dd_y, 26.0, 12.0, 1.5)
+        cr.set_source_rgb(0.86, 0.88, 0.90)
         cr.fill()
+        round_rect(cr, dd_x, dd_y + 0.5, 20.0, 11.0, 1.5)
+        cr.set_source_rgb(0.08, 0.085, 0.095)
+        cr.fill()
+        draw_pango_text(cr, "SS14", dd_x + 10.0, dd_y + 6.0, font_desc="Monospace 4.2", rgba=(0.76, 0.78, 0.82, 0.74), halign="center", valign="center")
 
-        # Dense 0402 SMD ceramic capacitors & chip resistors between LCD & lower bus
-        for px_s, py_s, is_cap, horiz in (
-            (bx + 76, by + 190, True, False), (bx + 90, by + 190, False, False), (bx + 104, by + 194, True, True),
-            (bx + 124, by + 190, False, False), (bx + 138, by + 196, True, True), (bx + 158, by + 192, True, False),
-            (bx + 82, by + 216, False, False), (bx + 96, by + 218, True, False), (bx + 114, by + 214, False, True),
-            (bx + 132, by + 216, True, False), (bx + 150, by + 218, False, False), (bx + 162, by + 218, True, False),
-            (bx + 80, by + 244, True, True), (bx + 98, by + 246, False, False), (bx + 116, by + 244, True, False),
-            (bx + 134, by + 246, False, True), (bx + 154, by + 244, True, False), (bx + 108, by + 266, False, False),
-            (bx + 124, by + 266, True, True), (bx + 144, by + 268, False, False), (bx + 162, by + 266, True, False),
-            (bx + 186, by + 266, False, True), (bx + 206, by + 258, True, False),
+        # Macro-photo K1-V5.0 ICs (vertical-pin SOIC-8 matching `K1_VIEW_B_RECTO.png` & `K1_VIEW_C_RECTO.png`!)
+        draw_pcb_ic(cr, bx + 32.0, by + 224.0, 24.0, 20.0, n_pins=4, vertical_pins=True, line1="BK1080")
+        draw_pcb_ic(cr, bx + 162.0, by + 226.0, 20.0, 22.0, n_pins=4, vertical_pins=True, line1="4890")
+        draw_pcb_ic(cr, bx + 58.0, by + 332.0, 25.0, 21.0, n_pins=4, vertical_pins=True, line1="PUYA", line2="25Q16")
+
+        # SOT-23 transistors & voltage regulators (`K1_VIEW_B_RECTO.png` & `K1_VIEW_C_RECTO.png`)
+        for sx_t, sy_t, fl_t in (
+            (bx + 76.0, by + 196.0, False),
+            (bx + 114.0, by + 252.0, True),
+            (bx + 138.0, by + 236.0, False),
+            (bx + 92.0, by + 286.0, True),
+            (bx + 36.0, by + 336.0, False),
         ):
-            sw, sh = (7.0, 3.6) if horiz else (3.6, 7.0)
-            cr.set_source_rgb(0.84, 0.86, 0.88)
-            cr.rectangle(px_s, py_s, sw, sh)
-            cr.fill()
-            cr.set_source_rgb(0.72, 0.52, 0.25) if is_cap else cr.set_source_rgb(0.10, 0.11, 0.12)
-            if horiz:
-                cr.rectangle(px_s + 1.4, py_s, sw - 2.8, sh)
-            else:
-                cr.rectangle(px_s, py_s + 1.4, sw, sh - 2.8)
-            cr.fill()
+            draw_pcb_sot23(cr, sx_t, sy_t, flip=fl_t)
 
-        # Gold SWD Debug Test Pads (`GND`, `CLK`, `DIO`, `3V3`) along bottom-center PCB edge (`K1_VIEW_B_RECTO.png`!)
-        swd_y = by + bh - 16.0
-        swd_x0 = bx + 98.0
+        # Macro-photo white vertical ZIF FPC Keypad Connector (lower-right, `K1_VIEW_B_RECTO.png`)
+        fpc_x, fpc_y, fpc_w, fpc_h = bx + bw - 58.0, by + 286.0, 24.0, 62.0
+        draw_pcb_zif_connector(cr, fpc_x, fpc_y, fpc_w, fpc_h)
+
+        # Dense 0402 SMD ceramic capacitors & chip resistors with white courtyards & shiny tin fillets
+        for px_s, py_s, is_cap, horiz in (
+            (bx + 70, by + 186, True, False), (bx + 94, by + 188, False, False), (bx + 106, by + 192, True, True),
+            (bx + 122, by + 188, False, False), (bx + 134, by + 194, True, True), (bx + 148, by + 190, True, False),
+            (bx + 74, by + 214, False, False), (bx + 88, by + 216, True, False), (bx + 106, by + 212, False, True),
+            (bx + 124, by + 214, True, False), (bx + 142, by + 216, False, False), (bx + 152, by + 216, True, False),
+            (bx + 74, by + 242, True, True), (bx + 92, by + 244, False, False), (bx + 110, by + 236, True, False),
+            (bx + 128, by + 244, False, True), (bx + 148, by + 246, True, False), (bx + 98, by + 264, False, False),
+            (bx + 136, by + 266, False, False), (bx + 154, by + 264, True, False), (bx + 178, by + 264, False, True),
+            (bx + 198, by + 256, True, False), (bx + 94, by + 332, True, False), (bx + 104, by + 332, False, False),
+            (bx + 44, by + 350, True, True), (bx + 96, by + 350, False, True),
+        ):
+            draw_pcb_smd(cr, px_s, py_s, is_cap=is_cap, horiz=horiz)
+
+        # Gold SWD Debug Test Pads (`GND`, `CLK`, `DIO`, `3V3`) along bottom-center PCB chin (`K1_VIEW_B_RECTO.png`!)
+        swd_y = by + bh - 12.0
+        swd_x0 = bx + 84.0
         for idx_p, (pad_lbl, is_sq) in enumerate((("GND", True), ("CLK", False), ("DIO", False), ("3V3", False))):
-            px_p = swd_x0 + idx_p * 24.0
+            px_p = swd_x0 + idx_p * 18.0
             cr.set_source_rgb(0.92, 0.78, 0.38)
             if is_sq:
-                cr.rectangle(px_p - 4.8, swd_y - 4.8, 9.6, 9.6)
+                cr.rectangle(px_p - 4.4, swd_y - 4.4, 8.8, 8.8)
             else:
                 cr.new_path()
-                cr.arc(px_p, swd_y, 4.8, 0, 2 * math.pi)
+                cr.arc(px_p, swd_y, 4.4, 0, 2 * math.pi)
             cr.fill_preserve()
             cr.set_source_rgba(0.30, 0.22, 0.06, 0.65)
             cr.set_line_width(0.6)
             cr.stroke()
-            draw_pango_text(cr, pad_lbl, px_p, swd_y - 10.5, font_desc="Monospace Bold 4.8", rgba=(0.94, 0.98, 0.94, 0.90), halign="center", valign="center")
+            draw_pango_text(cr, pad_lbl, px_p, swd_y - 9.5, font_desc="Monospace Bold 4.4", rgba=(0.94, 0.98, 0.94, 0.90), halign="center", valign="center")
 
-        # Flush top-mounted ST7565 LCD module in white polycarbonate carrier + black stamped top lip
+        # Unpopulated 8-pin SOIC silkscreen outline on bottom-right chin (`K1_VIEW_B_RECTO.png`)
+        cr.set_source_rgba(0.92, 0.96, 0.92, 0.70)
+        cr.set_line_width(0.8)
+        cr.rectangle(bx + bw - 82.0, by + bh - 26.0, 22.0, 14.0)
+        cr.stroke()
+
+        # Full-width top-mounted ST7565 LCD module in white polycarbonate carrier + thick glossy-black top bezel bar
         self._torch_anchor = (led_cx, by - 14.0, True)
         self.hitboxes["_torch"] = (led_cx - 16.0, by - 36.0, 32.0, 30.0)
-        self._led_anchor = (bx + 24.0, by + 168.0, 11.0, 6.5, True)
+        self._led_anchor = (bx + 20.0, by + 168.0, 10.0, 6.0, True)
 
-        lcd_w, lcd_h = 204, 138
+        lcd_w, lcd_h = 178, 126
         lcd_x = int(bx + (bw - lcd_w) * 0.5)
-        lcd_y = int(by + 20)
+        lcd_y = int(by + 36)
         self._lcd_rect = (lcd_x, lcd_y, lcd_w, lcd_h)
-        round_rect(cr, lcd_x - 10, lcd_y - 10, lcd_w + 20, lcd_h + 18, 4.0)
+        # White polycarbonate LCD carrier frame
+        round_rect(cr, lcd_x - 10, lcd_y - 22, lcd_w + 20, lcd_h + 30, 3.5)
         cr.set_source_rgb(0.94, 0.95, 0.93)
         cr.fill_preserve()
         cr.set_source_rgba(0.12, 0.14, 0.16, 0.45)
         cr.set_line_width(0.9)
         cr.stroke()
-        round_rect(cr, lcd_x - 6, lcd_y - 10, lcd_w + 12, lcd_h + 14, 2.0)
-        cr.set_source_rgb(0.075, 0.08, 0.09)
+        # Glossy-black inner LCD glass surround with thick top brow bar (`K1_VIEW_B_RECTO.png`)
+        round_rect(cr, lcd_x - 6, lcd_y - 20, lcd_w + 12, lcd_h + 25, 2.0)
+        cr.set_source_rgb(0.065, 0.07, 0.08)
         cr.fill()
+        # Crisp white side rails framing the black LCD glass
         cr.set_source_rgb(0.95, 0.96, 0.94)
-        cr.rectangle(lcd_x - 10, lcd_y - 2, 4, lcd_h + 6)
-        cr.rectangle(lcd_x + lcd_w + 6, lcd_y - 2, 4, lcd_h + 6)
+        cr.rectangle(lcd_x - 10, lcd_y - 20, 4, lcd_h + 26)
+        cr.rectangle(lcd_x + lcd_w + 6, lcd_y - 20, 4, lcd_h + 26)
         cr.fill()
-
-        # Plugged-in compact amber-Kapton/white bench keypad test jig fed from the ZIF FPC (keeps all 16 keys interactive!)
-        kp_x, kp_y, kp_w, kp_h = bx + 20.0, by + 338.0, bw - 40.0, 114.0
-        # Copper FPC tail bridging from ZIF connector down into bench test keypad
-        cr.set_source_rgb(0.76, 0.48, 0.18)
-        cr.rectangle(fpc_x + 4.0, fpc_y + fpc_h, 14.0, kp_y - (fpc_y + fpc_h) + 2.0)
-        cr.fill()
-        round_rect(cr, kp_x, kp_y, kp_w, kp_h, 6.0)
-        cr.set_source_rgba(0.93, 0.94, 0.91, 0.95)
-        cr.fill_preserve()
-        cr.set_source_rgba(0.72, 0.46, 0.18, 0.80)
-        cr.set_line_width(1.2)
-        cr.stroke()
-
-        col_step = (kp_w - 18.0) / 4.0
-        row_step = (kp_h - 14.0) / 4.0
-        for r_i, row_keys in enumerate(K1_MATRIX):
-            cy_k = kp_y + 7.0 + (r_i + 0.5) * row_step
-            for c_i, (kn, pri, _s1, _s2) in enumerate(row_keys):
-                cx_k = kp_x + 9.0 + (c_i + 0.5) * col_step
-                d_sz = 26.0
-                lbl = "<" if pri == "_K1_LT_" else (">" if pri == "_K1_GT_" else pri[:1] if len(pri) > 2 else pri)
-                self.hitboxes[kn] = (cx_k - d_sz * 0.5, cy_k - d_sz * 0.5, d_sz, d_sz)
-                self._key_specs.append((kn, cx_k - d_sz * 0.5, cy_k - d_sz * 0.5, d_sz, d_sz, lbl, "", "", 13.0, r_i == 0, False, "dome"))
 
         # Interactive bench hardware inspection hotspots
         self.probe_zones.extend(
             [
-                ("_swd", "SWD Debug Pads (Click to open SWD)", "PY32F071 · PA13 SWDIO · PA14 SWCLK · GND · 3V3", (swd_x0 - 10.0, swd_y - 18.0, 96.0, 28.0)),
-                ("_bk1080", "BK1080 · FM Broadcast Receiver", "I2C bus · 64–108 MHz WBFM demodulator", (bx + 34.0, by + 218.0, 32.0, 28.0)),
-                ("_amp", "LM4890 · 1W BTL Audio Power Amp", "Drives SP+ / SP- speaker solder pads", (bx + 170.0, by + 224.0, 29.0, 29.0)),
-                ("_flash", "PY25Q16HB · 2 MiB SPI2 NOR Flash", "KernFS v2.1 storage · DMA1 burst I/O", (bx + 52.0, by + 308.0, 33.0, 30.0)),
+                ("_swd", "SWD Debug Pads (Click to open SWD)", "PY32F071 · PA13 SWDIO · PA14 SWCLK · GND · 3V3", (swd_x0 - 8.0, swd_y - 16.0, 74.0, 24.0)),
+                ("_bk1080", "BK1080 · FM Broadcast Receiver", "I2C bus · 64–108 MHz WBFM demodulator", (bx + 28.0, by + 220.0, 32.0, 28.0)),
+                ("_amp", "LM4890 · 1W BTL Audio Power Amp", "Drives SP+ / SP- speaker solder pads", (bx + 158.0, by + 222.0, 28.0, 30.0)),
+                ("_flash", "PY25Q16HB · 2 MiB SPI2 NOR Flash", "KernFS v2.1 storage · DMA1 burst I/O", (bx + 54.0, by + 328.0, 32.0, 28.0)),
                 ("_fpc", "Keypad ZIF FPC Connector", "4×4 matrix + keypad backlight ribbon", (fpc_x - 3.0, fpc_y - 3.0, fpc_w + 6.0, fpc_h + 6.0)),
-                ("_sma", "50 Ω SMA RF Bulkhead", "VHF/UHF PA & LNA feed (BK4829)", (sma_x - 21.0, 22.0, 42.0, by - 18.0)),
+                ("_sma", "50 Ω SMA RF Bulkhead", "VHF/UHF PA & LNA feed (BK4829)", (sma_x - 23.0, by - 24.0, 46.0, 28.0)),
             ]
         )
 
@@ -1951,14 +1912,26 @@ class HandsetRenderer:
             cr.stroke()
             return
 
-        # Standard dark fluted cylindrical knob barrel
-        barrel_top = top_y + (11.5 if style == "v-notch" else 0.0)
-        barrel_h = kh - (11.5 if style == "v-notch" else 0.0)
-        round_rect(cr, cx - hw, barrel_top, kw, barrel_h, 6.0)
+        # Standard dark fluted cylindrical knob barrel + recessed lower neck collar
+        neck_h = 8.0 if style in ("v-notch", "uv5r") else 0.0
+        if neck_h > 0.0:
+            nw = kw * 0.78
+            round_rect(cr, cx - nw * 0.5, top_y + kh - neck_h - 2.0, nw, neck_h + 4.0, 2.5)
+            pat_nk = cairo.LinearGradient(cx - nw * 0.5, 0, cx + nw * 0.5, 0)
+            pat_nk.add_color_stop_rgb(0.00, 0.035, 0.04, 0.048)
+            pat_nk.add_color_stop_rgb(0.32, 0.18, 0.19, 0.21)
+            pat_nk.add_color_stop_rgb(0.70, 0.09, 0.095, 0.11)
+            pat_nk.add_color_stop_rgb(1.00, 0.03, 0.035, 0.042)
+            cr.set_source(pat_nk)
+            cr.fill()
+
+        barrel_top = top_y + (8.5 if style == "v-notch" else 0.0)
+        barrel_h = kh - (8.5 if style == "v-notch" else 0.0) - neck_h
+        round_rect(cr, cx - hw, barrel_top, kw, barrel_h, 5.5)
         pat_kb = cairo.LinearGradient(cx - hw, 0, cx + hw, 0)
-        pat_kb.add_color_stop_rgb(0.00, 0.05 + lift, 0.055 + lift, 0.065 + lift)
-        pat_kb.add_color_stop_rgb(0.28, 0.27 + lift, 0.285 + lift, 0.31 + lift)
-        pat_kb.add_color_stop_rgb(0.60, 0.14 + lift * 0.5, 0.15 + lift * 0.5, 0.17 + lift * 0.5)
+        pat_kb.add_color_stop_rgb(0.00, 0.055 + lift, 0.06 + lift, 0.07 + lift)
+        pat_kb.add_color_stop_rgb(0.28, 0.25 + lift, 0.265 + lift, 0.29 + lift)
+        pat_kb.add_color_stop_rgb(0.60, 0.135 + lift * 0.5, 0.145 + lift * 0.5, 0.165 + lift * 0.5)
         pat_kb.add_color_stop_rgb(1.00, 0.04, 0.045, 0.055)
         cr.set_source(pat_kb)
         cr.fill_preserve()
@@ -1996,22 +1969,46 @@ class HandsetRenderer:
                 cr.set_source_rgba(0.32, 0.34, 0.38, 0.58)
                 cr.rectangle(cx - hw, top_y, kw, 4.8)
                 cr.fill()
-        else:
-            # 24 vertical knurl ribs (15° pitch): 45° click-ON travel = 3 ribs rolling RIGHT -> LEFT!
-            for idx in range(24):
-                th = (math.radians(idx * 15.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
-                if abs(th) > 1.50:
+        elif style == "uv5r":
+            # Authentic UV-5R Plus broad sculpted finger-grip flutes (10 wide recessed pockets, no fake white stripe)
+            for idx in range(10):
+                th = (math.radians(idx * 36.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+                if abs(th) > 1.48:
                     continue
                 sx = cx + math.sin(th) * r_cyl
                 facing = max(0.0, math.cos(th))
-                rib_w = max(1.3, 4.4 * facing)
-                round_rect(cr, sx - rib_w * 0.5, barrel_top + 3.0, rib_w, barrel_h - 7.0, 1.4)
+                rib_w = max(2.2, 8.2 * facing)
+                round_rect(cr, sx - rib_w * 0.5, barrel_top + 8.5, rib_w, barrel_h - 13.0, 2.2)
+                cr.set_source_rgba(0.018, 0.02, 0.026, 0.74 * facing + 0.14)
+                cr.fill()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.13 * facing)
+                cr.set_line_width(0.75)
+                cr.move_to(sx - rib_w * 0.5, barrel_top + 9.0)
+                cr.line_to(sx - rib_w * 0.5, barrel_top + barrel_h - 5.5)
+                cr.stroke()
+            # Subtle chamfered top rim highlight
+            pat_top = cairo.LinearGradient(0, barrel_top, 0, barrel_top + 7.0)
+            pat_top.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.18)
+            pat_top.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.18)
+            cr.set_source(pat_top)
+            cr.rectangle(cx - hw, barrel_top, kw, 7.0)
+            cr.fill()
+        else:
+            # 16 crisp vertical knurl flutes (22.5° pitch) rolling RIGHT -> LEFT
+            for idx in range(16):
+                th = (math.radians(idx * 22.5) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+                if abs(th) > 1.48:
+                    continue
+                sx = cx + math.sin(th) * r_cyl
+                facing = max(0.0, math.cos(th))
+                rib_w = max(1.5, 4.6 * facing)
+                round_rect(cr, sx - rib_w * 0.5, barrel_top + 3.0, rib_w, barrel_h - 6.0, 1.4)
                 cr.set_source_rgba(0.015, 0.018, 0.024, 0.72 * facing + 0.14)
                 cr.fill()
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.14 * facing)
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.13 * facing)
                 cr.set_line_width(0.75)
                 cr.move_to(sx - rib_w * 0.5, barrel_top + 3.5)
-                cr.line_to(sx - rib_w * 0.5, barrel_top + barrel_h - 4.5)
+                cr.line_to(sx - rib_w * 0.5, barrel_top + barrel_h - 3.5)
                 cr.stroke()
 
         # Rotating primary index feature: dead-center (0°) at OFF, moves LEFT -> around back (315° total)
@@ -2029,7 +2026,7 @@ class HandsetRenderer:
                 cr.set_source(pat_bl)
                 round_rect(cr, ix - sw * 0.5, top_y, sw, kh - 4.0, 2.0)
                 cr.fill()
-        elif style in ("k1-polymer", "uv5r", "k1-naked", "k10-pro", "k10-clear"):
+        elif style in ("k1-polymer", "k1-naked", "k10-pro", "k10-clear"):
             if abs(idx_th) <= 1.45:
                 ix = cx + math.sin(idx_th) * r_cyl
                 ivis = max(0.25, math.cos(idx_th))
@@ -2043,53 +2040,43 @@ class HandsetRenderer:
         cr.set_line_width(0.8)
         cr.stroke()
 
-        # Colored top cap + rotating V-notch tongue & side tabs for K5 / K1-Clear / K5-Black / K5-99
+        # Colored beveled top cap + refined rotating V-notch tongue for K5 / K1-Clear / K5-Black / K5-99
         if style == "v-notch" and k_accent is not None:
             ar, ag, ab = k_accent
-            pat_o = cairo.LinearGradient(cx - hw, top_y, cx + hw, top_y + 22.0)
-            pat_o.add_color_stop_rgb(0.00, ar * 0.78, ag * 0.64, ab * 0.54)
-            pat_o.add_color_stop_rgb(0.32, clamp1(ar * 1.12), clamp1(ag * 1.18), clamp1(ab * 1.32))
-            pat_o.add_color_stop_rgb(0.70, ar * 0.94, ag * 0.88, ab * 0.82)
-            pat_o.add_color_stop_rgb(1.00, ar * 0.66, ag * 0.50, ab * 0.38)
+            pat_o = cairo.LinearGradient(cx - hw, top_y, cx + hw, top_y + 18.0)
+            pat_o.add_color_stop_rgb(0.00, ar * 0.72, ag * 0.60, ab * 0.50)
+            pat_o.add_color_stop_rgb(0.32, clamp1(ar * 1.10), clamp1(ag * 1.15), clamp1(ab * 1.28))
+            pat_o.add_color_stop_rgb(0.70, ar * 0.92, ag * 0.86, ab * 0.80)
+            pat_o.add_color_stop_rgb(1.00, ar * 0.62, ag * 0.48, ab * 0.36)
             cr.set_source(pat_o)
-            round_rect(cr, cx - hw + 1.0, top_y, kw - 2.0, 13.2, 5.0)
+            round_rect(cr, cx - hw + 1.5, top_y + 1.0, kw - 3.0, 9.5, 4.2)
             cr.fill_preserve()
-            cr.set_source_rgba(1.0, 0.97, 0.92, 0.30)
+            cr.set_source_rgba(1.0, 0.97, 0.92, 0.28)
             cr.set_line_width(0.75)
             cr.stroke()
 
-            # Clip rotating V-notch tongue & 120° side lobes to the barrel width
+            # Clip refined V-notch tongue cleanly to the barrel width
             cr.save()
-            round_rect(cr, cx - hw, top_y + 10.5, kw, kh - 12.5, 5.0)
+            round_rect(cr, cx - hw, top_y + 8.0, kw, barrel_h, 4.5)
             cr.clip()
             cr.set_source(pat_o)
-            # Primary V-notch tongue rotates smoothly RIGHT -> LEFT around cylinder
             if abs(idx_th) <= 1.46:
                 vx = cx + math.sin(idx_th) * r_cyl
                 vvis = max(0.22, math.cos(idx_th))
                 cr.new_path()
-                cr.move_to(vx - 7.8 * vvis, top_y + 10.5)
-                cr.line_to(vx + 7.8 * vvis, top_y + 10.5)
-                cr.line_to(vx + 3.4 * vvis, top_y + 27.5)
-                cr.line_to(vx - 3.4 * vvis, top_y + 27.5)
+                cr.move_to(vx - 6.4 * vvis, top_y + 8.0)
+                cr.line_to(vx + 6.4 * vvis, top_y + 8.0)
+                cr.line_to(vx + 2.6 * vvis, top_y + 20.5)
+                cr.line_to(vx - 2.6 * vvis, top_y + 20.5)
                 cr.close_path()
                 cr.fill()
-            # Symmetric secondary molded side lobes at ±120° around the knob cap
-            for lobe_off in (-120.0, 120.0):
-                lth = (math.radians(lobe_off) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
-                if abs(lth) <= 1.44:
-                    lx = cx + math.sin(lth) * r_cyl
-                    lvis = max(0.22, math.cos(lth))
-                    lw = 6.8 * lvis
-                    round_rect(cr, lx - lw * 0.5, top_y + 15.5, lw, 11.5, 2.2)
-                    cr.fill()
             cr.restore()
         elif style == "uv5r":
-            round_rect(cr, cx - hw + 2.0, top_y, kw - 4.0, 9.5, 4.5)
-            cr.set_source(pat_kb)
-            cr.fill_preserve()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
-            cr.set_line_width(0.8)
+            # Subtle recessed horizontal step ring just below the top lip
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.45)
+            cr.set_line_width(1.1)
+            cr.move_to(cx - hw + 2.0, top_y + 7.2)
+            cr.line_to(cx + hw - 2.0, top_y + 7.2)
             cr.stroke()
 
     @staticmethod

@@ -788,55 +788,116 @@ class HandsetStage(Gtk.Box):
         self._on_toast("Copied LCD image to clipboard")
 
     def _show_device_context_menu(self, x: float, y: float) -> None:
-        """Non-redundant GNOME context menu on handset body/LCD (zoom, copy LCD, model, palette, grid)."""
+        """Native GNOME HIG nested context menu on handset body/LCD using stateful Gio actions."""
         ag = Gio.SimpleActionGroup()
 
-        def _add(name: str, cb: Callable[[], None]) -> None:
-            act = Gio.SimpleAction.new(name, None)
-            act.connect("activate", lambda *_a: cb())
-            ag.add_action(act)
+        # Stateful boolean toggles -> GTK4 renders native checkmarks
+        act_zoom = Gio.SimpleAction.new_stateful("zoom", None, GLib.Variant.new_boolean(self._zoom_lcd))
 
-        _add("zoom", lambda: self.set_zoom_lcd(not self._zoom_lcd))
-        _add("copy-lcd", self._copy_lcd_to_clipboard)
-        _add("grid", lambda: self.runtime.set_lcd_setting("pixel_grid", not self.runtime.lcd_st.pixel_grid))
-        _add("model-auto", lambda: self.runtime.set_model(None))
-        for mid in MODELS:
-            _add(f"model-{mid}", lambda m=mid: self.runtime.set_model(m))
-        _add("pal-auto", lambda: self.runtime.set_palette(None))
-        for idx, pname in enumerate(LCD_PALETTES):
-            _add(f"pal-{idx}", lambda p=pname: self.runtime.set_palette(p))
+        def _on_zoom(action: Gio.SimpleAction, _param: Any) -> None:
+            nxt = not self._zoom_lcd
+            action.set_state(GLib.Variant.new_boolean(nxt))
+            self.set_zoom_lcd(nxt)
+
+        act_zoom.connect("activate", _on_zoom)
+        ag.add_action(act_zoom)
+
+        act_grid = Gio.SimpleAction.new_stateful("grid", None, GLib.Variant.new_boolean(self.runtime.lcd_st.pixel_grid))
+
+        def _on_grid(action: Gio.SimpleAction, _param: Any) -> None:
+            nxt = not self.runtime.lcd_st.pixel_grid
+            action.set_state(GLib.Variant.new_boolean(nxt))
+            self.runtime.set_lcd_setting("pixel_grid", nxt)
+
+        act_grid.connect("activate", _on_grid)
+        ag.add_action(act_grid)
+
+        act_follow = Gio.SimpleAction.new_stateful(
+            "follow-lcd", None, GLib.Variant.new_boolean(self.runtime.follow_device_display)
+        )
+
+        def _on_follow(action: Gio.SimpleAction, _param: Any) -> None:
+            nxt = not self.runtime.follow_device_display
+            action.set_state(GLib.Variant.new_boolean(nxt))
+            self.runtime.set_follow_device_display(nxt)
+
+        act_follow.connect("activate", _on_follow)
+        ag.add_action(act_follow)
+
+        act_copy = Gio.SimpleAction.new("copy-lcd", None)
+        act_copy.connect("activate", lambda *_a: self._copy_lcd_to_clipboard())
+        ag.add_action(act_copy)
+
+        # Stateful string radio actions -> GTK4 renders native radio indicators
+        cur_model = self.runtime.forced_model if self.runtime.forced_model is not None else "auto"
+        act_model = Gio.SimpleAction.new_stateful("model", GLib.VariantType.new("s"), GLib.Variant.new_string(cur_model))
+
+        def _on_model(action: Gio.SimpleAction, param: GLib.Variant) -> None:
+            val = param.get_string()
+            action.set_state(GLib.Variant.new_string(val))
+            self.runtime.set_model(None if val == "auto" else val)
+
+        act_model.connect("activate", _on_model)
+        ag.add_action(act_model)
+
+        cur_pal = self.runtime.lcd_st.palette if self.runtime.user_picked_palette else "auto"
+        act_pal = Gio.SimpleAction.new_stateful("palette", GLib.VariantType.new("s"), GLib.Variant.new_string(cur_pal))
+
+        def _on_pal(action: Gio.SimpleAction, param: GLib.Variant) -> None:
+            val = param.get_string()
+            action.set_state(GLib.Variant.new_string(val))
+            self.runtime.set_palette(None if val == "auto" else val)
+
+        act_pal.connect("activate", _on_pal)
+        ag.add_action(act_pal)
 
         self.area.insert_action_group("stage", ag)
 
+        def _radio_item(label: str, action: str, target: str) -> Gio.MenuItem:
+            item = Gio.MenuItem.new(label, None)
+            item.set_action_and_target_value(action, GLib.Variant.new_string(target))
+            return item
+
         menu = Gio.Menu()
+
         sec_view = Gio.Menu()
-        sec_view.append("Fit Handset" if self._zoom_lcd else "Zoom LCD", "stage.zoom")
-        sec_view.append("Copy LCD Image", "stage.copy-lcd")
-        sec_view.append("Hide Pixel Grid" if self.runtime.lcd_st.pixel_grid else "Show Pixel Grid", "stage.grid")
+        sec_view.append("Zoom Display", "stage.zoom")
+        sec_view.append("Pixel Grid", "stage.grid")
+        sec_view.append("Follow Radio Display", "stage.follow-lcd")
         menu.append_section(None, sec_view)
 
+        sec_clip = Gio.Menu()
+        sec_clip.append("Copy Display Image", "stage.copy-lcd")
+        menu.append_section(None, sec_clip)
+
+        # Compact cascading submenus per series (avoids tall 18-item scrolling tower)
         m_models = Gio.Menu()
         m_auto = Gio.Menu()
-        m_auto.append("Auto-Detect from Radio", "stage.model-auto")
+        m_auto.append_item(_radio_item("Auto-Detect", "stage.model", "auto"))
         m_models.append_section(None, m_auto)
+
+        m_series = Gio.Menu()
         for title, keys in (
             ("UV-K1 Series", ("k1", "k1-polymer", "k1-orange", "k1-clear")),
-            ("UV-K5 / UV-5R", ("k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus")),
-            ("UV-K10 Series", ("k10-pro", "k10-pro-green", "k10-pro-orange", "k10-pro-clear")),
-            ("Developer Bench", ("k1-naked", "pcb-r51", "pcb-k1")),
+            ("UV-K5 & UV-5R", ("k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus")),
+            ("UV-K10 Pro", ("k10-pro", "k10-pro-green", "k10-pro-orange", "k10-pro-clear")),
+            ("Hardware Bench", ("k1-naked", "pcb-r51", "pcb-k1")),
         ):
             sub = Gio.Menu()
             for k in keys:
                 if k in MODELS:
-                    lbl = f"● {MODELS[k].label}" if k == self.runtime.active_model else MODELS[k].label
-                    sub.append(lbl, f"stage.model-{k}")
-            m_models.append_section(title, sub)
+                    sub.append_item(_radio_item(MODELS[k].label, "stage.model", k))
+            m_series.append_submenu(title, sub)
+        m_models.append_section(None, m_series)
 
         m_pals = Gio.Menu()
-        m_pals.append("Auto (Model Default)", "stage.pal-auto")
-        for idx, pname in enumerate(LCD_PALETTES):
-            lbl = f"● {pname}" if pname == self.runtime.lcd_st.palette else pname
-            m_pals.append(lbl, f"stage.pal-{idx}")
+        m_pal_auto = Gio.Menu()
+        m_pal_auto.append_item(_radio_item("Model Default", "stage.palette", "auto"))
+        m_pals.append_section(None, m_pal_auto)
+        m_pal_list = Gio.Menu()
+        for pname in LCD_PALETTES:
+            m_pal_list.append_item(_radio_item(pname, "stage.palette", pname))
+        m_pals.append_section(None, m_pal_list)
 
         sec_cfg = Gio.Menu()
         sec_cfg.append_submenu("Handset Model", m_models)
@@ -845,12 +906,21 @@ class HandsetStage(Gtk.Box):
 
         if self._ctx_popover is not None:
             self._ctx_popover.unparent()
-        pop = Gtk.PopoverMenu.new_from_model(menu)
+            self._ctx_popover = None
+        pop = Gtk.PopoverMenu.new_from_model_full(menu, Gtk.PopoverMenuFlags.NESTED)
         pop.set_parent(self.area)
         pop.set_has_arrow(False)
+        pop.set_halign(Gtk.Align.START)
         rect = Gdk.Rectangle()
         rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         pop.set_pointing_to(rect)
+
+        def _on_closed(p: Gtk.PopoverMenu) -> None:
+            if self._ctx_popover is p:
+                self._ctx_popover = None
+            GLib.idle_add(lambda: (p.unparent(), False)[1])
+
+        pop.connect("closed", _on_closed)
         pop.popup()
         self._ctx_popover = pop
 

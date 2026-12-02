@@ -53,7 +53,7 @@ MODELS: dict[str, HandsetSpec] = {
     ),
     "k1-polymer": HandsetSpec(
         id="k1-polymer",
-        label="UV-K1 Mini Kong",
+        label="UV-K1",
         chassis="k1-polymer",
         palette="Ice White",
         accent=(0.18, 0.68, 0.98),
@@ -66,12 +66,12 @@ MODELS: dict[str, HandsetSpec] = {
         size=(328, 540),
         pixel_aspect=1.47,
         antenna_label="A1",
-        tagline="Mini Kong",
+        tagline="UHF/VHF Transceiver",
         description="Gunmetal fascia · Blue knob",
     ),
     "k1-orange": HandsetSpec(
         id="k1-orange",
-        label="UV-K1s Safety Orange",
+        label="UV-K1s",
         chassis="k1-polymer",
         palette="Ice White",
         accent=(0.98, 0.46, 0.08),
@@ -84,8 +84,8 @@ MODELS: dict[str, HandsetSpec] = {
         size=(328, 540),
         pixel_aspect=1.47,
         antenna_label="A1",
-        tagline="Mini Kong",
-        description="Safety orange · Black rails",
+        tagline="UHF/VHF Transceiver",
+        description="Orange fascia · Black rails",
     ),
     "k1-clear": HandsetSpec(
         id="k1-clear",
@@ -106,7 +106,7 @@ MODELS: dict[str, HandsetSpec] = {
     # --- UV-K5 / UV-K6 / UV-5R Series ---
     "k5v3": HandsetSpec(
         id="k5v3",
-        label="UV-K5 v3 / UV-K6",
+        label="UV-K5(8) / UV-K6",
         chassis="k5v3",
         palette="UV-K5",
         accent=(0.98, 0.46, 0.06),
@@ -123,7 +123,7 @@ MODELS: dict[str, HandsetSpec] = {
     ),
     "k5-orange": HandsetSpec(
         id="k5-orange",
-        label="UV-K5(8) Safety Orange",
+        label="UV-K5(8) Orange",
         chassis="k5v3",
         palette="UV-5R Blue",
         accent=(0.98, 0.44, 0.08),
@@ -136,11 +136,11 @@ MODELS: dict[str, HandsetSpec] = {
         ),
         body_tone=(0.94, 0.39, 0.10),
         size=(348, 598),
-        description="Safety orange · Blue LCD",
+        description="Orange shell · Blue LCD",
     ),
     "k5-black": HandsetSpec(
         id="k5-black",
-        label="UV-K5 Diagonal Grille",
+        label="UV-K5",
         chassis="k5-black",
         palette="Ice White",
         accent=(0.98, 0.46, 0.06),
@@ -151,14 +151,14 @@ MODELS: dict[str, HandsetSpec] = {
     ),
     "k5-99": HandsetSpec(
         id="k5-99",
-        label="UV-K5(99) Charcoal",
+        label="UV-K5(99)",
         chassis="k5-99",
         palette="UV-K5",
         accent=(0.98, 0.56, 0.08),
         armor_stops=((0.0, (0.42, 0.44, 0.46)), (0.5, (0.31, 0.33, 0.35)), (1.0, (0.22, 0.24, 0.26))),
         body_tone=(0.10, 0.105, 0.115),
         size=(348, 598),
-        description="Charcoal armor · 4-slat",
+        description="Charcoal armor · Amber LCD",
     ),
     "k5-99-red": HandsetSpec(
         id="k5-99-red",
@@ -169,7 +169,7 @@ MODELS: dict[str, HandsetSpec] = {
         armor_stops=((0.0, (0.86, 0.14, 0.14)), (0.5, (0.72, 0.09, 0.10)), (1.0, (0.54, 0.06, 0.07))),
         body_tone=(0.10, 0.105, 0.115),
         size=(348, 598),
-        description="Crimson armor · 4-slat",
+        description="Red armor · Amber LCD",
     ),
     "uv5r-plus": HandsetSpec(
         id="uv5r-plus",
@@ -180,7 +180,7 @@ MODELS: dict[str, HandsetSpec] = {
         armor_stops=((0.0, (0.16, 0.17, 0.19)), (1.0, (0.10, 0.11, 0.12))),
         body_tone=(0.11, 0.115, 0.128),
         size=(348, 594),
-        description="Blue LCD · Dot grille",
+        description="Blue LCD · Perforated grille",
     ),
     # --- UV-K10 Series ---
     "k10-pro": HandsetSpec(
@@ -197,7 +197,7 @@ MODELS: dict[str, HandsetSpec] = {
     ),
     "k10-pro-green": HandsetSpec(
         id="k10-pro-green",
-        label="UV-K10 Pro Lime Green",
+        label="UV-K10 Pro Green",
         chassis="k10-pro",
         palette="K10 Green",
         accent=(0.17, 0.64, 0.96),
@@ -205,11 +205,11 @@ MODELS: dict[str, HandsetSpec] = {
         body_tone=(0.46, 0.84, 0.09),
         size=(316, 594),
         pixel_aspect=1.517,
-        description="Lime green shell · Titanium · Green LCD",
+        description="Green shell · Titanium · Green LCD",
     ),
     "k10-pro-orange": HandsetSpec(
         id="k10-pro-orange",
-        label="UV-K10 Pro Safety Orange",
+        label="UV-K10 Pro Orange",
         chassis="k10-pro",
         palette="K10 Warm",
         accent=(0.17, 0.64, 0.96),
@@ -217,7 +217,7 @@ MODELS: dict[str, HandsetSpec] = {
         body_tone=(0.94, 0.39, 0.08),
         size=(316, 594),
         pixel_aspect=1.517,
-        description="Safety orange shell · Titanium · Amber LCD",
+        description="Orange shell · Titanium · Amber LCD",
     ),
     "k10-pro-clear": HandsetSpec(
         id="k10-pro-clear",
@@ -247,7 +247,7 @@ MODELS: dict[str, HandsetSpec] = {
     ),
     "pcb-r51": HandsetSpec(
         id="pcb-r51",
-        label="R51-V2.1 Bare PCB",
+        label="UV-K5 Bare PCB (R51-V2.1)",
         chassis="pcb-r51",
         palette="Classic Green",
         accent=(0.98, 0.62, 0.12),
@@ -258,13 +258,14 @@ MODELS: dict[str, HandsetSpec] = {
     ),
     "pcb-k1": HandsetSpec(
         id="pcb-k1",
-        label="K1-V5.0 Bare PCB",
+        label="UV-K1 Bare PCB (K1-V5.0)",
         chassis="pcb-k1",
         palette="Classic Green",
         accent=(0.18, 0.62, 0.98),
         armor_stops=((0.0, (0.11, 0.45, 0.22)), (0.5, (0.08, 0.37, 0.18)), (1.0, (0.06, 0.30, 0.14))),
         body_tone=(0.09, 0.40, 0.19),
-        size=(340, 574),
+        size=(328, 468),
+        pixel_aspect=1.47,
         description="K1 FR-4 · BK1080 · PY25Q16",
     ),
 }

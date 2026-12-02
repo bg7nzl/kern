@@ -314,52 +314,86 @@ def draw_frosted_led(cr: Any, x: float, y: float, w: float, h: float, state: str
 def draw_top_flashlight(
     cr: Any, tx: float, by: float, torch_on: bool, *, compact: bool = False, bare_led: bool = False
 ) -> None:
-    """3D top flashlight turret housing (or bare 5mm glass LED beam on PCB view) with realistic directional beam."""
+    """Realistic 3D top flashlight turret housing with domed glass LED lens and directional beam."""
     import cairo
 
-    hw = 13.5 if compact else 16.0
-    hh = 12.5 if compact else 15.0
-    ty = by - (10.0 if compact else 12.0)
+    hw = 15.0 if compact else 17.0
+    hh = 11.5 if compact else 13.5
+    ty = by - (9.5 if compact else 11.0)
 
     if torch_on:
         cr.save()
         cr.new_path()
-        cr.move_to(tx - hw * 0.60, ty + 2)
+        cr.move_to(tx - hw * 0.52, ty)
         cr.line_to(tx - hw * 2.5, 0)
         cr.line_to(tx + hw * 2.5, 0)
-        cr.line_to(tx + hw * 0.60, ty + 2)
+        cr.line_to(tx + hw * 0.52, ty)
         cr.close_path()
-        beam = cairo.LinearGradient(tx, ty + 2, tx, 0)
+        beam = cairo.LinearGradient(tx, ty, tx, 0)
         beam.add_color_stop_rgba(0.0, 1.0, 0.99, 0.90, 0.88)
         beam.add_color_stop_rgba(0.45, 1.0, 0.97, 0.82, 0.42)
         beam.add_color_stop_rgba(1.0, 1.0, 0.95, 0.78, 0.0)
         cr.set_source(beam)
         cr.fill()
-        tg = cairo.RadialGradient(tx, ty + 2, 1.5, tx, ty + 2, 34.0)
+        tg = cairo.RadialGradient(tx, ty, 1.5, tx, ty, 34.0)
         tg.add_color_stop_rgba(0.0, 1.0, 1.0, 0.96, 1.0)
         tg.add_color_stop_rgba(0.32, 1.0, 0.98, 0.84, 0.60)
         tg.add_color_stop_rgba(1.0, 1.0, 0.95, 0.75, 0.0)
         cr.set_source(tg)
         cr.new_path()
-        cr.arc(tx, ty + 2, 34.0, 0, 2 * math.pi)
+        cr.arc(tx, ty, 34.0, 0, 2 * math.pi)
         cr.fill()
         cr.restore()
 
     if bare_led:
         return
 
-    pat_fl = cairo.LinearGradient(tx - hw, ty, tx + hw, ty + hh)
-    pat_fl.add_color_stop_rgb(0.0, 0.25, 0.26, 0.29)
-    pat_fl.add_color_stop_rgb(1.0, 0.08, 0.09, 0.11)
-    cr.set_source(pat_fl)
-    round_rect(cr, tx - hw, ty, hw * 2.0, hh, 5.0)
-    cr.fill()
-
-    round_rect(cr, tx - hw * 0.56, ty + 1.5, hw * 1.12, 4.5, 2.2)
+    # Clear hemispherical 5mm glass LED dome peeking above the black turret bezel
+    lens_r = 5.4 if compact else 6.2
+    cr.save()
+    cr.new_path()
+    cr.arc(tx, ty + 1.2, lens_r, math.pi, 2.0 * math.pi)
+    cr.close_path()
     if torch_on:
-        cr.set_source_rgba(1.0, 1.0, 0.96, 0.98)
+        pat_l = cairo.RadialGradient(tx, ty - 1.0, 0.8, tx, ty + 1.0, lens_r)
+        pat_l.add_color_stop_rgba(0.0, 1.0, 1.0, 0.98, 1.0)
+        pat_l.add_color_stop_rgba(0.7, 1.0, 0.97, 0.84, 0.96)
+        pat_l.add_color_stop_rgba(1.0, 0.95, 0.88, 0.70, 0.85)
     else:
-        cr.set_source_rgba(0.66, 0.70, 0.76, 0.40)
+        pat_l = cairo.RadialGradient(tx - 1.5, ty - 2.2, 0.6, tx, ty + 1.2, lens_r + 0.6)
+        pat_l.add_color_stop_rgba(0.0, 0.92, 0.96, 1.0, 0.85)
+        pat_l.add_color_stop_rgba(0.45, 0.56, 0.62, 0.70, 0.68)
+        pat_l.add_color_stop_rgba(1.0, 0.16, 0.19, 0.24, 0.88)
+    cr.set_source(pat_l)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.32 if not torch_on else 0.75)
+    cr.set_line_width(0.65)
+    cr.stroke()
+    cr.restore()
+
+    # Sculpted arched matte-black turret housing cradling the LED dome
+    cr.new_path()
+    cr.move_to(tx - hw, by + 2.0)
+    cr.line_to(tx - hw + 2.2, ty + 3.0)
+    cr.curve_to(tx - hw + 3.5, ty, tx - hw + 7.0, ty, tx - hw + 10.0, ty)
+    cr.line_to(tx + hw - 10.0, ty)
+    cr.curve_to(tx + hw - 7.0, ty, tx + hw - 3.5, ty, tx + hw - 2.2, ty + 3.0)
+    cr.line_to(tx + hw, by + 2.0)
+    cr.close_path()
+    pat_fl = cairo.LinearGradient(tx - hw, 0, tx + hw, 0)
+    pat_fl.add_color_stop_rgb(0.00, 0.06, 0.065, 0.075)
+    pat_fl.add_color_stop_rgb(0.32, 0.25, 0.26, 0.29)
+    pat_fl.add_color_stop_rgb(0.66, 0.13, 0.14, 0.16)
+    pat_fl.add_color_stop_rgb(1.00, 0.05, 0.055, 0.065)
+    cr.set_source(pat_fl)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+    cr.set_line_width(0.75)
+    cr.stroke()
+
+    # Tiny vertical center reflector groove on the front of the flashlight turret
+    round_rect(cr, tx - 3.0, ty + 2.2, 6.0, hh - 3.8, 2.0)
+    cr.set_source_rgba(0.02, 0.025, 0.032, 0.65)
     cr.fill()
 
 
@@ -1021,59 +1055,39 @@ def draw_k1_side_shroud(cr: Any, bx: float, by: float, bh: float, side_specs: li
 
 
 def draw_k5_side_shroud(cr: Any, bx: float, by: float, bh: float, side_specs: list[tuple[str, float, float, float, float, bool, int]]) -> None:
-    """Sculpted UV-K5 / UV-K5v3 / UV-K6 matte polymer left side-guard & rear battery flank (`UVK6.3.png`)."""
+    """Compact sculpted UV-K5 / UV-K5(99) / UV-5R matte-black PTT side-guard hugging only the side keys."""
     import cairo
 
-    rear_x = bx - 7.5
-    guard_x = bx - 14.5
-    top_y = by + 16.0
-    guard_top = by + 38.0
-    waist_y = by + 298.0
-    bot_y = by + bh - 12.0
+    guard_x = bx - 9.5
+    guard_top = by + 44.0
+    waist_y = by + 284.0
 
+    # Soft shadow immediately behind the left PTT/side-button guard
     cr.new_path()
-    cr.move_to(bx + 4, top_y)
-    cr.curve_to(bx - 5, top_y + 2, rear_x - 2, guard_top - 4, rear_x - 2, guard_top + 6)
-    cr.curve_to(guard_x - 2, guard_top + 12, guard_x - 2, guard_top + 20, guard_x - 2, guard_top + 28)
-    cr.line_to(guard_x - 2, waist_y - 14)
-    cr.curve_to(guard_x - 2, waist_y + 2, rear_x - 2, waist_y + 8, rear_x - 2, waist_y + 18)
-    cr.line_to(rear_x - 2, bot_y - 18)
-    cr.curve_to(rear_x - 2, bot_y - 4, bx - 5, bot_y + 4, bx + 4, bot_y + 6)
+    cr.move_to(bx + 4.0, guard_top - 4.0)
+    cr.curve_to(bx - 5.0, guard_top - 2.0, guard_x - 2.0, guard_top + 6.0, guard_x - 2.0, guard_top + 16.0)
+    cr.line_to(guard_x - 2.0, waist_y - 12.0)
+    cr.curve_to(guard_x - 2.0, waist_y, bx - 5.0, waist_y + 8.0, bx + 4.0, waist_y + 10.0)
     cr.close_path()
-    cr.set_source_rgba(0.0, 0.0, 0.0, 0.40)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.34)
     cr.fill()
 
+    # Compact matte-black side-button shroud (stops cleanly at the waist, never sticks out past lower skirt)
     cr.new_path()
-    cr.move_to(bx + 6, top_y - 2)
-    cr.curve_to(bx - 4, top_y, rear_x, top_y + 14, rear_x, top_y + 28)
-    cr.line_to(rear_x, bot_y - 20)
-    cr.curve_to(rear_x, bot_y - 6, bx - 4, bot_y + 2, bx + 6, bot_y + 4)
+    cr.move_to(bx + 4.0, guard_top - 4.0)
+    cr.curve_to(bx - 4.0, guard_top - 2.0, guard_x, guard_top + 6.0, guard_x, guard_top + 16.0)
+    cr.line_to(guard_x, waist_y - 12.0)
+    cr.curve_to(guard_x, waist_y - 2.0, bx - 4.0, waist_y + 6.0, bx + 4.0, waist_y + 8.0)
     cr.close_path()
-    pat_rear = cairo.LinearGradient(rear_x, 0, bx + 4, 0)
-    pat_rear.add_color_stop_rgb(0.0, 0.07, 0.075, 0.085)
-    pat_rear.add_color_stop_rgb(0.45, 0.145, 0.155, 0.17)
-    pat_rear.add_color_stop_rgb(1.0, 0.04, 0.045, 0.055)
-    cr.set_source(pat_rear)
-    cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.08)
-    cr.set_line_width(0.85)
-    cr.stroke()
-
-    cr.new_path()
-    cr.move_to(bx + 4, guard_top - 4)
-    cr.curve_to(bx - 6, guard_top - 2, guard_x, guard_top + 8, guard_x, guard_top + 20)
-    cr.line_to(guard_x, waist_y - 14)
-    cr.curve_to(guard_x, waist_y - 2, bx - 6, waist_y + 8, bx + 4, waist_y + 10)
-    cr.close_path()
-    pat_g = cairo.LinearGradient(guard_x, 0, bx + 3, 0)
+    pat_g = cairo.LinearGradient(guard_x, 0, bx + 3.0, 0)
     pat_g.add_color_stop_rgb(0.0, 0.06, 0.065, 0.075)
-    pat_g.add_color_stop_rgb(0.26, 0.18, 0.19, 0.21)
-    pat_g.add_color_stop_rgb(0.68, 0.11, 0.115, 0.13)
+    pat_g.add_color_stop_rgb(0.30, 0.17, 0.18, 0.20)
+    pat_g.add_color_stop_rgb(0.72, 0.105, 0.11, 0.125)
     pat_g.add_color_stop_rgb(1.0, 0.04, 0.045, 0.05)
     cr.set_source(pat_g)
     cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
-    cr.set_line_width(0.9)
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
+    cr.set_line_width(0.85)
     cr.stroke()
 
     for _kn, sx, sy, sw, sh, is_ptt, _dots in side_specs:
@@ -1163,3 +1177,254 @@ def draw_snap_dome(
             halign="center",
             valign="center",
         )
+
+
+# =============================================================================
+# Photorealistic FR-4 PCB Component & Trace Helpers
+# =============================================================================
+def draw_pcb_trace(cr: Any, pts: list[tuple[float, float]], *, width: float = 1.25) -> None:
+    """Realistic raised emerald copper trace with deep pine-green isolation clearance channel."""
+    import cairo
+
+    cr.save()
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.new_path()
+    cr.move_to(*pts[0])
+    for px_t, py_t in pts[1:]:
+        cr.line_to(px_t, py_t)
+    cr.set_source_rgba(0.028, 0.175, 0.082, 0.92)
+    cr.set_line_width(width + 2.0)
+    cr.stroke_preserve()
+    cr.set_source_rgba(0.18, 0.64, 0.32, 0.96)
+    cr.set_line_width(width)
+    cr.stroke_preserve()
+    cr.set_source_rgba(0.42, 0.86, 0.54, 0.32)
+    cr.set_line_width(max(0.45, width * 0.35))
+    cr.stroke()
+    cr.restore()
+
+
+def draw_pcb_via(cr: Any, vx: float, vy: float, *, gold: bool = False, r: float = 2.1) -> None:
+    """Solder-mask-tented emerald micro-via or ENIG gold annular ring via."""
+    import cairo
+
+    if gold:
+        pat = cairo.LinearGradient(vx - r, vy - r, vx + r, vy + r)
+        pat.add_color_stop_rgb(0.0, 0.96, 0.84, 0.46)
+        pat.add_color_stop_rgb(0.55, 0.82, 0.68, 0.32)
+        pat.add_color_stop_rgb(1.0, 0.58, 0.46, 0.18)
+        cr.new_path()
+        cr.arc(vx, vy, r, 0, 2 * math.pi)
+        cr.set_source(pat)
+        cr.fill()
+    else:
+        cr.new_path()
+        cr.arc(vx, vy, r + 0.9, 0, 2 * math.pi)
+        cr.set_source_rgba(0.025, 0.16, 0.075, 0.85)
+        cr.fill()
+        cr.new_path()
+        cr.arc(vx, vy, r, 0, 2 * math.pi)
+        cr.set_source_rgb(0.19, 0.64, 0.32)
+        cr.fill()
+    cr.new_path()
+    cr.arc(vx, vy, max(0.75, r * 0.44), 0, 2 * math.pi)
+    cr.set_source_rgb(0.02, 0.09, 0.04)
+    cr.fill()
+
+
+def draw_pcb_mounting_hole(cr: Any, mx: float, my: float, *, r_outer: float = 8.4, r_inner: float = 4.4) -> None:
+    """Brushed metallic ENIG gold annular mounting hole with chamfered bore."""
+    import cairo
+
+    cr.new_path()
+    cr.arc(mx, my, r_outer + 1.0, 0, 2 * math.pi)
+    cr.set_source_rgba(0.02, 0.12, 0.05, 0.72)
+    cr.fill()
+    pat = cairo.LinearGradient(mx - r_outer, my - r_outer, mx + r_outer, my + r_outer)
+    pat.add_color_stop_rgb(0.00, 0.96, 0.85, 0.50)
+    pat.add_color_stop_rgb(0.35, 0.84, 0.70, 0.36)
+    pat.add_color_stop_rgb(0.70, 0.92, 0.80, 0.44)
+    pat.add_color_stop_rgb(1.00, 0.56, 0.44, 0.18)
+    cr.new_path()
+    cr.arc(mx, my, r_outer, 0, 2 * math.pi)
+    cr.set_source(pat)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 0.96, 0.80, 0.30)
+    cr.set_line_width(0.6)
+    cr.stroke()
+    cr.new_path()
+    cr.arc(mx, my, r_inner + 0.6, 0, 2 * math.pi)
+    cr.set_source_rgb(0.34, 0.26, 0.10)
+    cr.fill()
+    cr.new_path()
+    cr.arc(mx, my, r_inner, 0, 2 * math.pi)
+    cr.set_source_rgb(0.08, 0.09, 0.105)
+    cr.fill()
+
+
+def draw_pcb_ic(
+    cr: Any,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    *,
+    n_pins: int = 4,
+    vertical_pins: bool = False,
+    line1: str = "",
+    line2: str = "",
+) -> None:
+    """Macro-photo SOIC/QFP IC with white silkscreen outline, shiny gull-wing solder fillets & laser-etched epoxy."""
+    import cairo
+
+    cr.set_source_rgba(0.95, 0.99, 0.95, 0.72)
+    cr.set_line_width(0.75)
+    if vertical_pins:
+        cr.rectangle(x - 1.5, y - 4.6, w + 3.0, h + 9.2)
+    else:
+        cr.rectangle(x - 4.6, y - 1.5, w + 9.2, h + 3.0)
+    cr.stroke()
+
+    for p_i in range(n_pins):
+        if vertical_pins:
+            px = x + 3.0 + p_i * ((w - 6.0) / max(1, n_pins - 1))
+            for py_lead in (y - 4.2, y + h):
+                pat_l = cairo.LinearGradient(px - 1.2, py_lead, px + 1.2, py_lead + 4.2)
+                pat_l.add_color_stop_rgb(0.0, 0.95, 0.97, 0.99)
+                pat_l.add_color_stop_rgb(0.55, 0.72, 0.75, 0.79)
+                pat_l.add_color_stop_rgb(1.0, 0.48, 0.52, 0.56)
+                round_rect(cr, px - 1.25, py_lead, 2.5, 4.2, 0.7)
+                cr.set_source(pat_l)
+                cr.fill()
+        else:
+            py = y + 2.8 + p_i * ((h - 5.6) / max(1, n_pins - 1))
+            for px_lead in (x - 4.2, x + w):
+                pat_l = cairo.LinearGradient(px_lead, py - 1.2, px_lead + 4.2, py + 1.2)
+                pat_l.add_color_stop_rgb(0.0, 0.95, 0.97, 0.99)
+                pat_l.add_color_stop_rgb(0.55, 0.72, 0.75, 0.79)
+                pat_l.add_color_stop_rgb(1.0, 0.48, 0.52, 0.56)
+                round_rect(cr, px_lead, py - 1.2, 4.2, 2.4, 0.7)
+                cr.set_source(pat_l)
+                cr.fill()
+
+    round_rect(cr, x + 1.0, y + 1.4, w, h, 1.8)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.48)
+    cr.fill()
+
+    round_rect(cr, x, y, w, h, 1.8)
+    pat_ep = cairo.LinearGradient(x, y, x + w, y + h)
+    pat_ep.add_color_stop_rgb(0.00, 0.17, 0.18, 0.20)
+    pat_ep.add_color_stop_rgb(0.45, 0.10, 0.105, 0.12)
+    pat_ep.add_color_stop_rgb(1.00, 0.055, 0.06, 0.07)
+    cr.set_source(pat_ep)
+    cr.fill_preserve()
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+    cr.set_line_width(0.6)
+    cr.stroke()
+
+    cr.new_path()
+    cr.arc(x + 3.4, y + 3.4, 1.15, 0, 2 * math.pi)
+    cr.set_source_rgba(0.86, 0.88, 0.90, 0.65)
+    cr.fill()
+
+    if line1 and line2:
+        draw_pango_text(cr, line1, x + w * 0.5, y + h * 0.38, font_desc="Monospace Bold 3.8", rgba=(0.78, 0.80, 0.84, 0.68), halign="center", valign="center")
+        draw_pango_text(cr, line2, x + w * 0.5, y + h * 0.68, font_desc="Monospace 3.5", rgba=(0.74, 0.76, 0.80, 0.62), halign="center", valign="center")
+    elif line1:
+        draw_pango_text(cr, line1, x + w * 0.5, y + h * 0.52, font_desc="Monospace Bold 4.1", rgba=(0.80, 0.82, 0.86, 0.70), halign="center", valign="center")
+
+
+def draw_pcb_smd(
+    cr: Any, x: float, y: float, *, is_cap: bool = True, horiz: bool = True, courtyard: bool = True
+) -> None:
+    """0402/0603 SMD ceramic capacitor or black chip resistor with white silkscreen box & shiny tin fillets."""
+    import cairo
+
+    sw, sh = (7.4, 3.8) if horiz else (3.8, 7.4)
+    if courtyard:
+        cr.set_source_rgba(0.95, 0.99, 0.95, 0.62)
+        cr.set_line_width(0.6)
+        cr.rectangle(x - 1.1, y - 1.1, sw + 2.2, sh + 2.2)
+        cr.stroke()
+
+    round_rect(cr, x, y, sw, sh, 0.9)
+    pat_sn = cairo.LinearGradient(x, y, x + sw, y + sh)
+    pat_sn.add_color_stop_rgb(0.0, 0.94, 0.96, 0.98)
+    pat_sn.add_color_stop_rgb(0.5, 0.76, 0.79, 0.82)
+    pat_sn.add_color_stop_rgb(1.0, 0.56, 0.60, 0.64)
+    cr.set_source(pat_sn)
+    cr.fill()
+
+    if is_cap:
+        pat_b = cairo.LinearGradient(x, y, x + sw, y + sh)
+        pat_b.add_color_stop_rgb(0.0, 0.78, 0.58, 0.30)
+        pat_b.add_color_stop_rgb(1.0, 0.54, 0.36, 0.16)
+        cr.set_source(pat_b)
+    else:
+        cr.set_source_rgb(0.08, 0.085, 0.095)
+    if horiz:
+        cr.rectangle(x + 1.6, y + 0.15, sw - 3.2, sh - 0.3)
+    else:
+        cr.rectangle(x + 0.15, y + 1.6, sw - 0.3, sh - 3.2)
+    cr.fill()
+
+
+def draw_pcb_sot23(cr: Any, x: float, y: float, *, flip: bool = False) -> None:
+    """3-pin SOT-23 SMD transistor/regulator with silkscreen outline and shiny tinned leads."""
+    w, h = 8.4, 5.4
+    cr.set_source_rgba(0.95, 0.99, 0.95, 0.62)
+    cr.set_line_width(0.6)
+    cr.rectangle(x - 1.0, y - 2.4, w + 2.0, h + 4.8)
+    cr.stroke()
+    cr.set_source_rgb(0.86, 0.88, 0.91)
+    if not flip:
+        cr.rectangle(x + 1.0, y - 2.2, 1.8, 2.2)
+        cr.rectangle(x + w - 2.8, y - 2.2, 1.8, 2.2)
+        cr.rectangle(x + w * 0.5 - 0.9, y + h, 1.8, 2.2)
+    else:
+        cr.rectangle(x + w * 0.5 - 0.9, y - 2.2, 1.8, 2.2)
+        cr.rectangle(x + 1.0, y + h, 1.8, 2.2)
+        cr.rectangle(x + w - 2.8, y + h, 1.8, 2.2)
+    cr.fill()
+    round_rect(cr, x, y, w, h, 0.8)
+    cr.set_source_rgb(0.09, 0.095, 0.11)
+    cr.fill()
+
+
+def draw_pcb_zif_connector(cr: Any, x: float, y: float, w: float, h: float) -> None:
+    """Macro-photo vertical white ZIF FPC keypad connector with fine solder pin row and black locking bale."""
+    import cairo
+
+    n_pins = 14
+    cr.set_source_rgb(0.86, 0.88, 0.91)
+    for i in range(n_pins):
+        py = y + 5.0 + i * ((h - 10.0) / (n_pins - 1))
+        cr.rectangle(x - 3.0, py - 0.75, 3.2, 1.5)
+    cr.fill()
+
+    round_rect(cr, x + 1.4, y + 1.8, w, h, 2.2)
+    cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
+    cr.fill()
+
+    round_rect(cr, x, y, w, h, 2.0)
+    pat_z = cairo.LinearGradient(x, y, x + w, y)
+    pat_z.add_color_stop_rgb(0.00, 0.98, 0.98, 0.95)
+    pat_z.add_color_stop_rgb(0.65, 0.91, 0.91, 0.87)
+    pat_z.add_color_stop_rgb(1.00, 0.80, 0.80, 0.76)
+    cr.set_source(pat_z)
+    cr.fill_preserve()
+    cr.set_source_rgba(0.22, 0.24, 0.26, 0.48)
+    cr.set_line_width(0.8)
+    cr.stroke()
+
+    round_rect(cr, x + w - 9.0, y + 3.5, 2.2, h - 7.0, 0.8)
+    cr.set_source_rgba(0.08, 0.09, 0.10, 0.65)
+    cr.fill()
+    round_rect(cr, x + w - 6.6, y + 3.5, 4.8, h - 7.0, 1.0)
+    pat_blk = cairo.LinearGradient(x + w - 6.6, y, x + w - 1.8, y)
+    pat_blk.add_color_stop_rgb(0.0, 0.24, 0.25, 0.28)
+    pat_blk.add_color_stop_rgb(0.5, 0.11, 0.12, 0.14)
+    pat_blk.add_color_stop_rgb(1.0, 0.06, 0.065, 0.075)
+    cr.set_source(pat_blk)
+    cr.fill()
