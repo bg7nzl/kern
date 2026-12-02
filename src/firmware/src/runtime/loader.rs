@@ -201,10 +201,8 @@ fn load_krx_into_slot(
     const SUMMARY_RESERVE: usize =
         (core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7;
     let (hdr_buf, summary) = super::read_krx_summary_in_scratch(storage, path)?;
-    // Capture inode + L1 extents right after summary read (0 extra path walks on flash).
-    let mut cached_l1 = [0u16; kernfs::format::MAX_L1_ROOTS];
-    let cached_extents = storage.cur_inode_extents(&mut cached_l1);
-    let cached_ino = cached_extents.map_or(0, |e| e.0);
+    // Capture inode right after summary read (0 extra path walks on flash; L1 roots filled directly into slot).
+    let cached_ino = storage.cur_inode_extents(&mut []).map_or(0, |e| e.0);
     let header_len = summary.preamble.header_len as usize;
     let is_bg = spawn && summary.exec_type.is_service_or_daemon();
     let zone_a_off = crate::data::arena::zone_a_used_bytes();
@@ -250,217 +248,212 @@ fn load_krx_into_slot(
         kernel::proc::Pid(0)
     };
 
-    let mut bg_slot_idx = 0usize;
-    let (dst_off, dst_cap) = if is_bg {
-        let slot_bytes = pay_sz
-            .max((exec.got_offset as usize).saturating_add(16))
-            .saturating_add(exec.min_heap_bytes as usize);
-        let Ok((idx, off)) =
-            BgManager::alloc_slot(pid, summary.exec_type, prio, required_caps, slot_bytes, 100)
-        else {
-            return Err(reap_err(pid, KrxLaunchError::InsufficientRam));
+    let max_arena = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(zone_a_off);
+    (|| -> Result<LoadedSlot, KrxLaunchError> {
+        let mut bg_slot_idx = 0usize;
+        let (dst_off, dst_cap) = if is_bg {
+            let slot_bytes = pay_sz
+                .max((exec.got_offset as usize).saturating_add(16))
+                .saturating_add(exec.min_heap_bytes as usize);
+            let Ok((idx, off)) = BgManager::alloc_slot(
+                pid,
+                summary.exec_type,
+                prio,
+                required_caps,
+                slot_bytes,
+                100,
+            ) else {
+                return Err(KrxLaunchError::InsufficientRam);
+            };
+            bg_slot_idx = idx;
+            (off, (slot_bytes + 7) & !7)
+        } else {
+            let scratch_start =
+                crate::data::arena::TRANSIENT_ARENA_BYTES - HDR_RESERVE - SUMMARY_RESERVE;
+            (zone_a_off, scratch_start.saturating_sub(zone_a_off))
         };
-        bg_slot_idx = idx;
-        let aligned = (slot_bytes + 7) & !7;
-        super::native_runner::transient_arena_bytes_mut()[off..off + aligned].fill(0);
-        (off, aligned)
-    } else {
-        let scratch_start =
-            crate::data::arena::TRANSIENT_ARENA_BYTES - HDR_RESERVE - SUMMARY_RESERVE;
-        (zone_a_off, scratch_start.saturating_sub(zone_a_off))
-    };
 
-    let to_read = if pay_sz > 0 {
-        pay_sz.min(dst_cap)
-    } else {
-        dst_cap
-    };
-    let arena_buf = super::native_runner::transient_arena_bytes_mut();
-    let payload_res = if cached_ino >= 2 {
-        storage.read_ino_at(
-            cached_ino,
-            header_len,
-            &mut arena_buf[dst_off..dst_off + to_read],
-        )
-    } else {
-        storage.read_file_at(path, header_len, &mut arena_buf[dst_off..dst_off + to_read])
-    };
-    let Ok(payload_read) = payload_res else {
-        return Err(reap_err(pid, KrxLaunchError::ReadFailed));
-    };
-    if !is_bg {
+        let to_read = if pay_sz > 0 {
+            pay_sz.min(dst_cap)
+        } else {
+            dst_cap
+        };
+        let arena_buf = super::native_runner::transient_arena_bytes_mut();
+        let payload_res = if cached_ino >= 2 {
+            storage.read_ino_at(
+                cached_ino,
+                header_len,
+                &mut arena_buf[dst_off..dst_off + to_read],
+            )
+        } else {
+            storage.read_file_at(path, header_len, &mut arena_buf[dst_off..dst_off + to_read])
+        };
+        let Ok(payload_read) = payload_res else {
+            return Err(KrxLaunchError::ReadFailed);
+        };
         let zero_end = (dst_off + dst_cap).min(arena_buf.len());
         if dst_off + payload_read < zero_end {
             arena_buf[dst_off + payload_read..zero_end].fill(0);
         }
-    }
 
-    if is_bg {
-        return activate_bg_slot(
-            bg_slot_idx,
-            dst_off,
-            dst_cap,
+        if is_bg {
+            return activate_bg_slot(
+                bg_slot_idx,
+                dst_off,
+                dst_cap,
+                payload_read,
+                summary,
+                exec,
+                pid,
+                start_arg,
+            );
+        }
+
+        let hdr_base = hdr_buf.as_ptr() as usize;
+        let is_paged = profile == kernel::runtime::KrxProfile::P1TransparentPaged;
+
+        super::native_runner::init_native_slot();
+        let (entry_thumb, got_base) = super::native_runner::bind_krx_payload_at(
+            zone_a_off,
+            max_arena,
             payload_read,
             summary,
-            &exec,
+            exec,
             pid,
-            start_arg,
-        )
-        .map_err(|e| reap_err(pid, e));
-    }
+            is_paged,
+        )?;
 
-    let hdr_base = hdr_buf.as_ptr() as usize;
-    let max_arena = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(zone_a_off);
-    let is_paged = profile == kernel::runtime::KrxProfile::P1TransparentPaged;
+        let slot = super::native_runner::slot_mut();
+        slot.pid = pid;
+        slot.is_paged = is_paged;
+        slot.profile = profile;
+        slot.got_base = got_base;
+        slot.caps = required_caps;
+        slot.set_pkg_path(path);
+        slot.inline_bmap_len = 0;
+        if let Some((ino, depth, fsz)) = storage.cur_inode_extents(&mut slot.l1_pages) {
+            slot.pkg_ino = ino;
+            slot.l1_depth = depth;
+            slot.file_size = fsz;
+        }
 
-    super::native_runner::init_native_slot();
-    let (entry_thumb, got_base) = match super::native_runner::bind_krx_payload_at(
-        zone_a_off,
-        max_arena,
-        payload_read,
-        summary,
-        exec,
-        pid,
-        is_paged,
-    ) {
-        Ok(v) => v,
-        Err(e) => return Err(reap_err(pid, e)),
-    };
-
-    let slot = super::native_runner::slot_mut();
-    slot.pid = pid;
-    slot.is_paged = is_paged;
-    slot.profile = profile;
-    slot.got_base = got_base;
-    slot.caps = required_caps;
-    slot.set_pkg_path(path);
-    slot.inline_bmap_len = 0;
-    if let Some((ino, depth, fsz)) = cached_extents {
-        slot.pkg_ino = ino;
-        slot.l1_depth = depth;
-        slot.file_size = fsz;
-        slot.l1_pages = cached_l1;
-    } else {
-        slot.pkg_ino = 0;
-        slot.l1_depth = 0;
-        slot.file_size = 0;
-    }
-
-    let mut pending_entry_fault: Option<(u16, u16)> = None;
-    if is_paged {
-        #[cfg(feature = "krx_paged")]
-        {
-            let pay_size = if exec.payload_size > 0 {
-                exec.payload_size
-            } else {
-                payload_read as u32
-            };
-            let cache_base_off = if exec.got_offset > 0 {
-                (exec.got_offset + 7) & !7
-            } else {
-                0
-            };
-            if (cache_base_off as usize) >= max_arena {
-                return Err(reap_err(pid, KrxLaunchError::InsufficientRam));
-            }
-            let avail_cache = max_arena
-                .saturating_sub(cache_base_off as usize)
-                .min(super::native_runner::PAGED_CACHE_MAX_BYTES);
-            let (bmap_off, bmap_cnt) = summary.aux.block_map.map_or((0, 0), |map| {
-                let cnt = map.len() / kernel::runtime::BlockEntry::SIZE;
-                let cached = cnt.min(super::native_runner::INLINE_BMAP_CAP);
-                let mut i = 0usize;
-                while i < cached {
-                    if let Some(e) = kernel::runtime::BlockEntry::parse(
-                        &map[i * kernel::runtime::BlockEntry::SIZE..],
-                    ) {
-                        slot.inline_bmap[i] = e;
-                    }
-                    i += 1;
-                }
-                slot.inline_bmap_len = cached as u8;
-                (
-                    (map.as_ptr() as usize).saturating_sub(hdr_base) as u32,
-                    cnt as u16,
-                )
-            });
-            let win = &mut slot.window;
-            win.shadow_stack.clear();
-            win.cache.configure(
-                exec.page_size,
-                exec.cache_blocks,
-                avail_cache,
-                cache_base_off,
-                exec.rt_pin_mask,
-                header_len as u32 + cache_base_off as u32,
-                pay_size.saturating_sub(cache_base_off as u32),
-                bmap_off,
-                bmap_cnt,
-            );
-            if win.cache.active_slots == 0 {
-                return Err(reap_err(pid, KrxLaunchError::InsufficientRam));
-            }
-            super::native_runner::reset_way_tags(
-                crate::data::arena::zone_b_base_ptr() as usize + cache_base_off as usize,
-                win.cache.page_size(),
-            );
-            if win.cache.page_count > 0 && (exec.entry_point & !1) >= cache_base_off as u32 {
-                let rel_ep = (exec.entry_point & !1) - cache_base_off as u32;
-                let init_page = (rel_ep >> win.cache.page_shift) as u16;
-                let init_off = (rel_ep & ((1u32 << win.cache.page_shift) - 1)) as u16;
-                if cache_base_off == 0 && bmap_off == 0 && init_page == 0 {
-                    let p0_sz = win.cache.code_total_size.min(win.cache.page_size() as u32) as u16;
-                    win.cache.access_clock = 1;
-                    win.cache.ways[0] = kernel::runtime::CacheWayMeta {
-                        resident_page: 0,
-                        loaded_size: p0_sz,
-                        last_access_tick: 1,
-                        flags: if (exec.rt_pin_mask & 1) != 0 {
-                            kernel::runtime::BLOCK_FLAG_PINNED
-                        } else {
-                            0
-                        },
-                        _pad: 0,
-                    };
-                    slot.current_page = 0;
-                    slot.current_slot = 0;
-                    super::native_runner::set_way_tag(0, 0, p0_sz, 1);
+        let mut pending_entry_fault: Option<(u16, u16)> = None;
+        if is_paged {
+            #[cfg(feature = "krx_paged")]
+            {
+                let pay_size = if exec.payload_size > 0 {
+                    exec.payload_size
                 } else {
-                    pending_entry_fault = Some((init_page, init_off));
+                    payload_read as u32
+                };
+                let cache_base_off = if exec.got_offset > 0 {
+                    (exec.got_offset + 7) & !7
+                } else {
+                    0
+                };
+                if (cache_base_off as usize) >= max_arena {
+                    return Err(KrxLaunchError::InsufficientRam);
+                }
+                let avail_cache = max_arena
+                    .saturating_sub(cache_base_off as usize)
+                    .min(super::native_runner::PAGED_CACHE_MAX_BYTES);
+                let (bmap_off, bmap_cnt) = summary.aux.block_map.map_or((0, 0), |map| {
+                    let cnt = map.len() / kernel::runtime::BlockEntry::SIZE;
+                    let cached = cnt.min(super::native_runner::INLINE_BMAP_CAP);
+                    let mut i = 0usize;
+                    while i < cached {
+                        if let Some(e) = kernel::runtime::BlockEntry::parse(
+                            &map[i * kernel::runtime::BlockEntry::SIZE..],
+                        ) {
+                            slot.inline_bmap[i] = e;
+                        }
+                        i += 1;
+                    }
+                    slot.inline_bmap_len = cached as u8;
+                    (
+                        (map.as_ptr() as usize).saturating_sub(hdr_base) as u32,
+                        cnt as u16,
+                    )
+                });
+                let win = &mut slot.window;
+                win.shadow_stack.clear();
+                win.cache.configure(
+                    exec.page_size,
+                    exec.cache_blocks,
+                    avail_cache,
+                    cache_base_off,
+                    exec.rt_pin_mask,
+                    header_len as u32 + cache_base_off as u32,
+                    pay_size.saturating_sub(cache_base_off as u32),
+                    bmap_off,
+                    bmap_cnt,
+                );
+                if win.cache.active_slots == 0 {
+                    return Err(KrxLaunchError::InsufficientRam);
+                }
+                super::native_runner::reset_way_tags(
+                    crate::data::arena::zone_b_base_ptr() as usize + cache_base_off as usize,
+                    win.cache.page_size(),
+                );
+                if win.cache.page_count > 0 && (exec.entry_point & !1) >= cache_base_off as u32 {
+                    let rel_ep = (exec.entry_point & !1) - cache_base_off as u32;
+                    let init_page = (rel_ep >> win.cache.page_shift) as u16;
+                    let init_off = (rel_ep & ((1u32 << win.cache.page_shift) - 1)) as u16;
+                    if cache_base_off == 0 && bmap_off == 0 && init_page == 0 {
+                        let p0_sz =
+                            win.cache.code_total_size.min(win.cache.page_size() as u32) as u16;
+                        win.cache.access_clock = 1;
+                        win.cache.ways[0] = kernel::runtime::CacheWayMeta {
+                            resident_page: 0,
+                            loaded_size: p0_sz,
+                            last_access_tick: 1,
+                            flags: if (exec.rt_pin_mask & 1) != 0 {
+                                kernel::runtime::BLOCK_FLAG_PINNED
+                            } else {
+                                0
+                            },
+                            _pad: 0,
+                        };
+                        slot.current_page = 0;
+                        slot.current_slot = 0;
+                        super::native_runner::set_way_tag(0, 0, p0_sz, 1);
+                    } else {
+                        pending_entry_fault = Some((init_page, init_off));
+                    }
                 }
             }
         }
-    }
 
-    let slot = super::native_runner::slot_mut();
-    #[cfg(feature = "krx_paged")]
-    let code_size = if is_paged {
-        let win = &slot.window;
-        ((win.cache.cache_base_off as u32)
-            + (win.cache.active_slots as u32 * win.cache.page_size() as u32))
-            .min(max_arena as u32)
-    } else if exec.got_offset > 0 {
-        (exec.got_offset as u32).min(max_arena as u32)
-    } else {
-        (payload_read as u32).min(max_arena as u32)
-    };
-    #[cfg(not(feature = "krx_paged"))]
-    let code_size = if exec.got_offset > 0 {
-        (exec.got_offset as u32).min(max_arena as u32)
-    } else {
-        (payload_read as u32).min(max_arena as u32)
-    };
-    slot.code_size = code_size as u16;
-    slot.entry_point = entry_thumb;
-    super::native_runner::set_live_api_caps(required_caps.raw());
-    slot.is_loaded = true;
-    super::fault::note_loaded_pkg(pid, path);
+        #[cfg(feature = "krx_paged")]
+        let code_size = if is_paged {
+            let win = &slot.window;
+            ((win.cache.cache_base_off as u32)
+                + (win.cache.active_slots as u32 * win.cache.page_size() as u32))
+                .min(max_arena as u32)
+        } else if exec.got_offset > 0 {
+            (exec.got_offset as u32).min(max_arena as u32)
+        } else {
+            (payload_read as u32).min(max_arena as u32)
+        };
+        #[cfg(not(feature = "krx_paged"))]
+        let code_size = if exec.got_offset > 0 {
+            (exec.got_offset as u32).min(max_arena as u32)
+        } else {
+            (payload_read as u32).min(max_arena as u32)
+        };
+        slot.code_size = code_size as u16;
+        slot.entry_point = entry_thumb;
+        super::native_runner::set_live_api_caps(required_caps.raw());
+        slot.is_loaded = true;
+        super::fault::note_loaded_pkg(pid, path);
 
-    Ok(LoadedSlot::Foreground(
-        required_caps,
-        app_name,
-        pending_entry_fault,
-    ))
+        Ok(LoadedSlot::Foreground(
+            required_caps,
+            app_name,
+            pending_entry_fault,
+        ))
+    })()
+    .map_err(|e| reap_err(pid, e))
 }
 
 /// Load a verified KRX package into Zone A (background daemon/service) or Zone B (foreground app).
