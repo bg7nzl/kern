@@ -333,35 +333,49 @@ impl Canvas {
                     unsafe {
                         core::ptr::write_bytes(span.as_mut_ptr(), fill, span.len());
                     }
-                } else {
+                } else if matches!(color, Color::Fill | Color::Clear | Color::Invert) {
+                    // 4-column word-wide fast path for Fill, Clear, and Invert across any mask.
+                    let (head, words, tail) = unsafe { span.align_to_mut::<u32>() };
+                    let mask_w = u32::from_le_bytes([mask; 4]);
+                    let apply_b = |b: &mut u8| match color {
+                        Color::Fill => *b |= mask,
+                        Color::Clear => *b &= not_mask,
+                        _ => *b ^= mask,
+                    };
+                    for b in head {
+                        apply_b(b);
+                    }
                     match color {
                         Color::Fill => {
-                            for b in span {
-                                *b |= mask;
+                            for w in words {
+                                *w |= mask_w;
                             }
                         }
                         Color::Clear => {
-                            for b in span {
-                                *b &= not_mask;
+                            let nmask_w = !mask_w;
+                            for w in words {
+                                *w &= nmask_w;
                             }
                         }
-                        Color::Invert => {
-                            for b in span {
-                                *b ^= mask;
+                        _ => {
+                            for w in words {
+                                *w ^= mask_w;
                             }
                         }
-                        Color::DarkGray | Color::LightGray => {
-                            let (even, odd) = if color == Color::DarkGray {
-                                (0b1010_1010u8 & mask, 0b0101_0101u8 & mask)
-                            } else {
-                                (0b1000_1000u8 & mask, 0b0010_0010u8 & mask)
-                            };
-                            let mut col = x as usize;
-                            for b in span {
-                                *b = (*b & not_mask) | if (col & 1) == 0 { even } else { odd };
-                                col += 1;
-                            }
-                        }
+                    }
+                    for b in tail {
+                        apply_b(b);
+                    }
+                } else {
+                    let (even, odd) = if color == Color::DarkGray {
+                        (0b1010_1010u8 & mask, 0b0101_0101u8 & mask)
+                    } else {
+                        (0b1000_1000u8 & mask, 0b0010_0010u8 & mask)
+                    };
+                    let mut col = x as usize;
+                    for b in span {
+                        *b = (*b & not_mask) | if (col & 1) == 0 { even } else { odd };
+                        col += 1;
                     }
                 }
             }
@@ -1200,6 +1214,37 @@ mod tests {
                     }
                 }
                 assert_eq!(got.buffer, want, "horizontal scroll mismatch for dx={dx} fill={fill:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_fill_rect_word_wide_unaligned_spans() {
+        for &color in &[Color::Fill, Color::Clear, Color::Invert] {
+            for &(x, y, w, h) in &[
+                (0u8, 0u8, 128u8, 9u8),
+                (1, 3, 15, 11),
+                (2, 7, 3, 2),
+                (3, 8, 37, 16),
+                (5, 1, 61, 5),
+                (125, 60, 3, 4),
+            ] {
+                let mut got = Canvas::new();
+                let mut want = Canvas::new();
+                for p in 0..8 {
+                    for c in 0..LCD_WIDTH {
+                        let v = ((p as u8).wrapping_mul(29)) ^ (c as u8);
+                        got.buffer[p][c] = v;
+                        want.buffer[p][c] = v;
+                    }
+                }
+                got.fill_rect(x, y, w, h, color);
+                for py in y..y.saturating_add(h).min(LCD_HEIGHT as u8) {
+                    for px in x..x.saturating_add(w).min(LCD_WIDTH as u8) {
+                        want.draw_pixel(px, py, color);
+                    }
+                }
+                assert_eq!(got.buffer, want.buffer, "fill_rect mismatch ({x},{y},{w},{h}) {color:?}");
             }
         }
     }
