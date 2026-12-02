@@ -294,6 +294,8 @@ impl Py32Soc {
         // (PY32F071 verified silicon points, matching `py32_hal::adc::calc_temp_deci_c`).
         uid_rom[0x228..0x22A].copy_from_slice(&895u16.to_le_bytes());
         uid_rom[0x230..0x232].copy_from_slice(&1135u16.to_le_bytes());
+        // Factory HSI48 / USB clock trim at 0x1FFF_3340 (read by stock K1 PY32F071 bootloader)
+        uid_rom[0x340..0x344].copy_from_slice(&0x0000_0080u32.to_le_bytes());
 
         let spiflash = Py25q16Flash::new(flash_path, ephemeral_flash, flash_mode)?;
 

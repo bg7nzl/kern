@@ -336,13 +336,9 @@ pub fn load_active_calib<D: BlockDevice>(
         }
     }
 
-    active.load_from_block(
-        CalibrationBlock::from_bytes(staging),
-        145_500_000,
-        3,
-        0,
-        bound,
-    );
+    let block = CalibrationBlock::from_bytes_mut(staging);
+    let _ = block.sanitize_in_place();
+    active.load_from_block(block, 145_500_000, 3, 0, bound);
 }
 
 /// Reload `ActiveCalib` when crossing into a new calibration frequency band or squelch level.
@@ -364,13 +360,9 @@ pub fn refresh_active_band<D: BlockDevice>(
     }
     let bound = active.is_device_bound();
     let vox_lvl = active.vox_lvl;
-    active.load_from_block(
-        CalibrationBlock::from_bytes(staging),
-        freq_hz,
-        squelch_lvl,
-        vox_lvl,
-        bound,
-    );
+    let block = CalibrationBlock::from_bytes_mut(staging);
+    let _ = block.sanitize_in_place();
+    active.load_from_block(block, freq_hz, squelch_lvl, vox_lvl, bound);
 }
 
 /// Stream-copy a 512-byte protected `/sys/*` file in 32-byte chunks without allocating a 512 B stack copy.

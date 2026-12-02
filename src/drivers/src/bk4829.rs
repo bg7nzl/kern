@@ -1040,11 +1040,13 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
             // Select narrow Zero-IF filter path (`REG_3C[7:6] = 3`) for SSB/DSB/CW vs standard (`2`).
             self.update_reg_bits(0x3C, 0x00C0, if is_zero_if { 0x00C0 } else { 0x0080 });
         }
-        // Configure BK4829 hardware AM envelope demodulator vs FM discriminator (`REG_31[0]`, `REG_42`, `REG_2A`).
+        // Configure BK4829 hardware AM envelope demodulator vs FM discriminator
+        // (`REG_31[0]`, `REG_42`, `REG_2A`, `REG_2B` verified against stock K1 firmware).
         let is_am = idx == 1;
         self.rmw_reg_bit(REG_MOD_CTRL, 1 << 0, is_am);
         self.write_reg(0x42, if is_am { 0x6F5C } else { 0x6B5A });
         self.write_reg(0x2A, if is_am { 0x7434 } else { 0x6600 });
+        self.write_reg(0x2B, if is_am { 0x0400 } else { 0x0000 });
         if is_am {
             self.write_reg(REG_FILTER_BW, 0x345C); // Stock BK4829 8.33 kHz AM filter + 6 dB demod gain
         }

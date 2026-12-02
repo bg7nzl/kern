@@ -200,6 +200,44 @@ pub fn calculate_battery_mv(raw_adc: u16, calib_const: u16) -> u16 {
     ((raw_adc as u32 * 7600) / cal).clamp(0, 15000) as u16
 }
 
+pub const CALIB_REPAIR_UHF_SQL: u8 = 1 << 0;
+pub const CALIB_REPAIR_VHF_SQL: u8 = 1 << 1;
+pub const CALIB_REPAIR_TX_POWER: u8 = 1 << 2;
+pub const CALIB_REPAIR_BATTERY: u8 = 1 << 3;
+pub const CALIB_REPAIR_XTAL: u8 = 1 << 4;
+pub const CALIB_REPAIR_AUDIO: u8 = 1 << 5;
+
+/// Safe maximum BK4829 REG_36 PA bias (conservative ceiling protecting 2026 higher-gain PA stages).
+pub const SAFE_TX_PA_BIAS_MAX: u8 = 175;
+
+fn sanitize_squelch_bank(bank: &mut SquelchBandTable, default_open0: u8) -> bool {
+    // Detect real-world corruption seen on 3/9 K1/K5v3/K6 factory dumps where `0x000..0x00B`
+    // was clobbered with battery ADC words (e.g. `FA 08 FC 08...`), causing inverted or non-monotonic RSSI.
+    let mut bad = bank.open_rssi[0] > 0x60;
+    for i in 1..=9 {
+        if bank.open_rssi[i] == 0xFF
+            || bank.open_rssi[i] < bank.close_rssi[i]
+            || (i > 1 && bank.open_rssi[i] < bank.open_rssi[i - 1])
+        {
+            bad = true;
+            break;
+        }
+    }
+    if !bad {
+        return false;
+    }
+    bank.open_rssi[0] = default_open0;
+    for i in 1..=9 {
+        let base = if bank.close_rssi[i] < 0xF0 {
+            bank.close_rssi[i]
+        } else {
+            0x50u8.saturating_add((i as u8) * 2)
+        };
+        bank.open_rssi[i] = base.saturating_add(3);
+    }
+    true
+}
+
 impl CalibrationBlock {
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
@@ -207,6 +245,80 @@ impl CalibrationBlock {
     #[inline(always)]
     pub fn from_bytes(bytes: &[u8; 512]) -> &Self {
         unsafe { &*(bytes.as_ptr() as *const Self) }
+    }
+
+    /// Safe zero-copy mutable view of a 512-byte staging buffer.
+    #[inline(always)]
+    pub fn from_bytes_mut(bytes: &mut [u8; 512]) -> &mut Self {
+        unsafe { &mut *(bytes.as_mut_ptr() as *mut Self) }
+    }
+
+    /// OpenRTX-inspired hardware-safety sanitizer: detects and repairs corrupted or erased
+    /// factory calibration fields in-place before loading into `ActiveCalib`.
+    /// Returns a `CALIB_REPAIR_*` bitmask (0 = factory block was completely clean).
+    pub fn sanitize_in_place(&mut self) -> u8 {
+        let mut repaired = 0u8;
+
+        if sanitize_squelch_bank(&mut self.squelch_uhf, 0x0A) {
+            repaired |= CALIB_REPAIR_UHF_SQL;
+        }
+        if sanitize_squelch_bank(&mut self.squelch_vhf, 0x32) {
+            repaired |= CALIB_REPAIR_VHF_SQL;
+        }
+
+        // PA bias safety clamp: erased 0xFF or runaway values can overdrive 2026 higher-gain PAs
+        let mut tx_bad = false;
+        for band in &mut self.tx_power {
+            for (arr, fallback) in [
+                (&mut band.low, 50u8),
+                (&mut band.mid, 100u8),
+                (&mut band.high, 120u8),
+            ] {
+                for v in arr.iter_mut() {
+                    if *v == 0xFF || *v == 0 {
+                        *v = fallback;
+                        tx_bad = true;
+                    } else if *v > SAFE_TX_PA_BIAS_MAX {
+                        *v = SAFE_TX_PA_BIAS_MAX;
+                        tx_bad = true;
+                    }
+                }
+            }
+        }
+        if tx_bad {
+            repaired |= CALIB_REPAIR_TX_POWER;
+        }
+
+        // Battery 6-point curve monotonicity & bounds check (1000..=3500 ADC counts)
+        let mut bat_bad = self.battery_curve[0] < 1000 || self.battery_curve[5] > 3500;
+        for i in 0..5 {
+            if self.battery_curve[i] >= self.battery_curve[i + 1] {
+                bat_bad = true;
+                break;
+            }
+        }
+        if bat_bad {
+            self.battery_curve = [1438, 2037, 2124, 2210, 2298, 2600];
+            repaired |= CALIB_REPAIR_BATTERY;
+        }
+
+        // Erased 0xFFFF (-1) or out-of-range XTAL trim -> neutral 0
+        if self.xtal_freq_low == -1 || self.xtal_freq_low.abs() > 100 {
+            self.xtal_freq_low = 0;
+            repaired |= CALIB_REPAIR_XTAL;
+        }
+
+        if self.volume_gain >= 64 || self.dac_gain > 15 {
+            if self.volume_gain >= 64 {
+                self.volume_gain = 55;
+            }
+            if self.dac_gain > 15 {
+                self.dac_gain = 14;
+            }
+            repaired |= CALIB_REPAIR_AUDIO;
+        }
+
+        repaired
     }
 
     /// Extract calibrated squelch thresholds for a given frequency and squelch level (0..9).
@@ -677,5 +789,54 @@ mod tests {
         assert_eq!(cal.raw_rssi_to_dbm(144_000_000, 110), -113);
         cal.rssi_vhf = [50, 100, 100, 200];
         assert_eq!(cal.raw_rssi_to_dbm(144_000_000, 150), -78);
+    }
+
+    #[test]
+    fn test_sanitize_repairs_corrupted_uhf_sql_and_erased_fields() {
+        // 1. Real-world QK1825100500011.dat corruption: 0x000..0x00B clobbered with battery ADC words
+        let mut raw = [0xFFu8; 512];
+        let mut cal = *CalibrationBlock::from_bytes(&raw);
+        cal.squelch_uhf.open_rssi[..12]
+            .copy_from_slice(&[0xFA, 0x08, 0xFC, 0x08, 0x4C, 0x08, 0xA0, 0x08, 0xFA, 0x08, 0x28, 0x0A]);
+        cal.squelch_uhf.close_rssi[..10]
+            .copy_from_slice(&[0x05, 0x50, 0x52, 0x54, 0x56, 0x58, 0x5A, 0x5C, 0x5F, 0x62]);
+        cal.squelch_vhf.open_rssi[..10]
+            .copy_from_slice(&[0x32, 0x58, 0x5B, 0x5E, 0x60, 0x63, 0x65, 0x67, 0x69, 0x6B]);
+        cal.squelch_vhf.close_rssi[..10]
+            .copy_from_slice(&[0x28, 0x55, 0x58, 0x5B, 0x5D, 0x60, 0x62, 0x64, 0x66, 0x68]);
+        cal.battery_curve = [1438, 2037, 2124, 2210, 2298, 2600];
+        cal.xtal_freq_low = -1; // erased 0xFFFF as seen on QK1026040008535.dat
+        cal.volume_gain = 55;
+        cal.dac_gain = 14;
+
+        let mask = cal.sanitize_in_place();
+        assert_ne!(mask & CALIB_REPAIR_UHF_SQL, 0);
+        assert_eq!(mask & CALIB_REPAIR_VHF_SQL, 0, "intact VHF squelch must not be modified");
+        assert_ne!(mask & CALIB_REPAIR_TX_POWER, 0, "erased 0xFF TX PA bias must be clamped");
+        assert_ne!(mask & CALIB_REPAIR_XTAL, 0, "erased -1 XTAL must reset to 0");
+        assert_eq!(cal.xtal_freq_low, 0);
+        // UHF squelch-open reconstructed cleanly from intact close_rssi + 3
+        let sq = cal.get_squelch_thresholds(433_500_000, 3);
+        assert_eq!(sq.close_rssi, 0x54);
+        assert_eq!(sq.open_rssi, 0x57);
+        // Safe PA bias ceiling protects 2026 higher-gain PA stages
+        assert!(cal.get_tx_power_bias(433_500_000, 2) <= SAFE_TX_PA_BIAS_MAX);
+
+        // 2. Completely blank 0xFF calibration block repairs all subsystems safely
+        raw.fill(0xFF);
+        let blank = CalibrationBlock::from_bytes_mut(&mut raw);
+        let blank_mask = blank.sanitize_in_place();
+        assert_eq!(
+            blank_mask,
+            CALIB_REPAIR_UHF_SQL
+                | CALIB_REPAIR_VHF_SQL
+                | CALIB_REPAIR_TX_POWER
+                | CALIB_REPAIR_BATTERY
+                | CALIB_REPAIR_XTAL
+                | CALIB_REPAIR_AUDIO
+        );
+        assert_eq!(blank.battery_curve[3], 2210);
+        assert_eq!(blank.volume_gain, 55);
+        assert_eq!(blank.dac_gain, 14);
     }
 }
