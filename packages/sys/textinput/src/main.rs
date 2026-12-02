@@ -8,6 +8,9 @@
 
 mod shared;
 
+use kern_sdk::textinput::{
+    FLAG_DIGITS_ONLY, FLAG_SINGLE_LINE, FLAG_UPPER, REQ_PATH, RES_PATH,
+};
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
     KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
@@ -15,6 +18,7 @@ use kern_sdk::{
 use shared::*;
 
 static mut STATE: TextState = TextState::new();
+static mut IO_SCRATCH: [u8; 192] = [0; 192];
 
 fn key_to_digit(k: u8) -> Option<u8> {
     match k {
@@ -108,6 +112,27 @@ fn apply_case(st: &TextState, ch: u8, pos: usize) -> u8 {
     if want_upper { ch - 32 } else { ch }
 }
 
+fn finish_session(api: &KrxApiTable, st: &mut TextState, confirmed: bool) -> u32 {
+    commit_tap(st);
+    let io = unsafe { &mut *core::ptr::addr_of_mut!(IO_SCRATCH) };
+    set_byte(io, 0, st.req_tag);
+    set_byte(io, 1, u8::from(confirmed));
+    let n = if confirmed { st.len as usize } else { 0 };
+    set_byte(io, 2, n as u8);
+    if n > 0 {
+        let _ = copy_bytes(io, 3, subslice(&st.buf, 0, n));
+    }
+    let _ = api.write_file(RES_PATH, subslice(io, 0, 3 + n));
+    if st.ret_len > 0 {
+        let _ = api.launch_pkg_arg(subslice(&st.ret_path, 0, st.ret_len as usize), 0);
+        return 1;
+    }
+    if confirmed {
+        api.show_toast(b"Saved Text", 900);
+    }
+    0
+}
+
 fn handle_digit(api: &KrxApiTable, st: &mut TextState, d: u8) {
     let chars = key_chars(d, st.mode);
     if chars.is_empty() {
@@ -115,8 +140,15 @@ fn handle_digit(api: &KrxApiTable, st: &mut TextState, d: u8) {
     }
     let tk = d + 1;
     if st.tap_key == tk && st.cursor > 0 && chars.len() > 1 {
-        let next = st.tap_idx + 1;
-        st.tap_idx = if (next as usize) >= chars.len() { 0 } else { next };
+        let mut next = st.tap_idx + 1;
+        if (next as usize) >= chars.len() {
+            next = 0;
+        }
+        // Skip newline in single-line fields
+        if st.multiline == 0 && byte_at(chars, next as usize) == b'\n' {
+            next = if ((next + 1) as usize) >= chars.len() { 0 } else { next + 1 };
+        }
+        st.tap_idx = next;
         let pos = (st.cursor as usize) - 1;
         let ch = apply_case(st, byte_at(chars, st.tap_idx as usize), pos);
         set_byte(&mut st.buf, pos, ch);
@@ -185,6 +217,9 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
             1
         }
         KRX_EV_KEY => {
+            if ev.payload == key::STATE_HELD && ev.key == key::EXIT {
+                return finish_session(api, st, false);
+            }
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
@@ -217,13 +252,17 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
             match k {
                 key::STAR => {
                     commit_tap(st);
-                    st.mode = if st.mode >= MODE_SYM { 0 } else { st.mode + 1 };
+                    if (st.req_flags & FLAG_DIGITS_ONLY) == 0 {
+                        st.mode = if st.mode >= MODE_SYM { 0 } else { st.mode + 1 };
+                    }
                     1
                 }
                 key::HASH => {
                     commit_tap(st);
-                    insert_char(st, b' ');
-                    st.sug_len = 0;
+                    if (st.req_flags & FLAG_DIGITS_ONLY) == 0 {
+                        insert_char(st, b' ');
+                        st.sug_len = 0;
+                    }
                     1
                 }
                 key::UP => {
@@ -262,15 +301,10 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
                         let _ = call_paged(api, PAGE_DICT, st, 0);
                         1
                     } else {
-                        0 // Exit cleanly when empty / canceled
+                        finish_session(api, st, false)
                     }
                 }
-                key::MENU => {
-                    commit_tap(st);
-                    let _ = api.write_file(b"/user/ti.res", subslice(&st.buf, 0, st.len as usize));
-                    api.show_toast(b"Saved Text", 900);
-                    0 // Confirm & return to caller
-                }
+                key::MENU => finish_session(api, st, true),
                 _ => 0,
             }
         }
@@ -293,16 +327,42 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             st.sel_anchor = 0xFF;
             st.multiline = 1;
             set_title(api, b"Text Input");
-            // Load optional request from /user/ti.req: [max_len, flags, initial...]
-            let mut req = [0u8; 64];
-            let nr = api.read_file(b"/user/ti.req", &mut req);
-            if nr >= 2 {
-                let ml = byte_at(&req, 0).clamp(1, MAX_TEXT as u8);
-                st.max_len = ml;
-                let init_n = (nr - 2).min(ml as usize);
-                let _ = copy_bytes(&mut st.buf, 0, subslice(&req, 2, 2 + init_n));
-                st.len = init_n as u8;
-                st.cursor = init_n as u8;
+            // Load structured request from /user/ti.req:
+            // [tag, max_len, flags, title_len, ret_len, init_len, title..., ret..., init...]
+            let io = unsafe { &mut *core::ptr::addr_of_mut!(IO_SCRATCH) };
+            let nr = api.read_file(REQ_PATH, io);
+            if nr >= 6 {
+                let _ = api.remove_file(REQ_PATH);
+                st.req_tag = byte_at(io, 0);
+                st.max_len = byte_at(io, 1).clamp(1, MAX_TEXT as u8);
+                st.req_flags = byte_at(io, 2);
+                if (st.req_flags & FLAG_DIGITS_ONLY) != 0 {
+                    st.mode = MODE_DIGITS;
+                } else if (st.req_flags & FLAG_UPPER) != 0 {
+                    st.mode = MODE_UPPER;
+                }
+                if (st.req_flags & FLAG_SINGLE_LINE) != 0 {
+                    st.multiline = 0;
+                }
+                let t_len = (byte_at(io, 3) as usize).min(16);
+                let r_len = (byte_at(io, 4) as usize).min(32);
+                let i_len = (byte_at(io, 5) as usize).min(st.max_len as usize);
+                let mut pos = 6usize;
+                if pos + t_len <= nr && t_len > 0 {
+                    let _ = copy_bytes(&mut st.title, 0, subslice(io, pos, pos + t_len));
+                    set_title(api, subslice(&st.title, 0, t_len));
+                }
+                pos += t_len;
+                if pos + r_len <= nr && r_len > 0 {
+                    let _ = copy_bytes(&mut st.ret_path, 0, subslice(io, pos, pos + r_len));
+                    st.ret_len = r_len as u8;
+                }
+                pos += r_len;
+                if pos + i_len <= nr && i_len > 0 {
+                    let _ = copy_bytes(&mut st.buf, 0, subslice(io, pos, pos + i_len));
+                    st.len = i_len as u8;
+                    st.cursor = i_len as u8;
+                }
             }
             1
         }

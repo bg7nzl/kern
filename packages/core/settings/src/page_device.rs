@@ -4,21 +4,52 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, TEXT_FLAG_DIGITS_ONLY, krx_entry, prop};
+use kern_sdk::textinput::{FLAG_DIGITS_ONLY, FLAG_SINGLE_LINE, HOOK_POINT, launch_at_path};
+use kern_sdk::{KrxApiTable, hook_id, krx_entry, nth_packed_slice};
 use shared::*;
+
+const TI_TITLES: &[u8] = b"Owner\0Tag\0Radio ID\0Model\0";
+const TI_FIELDS: [u8; 4] = [5, 6, 7, 4];
+const TI_MAXLEN: [u8; 4] = [12, 8, 8, 12];
 
 #[inline(never)]
 fn dev_prompt(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
-    match tag {
-        MODAL_TEXT_OWNER => api.prompt_text(tag, b"Owner", cstr_slice(&st.str_fields[5]), 12),
-        MODAL_TEXT_TAG => api.prompt_text(tag, b"Tag", cstr_slice(&st.str_fields[6]), 8),
-        MODAL_TEXT_RADIO_ID => {
-            api.prompt_text_flags(tag, b"Radio ID", cstr_slice(&st.str_fields[7]), 8, TEXT_FLAG_DIGITS_ONLY)
-        }
-        _ => api.prompt_text(MODAL_TEXT_MODEL, b"Model", cstr_slice(&st.str_fields[4]), 12),
+    // Ensure session hook cache is populated (0 flash I/O if already scanned)
+    if st.hooks_scanned == 0 {
+        let _ = call_page(api, PAGE_HOOKS, st, CMD_PKG_SCAN, 0);
     }
-    if (api.prop_get(prop::MODAL_STATE) & 1) == 0 {
-        api.show_toast(b"TextInput Off", 1200);
+    let want = hook_id(HOOK_POINT);
+    let mut found: usize = usize::MAX;
+    let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
+    let mut i = 0usize;
+    while i < all {
+        if unsafe { st.hooks.get_unchecked(i) }.hook_id == want {
+            found = i;
+            break;
+        }
+        i += 1;
+    }
+    let launched = if found != usize::MAX {
+        let idx = tag.saturating_sub(MODAL_TEXT_OWNER).min(3);
+        let fld = unsafe { *TI_FIELDS.get_unchecked(idx as usize) } as usize;
+        let max_len = unsafe { *TI_MAXLEN.get_unchecked(idx as usize) };
+        let flags = FLAG_SINGLE_LINE | u8::from(idx == 2) * FLAG_DIGITS_ONLY;
+        launch_at_path(
+            api,
+            unsafe { st.hooks.get_unchecked(found) }.path_bytes(),
+            &mut st.sheet_buf,
+            tag,
+            nth_packed_slice(TI_TITLES, idx),
+            cstr_slice(unsafe { st.str_fields.get_unchecked(fld) }),
+            max_len,
+            flags,
+            b"/apps/settings.krx",
+        )
+    } else {
+        false
+    };
+    if !launched {
+        api.show_toast(b"Install TextInput", 1200);
     }
 }
 
@@ -38,22 +69,10 @@ fn dev_apply(api: &KrxApiTable, st: &mut SharedState, is_model_pick: bool, arg: 
         st.dev_model_idx = m;
         copy_trimmed(&mut st.str_fields[4], if m == 0 { b"UV-K1" } else { b"UV-K5 V3" });
     } else {
-        let txt = unsafe { &mut *(st.fmt_buf.as_mut_ptr() as *mut [u8; 16]) };
-        let n = api.get_modal_text(txt);
+        let n = (st.modal_res as usize).min(16);
+        let txt = unsafe { &*(st.fmt_buf.as_ptr() as *const [u8; 16]) };
         let s = subslice(txt, 0, n);
         match arg {
-            MODAL_TEXT_OWNER => {
-                let f = subslice_mut(cfg, 8, 20);
-                fill_bytes(f, b' ');
-                let _ = copy_bytes(f, 0, s);
-                copy_trimmed(&mut st.str_fields[5], f);
-            }
-            MODAL_TEXT_TAG => {
-                let f = subslice_mut(cfg, 20, 28);
-                fill_bytes(f, b' ');
-                let _ = copy_bytes(f, 0, s);
-                copy_trimmed(&mut st.str_fields[6], f);
-            }
             MODAL_TEXT_RADIO_ID => {
                 let mut val = 0u32;
                 let mut i = 0usize;
@@ -69,12 +88,19 @@ fn dev_apply(api: &KrxApiTable, st: &mut SharedState, is_model_pick: bool, arg: 
                 let _ = format_u32_into(api, val, &mut st.str_fields[7]);
             }
             _ => {
-                set_byte(cfg, 1, 2);
-                st.dev_model_idx = 2;
-                let f = subslice_mut(cfg, 28, 40);
+                let (off, end, fld) = match arg {
+                    MODAL_TEXT_OWNER => (8usize, 20usize, 5usize),
+                    MODAL_TEXT_TAG => (20, 28, 6),
+                    _ => {
+                        set_byte(cfg, 1, 2);
+                        st.dev_model_idx = 2;
+                        (28, 40, 4)
+                    }
+                };
+                let f = subslice_mut(cfg, off, end);
                 fill_bytes(f, b' ');
                 let _ = copy_bytes(f, 0, s);
-                copy_trimmed(&mut st.str_fields[4], f);
+                copy_trimmed(unsafe { st.str_fields.get_unchecked_mut(fld) }, f);
             }
         }
     }
@@ -113,28 +139,22 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         CMD_DEV_BATT_TWEAK_SAVE => {
             let ret = st.arg0 as u32;
-            let mut cfg = [0u8; 20];
-            if api.read_file(b"/pref/battery.cfg", &mut cfg) >= 20 {
-                let mv = clamp_i16(st.batt_tweak_mv, -500, 500).to_le_bytes();
-                let warn = st.batt_warn_mv.to_le_bytes();
-                let shut = st.batt_shut_mv.to_le_bytes();
-                set_byte(&mut cfg, 6, mv[0]);
-                set_byte(&mut cfg, 7, mv[1]);
-                set_byte(&mut cfg, 8, warn[0]);
-                set_byte(&mut cfg, 9, warn[1]);
-                set_byte(&mut cfg, 10, shut[0]);
-                set_byte(&mut cfg, 11, shut[1]);
-                save_cfg_crc(api, b"/pref/battery.cfg", &mut cfg, 20);
+            let cfg = unsafe { &mut *(st.sheet_buf.as_mut_ptr() as *mut [u8; 20]) };
+            if api.read_file(b"/pref/battery.cfg", cfg) >= 20 {
+                let _ = copy_bytes(cfg, 6, &clamp_i16(st.batt_tweak_mv, -500, 500).to_le_bytes());
+                let _ = copy_bytes(cfg, 8, &st.batt_warn_mv.to_le_bytes());
+                let _ = copy_bytes(cfg, 10, &st.batt_shut_mv.to_le_bytes());
+                save_cfg_crc(api, b"/pref/battery.cfg", cfg, 20);
             }
             ret
         }
         CMD_DEV_VOICE_PROMPT_TOGGLE => {
             let next = u8::from(st.voice_prompt == 0);
             st.voice_prompt = next;
-            let mut cfg = [0u8; 80];
-            if api.read_file(b"/pref/audio.cfg", &mut cfg) >= 80 {
-                set_byte(&mut cfg, 5, next);
-                save_cfg_crc(api, b"/pref/audio.cfg", &mut cfg, 80);
+            let cfg = unsafe { &mut *(st.sheet_buf.as_mut_ptr() as *mut [u8; 80]) };
+            if api.read_file(b"/pref/audio.cfg", cfg) >= 80 {
+                set_byte(cfg, 5, next);
+                save_cfg_crc(api, b"/pref/audio.cfg", cfg, 80);
             }
             0
         }

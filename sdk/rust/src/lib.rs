@@ -6,6 +6,7 @@
 #![no_std]
 
 pub mod hooks;
+pub mod textinput;
 pub mod util;
 pub use abi::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_DARK_GRAY, COLOR_FILL, COLOR_INVERT,

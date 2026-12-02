@@ -27,6 +27,10 @@ pub struct TextState {
     pub multiline: u8,
     pub preset_open: u8,
     pub preset_sel: u8,
+    pub req_tag: u8,
+    pub req_flags: u8,
+    pub ret_len: u8,
+    pub scroll_row: u8,
     // Active multi-tap state
     pub tap_key: u8,     // 0 = idle, 1..=10 = digit key 0..9 + 1
     pub tap_idx: u8,
@@ -37,6 +41,7 @@ pub struct TextState {
     pub sug_len: u8,
     pub sug_buf: [u8; 16],
     pub title: [u8; 16],
+    pub ret_path: [u8; 32],
 }
 
 impl TextState {
@@ -51,6 +56,10 @@ impl TextState {
             multiline: 1,
             preset_open: 0,
             preset_sel: 0,
+            req_tag: 0,
+            req_flags: 0,
+            ret_len: 0,
+            scroll_row: 0,
             tap_key: 0,
             tap_idx: 0,
             tap_ms: 0,
@@ -59,6 +68,7 @@ impl TextState {
             sug_len: 0,
             sug_buf: [0; 16],
             title: [0; 16],
+            ret_path: [0; 32],
         }
     }
 }

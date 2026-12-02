@@ -31,8 +31,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     fill_bytes(&mut st.str_fields[3], 0);
     let _ = copy_bytes(&mut st.str_fields[3], 0, b"English");
 
-    let mut cfg_slot = core::mem::MaybeUninit::<[u8; 80]>::uninit();
-    let cfg = unsafe { cfg_slot.assume_init_mut() };
+    let cfg = unsafe { &mut *(st.sheet_buf.as_mut_ptr() as *mut [u8; 80]) };
     if api.read_file(b"/pref/system.cfg", cfg) >= 80 {
         st.dev_model_idx = byte_at(cfg, 1);
         let radio_id = u32::from_le_bytes([
@@ -111,6 +110,17 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     if st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU {
         return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);
+    }
+    if let Some((tag, confirmed, n)) = kern_sdk::textinput::take_result_with_scratch(
+        api,
+        &mut st.sheet_buf,
+        &mut st.fmt_buf,
+    ) && confirmed
+    {
+        st.arg0 = tag;
+        st.modal_res = n as u8;
+        let _ = call_page(api, PAGE_DEVICE, st, CMD_DEV_TEXT_APPLY, tag);
+        api.show_toast(b"Saved", 900);
     }
     0
 }

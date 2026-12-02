@@ -72,18 +72,48 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         (0xFF, 0xFF)
     };
 
+    // Compute cursor visual row + total rows so multiline text scrolls smoothly
+    let mut cur_row = 0i16;
+    let mut tot_rows = 1i16;
+    {
+        let mut c = 0i16;
+        let mut r = 0i16;
+        let mut idx = 0u8;
+        while idx <= st.len {
+            if idx == st.cursor {
+                cur_row = r;
+            }
+            if idx < st.len {
+                if byte_at(&st.buf, idx as usize) == b'\n' {
+                    c = 0;
+                    r += 1;
+                } else {
+                    c += 1;
+                    if c >= 20 {
+                        c = 0;
+                        r += 1;
+                    }
+                }
+            }
+            idx += 1;
+        }
+        tot_rows = (r + 1).max(1);
+    }
+    let scroll_row = if cur_row >= 3 { cur_row - 2 } else { 0 };
+
     let mut col = 0i16;
     let mut row = 0i16;
     let mut i = 0u8;
     while i <= st.len {
         let is_cur = i == st.cursor;
+        let vrow = row - scroll_row;
         let x = 5 + col * 6;
-        let y = 12 + row * 10;
+        let y = 12 + vrow * 10;
 
         if i < st.len {
             let ch = byte_at(&st.buf, i as usize);
             if ch == b'\n' {
-                if is_cur && row < 3 && (st.blink_ticks & 4) == 0 {
+                if is_cur && vrow >= 0 && vrow < 3 && (st.blink_ticks & 4) == 0 {
                     api.fill_rect(x, y, 2, 8, COLOR_FILL);
                 }
                 col = 0;
@@ -91,7 +121,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 i += 1;
                 continue;
             }
-            if row < 3 {
+            if vrow >= 0 && vrow < 3 {
                 let in_sel = sel_lo != 0xFF && i >= sel_lo && i < sel_hi;
                 if in_sel {
                     api.fill_rect(x, y, 6, 9, COLOR_FILL);
@@ -114,10 +144,13 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 col = 0;
                 row += 1;
             }
-        } else if is_cur && row < 3 && (st.blink_ticks & 4) == 0 {
+        } else if is_cur && vrow >= 0 && vrow < 3 && (st.blink_ticks & 4) == 0 {
             api.fill_rect(x, y, 2, 8, COLOR_FILL);
         }
         i += 1;
+    }
+    if tot_rows > 3 {
+        api.draw_scrollbar(123, 11, 29, scroll_row as u16, tot_rows as u16, 3);
     }
 
     // 2. Live Suggestion Strip OR Active Multi-Tap Strip (y = 43..52)
