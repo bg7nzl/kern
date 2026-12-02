@@ -1,84 +1,104 @@
-//! P1 v2 Block 1 (`PAGE_GRAPH`): Auto-Scaled Live Voltage / Current Sparkline Plot.
+//! P1 v2 Block 1 (`PAGE_GRAPH`): Full-Screen Zoomable Voltage / Current / Power Chart.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry, nth_packed_slice,
 };
 use shared::*;
+
+#[inline(always)]
+fn sample_metric(api: &KrxApiTable, st: &PowerState, idx: usize) -> u16 {
+    let v = unsafe { *st.v_ring.get_unchecked(idx) };
+    let i = unsafe { *st.i_ring.get_unchecked(idx) };
+    match st.graph_metric {
+        1 => i,
+        2 => udiv32(api, (v as u32).saturating_mul(i as u32), 1000) as u16,
+        _ => v,
+    }
+}
 
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut PowerState) };
-    let is_curr = st.graph_mode != 0;
 
-    // Header: mode + live value + hint
-    let hdr = if is_curr { b"Current (mA)" as &[u8] } else { b"Voltage (mV)" };
-    api.draw_text(3, 14, hdr, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    let cur_v = if is_curr { st.i_ma } else { st.v_mv };
-    let mut n = push_u16_dec(&mut st.fmt_buf, 0, cur_v, 1);
-    n = copy_bytes(&mut st.fmt_buf, n, if is_curr { b"mA [M]" } else { b"mV [M]" });
-    api.draw_text(125, 14, subslice(&st.fmt_buf, 0, n), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    // Top metric + live value + timebase
+    let mname = nth_packed_slice(b"Voltage\0Current\0Power\0", st.graph_metric.min(2));
+    let unit = nth_packed_slice(b"mV\0mA\0mW\0", st.graph_metric.min(2));
+    let cur = match st.graph_metric {
+        1 => st.i_ma,
+        2 => udiv32(api, (st.v_mv as u32).saturating_mul(st.i_ma as u32), 1000) as u16,
+        _ => st.v_mv,
+    };
+    let mut n = copy_bytes(&mut st.fmt_buf, 0, mname);
+    n = copy_bytes(&mut st.fmt_buf, n, b" ");
+    n = push_u16_dec(&mut st.fmt_buf, n, cur, 1);
+    n = copy_bytes(&mut st.fmt_buf, n, unit);
+    api.draw_text(4, 15, subslice(&st.fmt_buf, 0, n), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
-    // Plot frame: x=24..125 (101 px), y=17..50 (33 px)
+    let span_lbl = nth_packed_slice(b"16s\032s\064s\0", st.graph_span.min(2));
+    api.draw_text(124, 15, span_lbl, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+
+    // Full-width crisp chart frame: x=24..124 (100 px), y=18..51 (33 px)
     const PX: i16 = 24;
-    const PY: i16 = 17;
-    const PW: u8 = 101;
+    const PY: i16 = 18;
+    const PW: u8 = 100;
     const PH: u8 = 33;
     api.draw_rect(PX, PY, PW, PH, COLOR_FILL);
 
-    let len = (st.ring_len as usize).min(RING_CAP);
+    // Dotted horizontal midline
+    let mut gx = PX + 2;
+    while gx < PX + PW as i16 - 2 {
+        api.fill_rect(gx, PY + (PH as i16 >> 1), 1, 1, COLOR_FILL);
+        gx += 4;
+    }
+
+    let win = match st.graph_span {
+        0 => 16usize,
+        1 => 32usize,
+        _ => RING_CAP,
+    };
+    let len = (st.ring_len as usize).min(win);
     if len == 0 {
         return 0;
     }
 
-    // Compute auto-scaled min/max across ring
     let mut lo = 0xFFFFu16;
     let mut hi = 0u16;
+    let mut sum = 0u32;
     let mut i = 0usize;
     while i < len {
         let idx = (st.ring_head as usize + RING_CAP - len + i) & (RING_CAP - 1);
-        let v = if is_curr {
-            unsafe { *st.i_ring.get_unchecked(idx) }
-        } else {
-            unsafe { *st.v_ring.get_unchecked(idx) }
-        };
-        if v < lo {
-            lo = v;
-        }
-        if v > hi {
-            hi = v;
-        }
+        let v = sample_metric(api, st, idx);
+        if v < lo { lo = v; }
+        if v > hi { hi = v; }
+        sum = sum.saturating_add(v as u32);
         i += 1;
     }
-    if hi <= lo + 10 {
-        hi = lo.saturating_add(20);
-    }
-    let span = (hi - lo) as u32;
+    let avg = udiv32(api, sum, len as u32) as u16;
+    let plot_hi = if hi <= lo + 8 { lo.saturating_add(16) } else { hi };
+    let span = (plot_hi - lo) as u32;
 
-    // Y-axis min/max labels
-    let n_hi = push_u16_dec(&mut st.fmt_buf, 0, hi, 1);
+    // Y-axis bounds
+    let n_hi = push_u16_dec(&mut st.fmt_buf, 0, plot_hi, 1);
     api.draw_text(22, PY + 5, subslice(&st.fmt_buf, 0, n_hi), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
     let n_lo = push_u16_dec(&mut st.fmt_buf, 0, lo, 1);
     api.draw_text(22, PY + PH as i16 - 1, subslice(&st.fmt_buf, 0, n_lo), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-    // Draw polyline sparkline
+    // Draw polyline
     let mut prev_x = 0i16;
     let mut prev_y = 0i16;
+    let denom = (win - 1).max(1) as u32;
     let mut j = 0usize;
     while j < len {
         let idx = (st.ring_head as usize + RING_CAP - len + j) & (RING_CAP - 1);
-        let v = if is_curr {
-            unsafe { *st.i_ring.get_unchecked(idx) }
-        } else {
-            unsafe { *st.v_ring.get_unchecked(idx) }
-        };
-        let x = PX + 2 + udiv32(api, (j as u32) * 96, (RING_CAP - 1) as u32) as i16;
-        let rel = (v.saturating_sub(lo)) as u32;
+        let v = sample_metric(api, st, idx);
+        let x = PX + 2 + udiv32(api, (j as u32) * 95, denom) as i16;
+        let rel = v.saturating_sub(lo) as u32;
         let dy = udiv32(api, rel.saturating_mul(28), span).min(28) as i16;
         let y = (PY + PH as i16 - 3) - dy;
         if j > 0 {
@@ -88,6 +108,14 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         prev_y = y;
         j += 1;
     }
+
+    // Bottom stats strip: Avg & Span + clean hint
+    let mut b = copy_bytes(&mut st.fmt_buf, 0, b"Avg ");
+    b = push_u16_dec(&mut st.fmt_buf, b, avg, 1);
+    b = copy_bytes(&mut st.fmt_buf, b, b"  d ");
+    b = push_u16_dec(&mut st.fmt_buf, b, hi.saturating_sub(lo), 1);
+    api.draw_text(4, 61, subslice(&st.fmt_buf, 0, b), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    api.draw_text(124, 61, b"[M] Metric", FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
     0
 }
 

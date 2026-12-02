@@ -1,4 +1,4 @@
-name = "Power Lab"
+name = "Battery"
 output = "power.mod"
 author = "KERN-SYS"
 type = "module"
@@ -20,11 +20,13 @@ blocks = [
     "page_live.rs",
     "page_graph.rs",
     "page_lab.rs",
+    "page_stats.rs",
+    "page_calib.rs",
 ]
 
 [[action]]
 hook = "settings.battery"
-label = "Power Lab"
+label = "Diagnostics"
 
 icon_8 = """
 ..####..

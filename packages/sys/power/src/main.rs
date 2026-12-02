@@ -1,6 +1,7 @@
-//! `power.mod` — Battery & Power Lab Resident Root (`P1 v2`).
+//! `power.mod` — Battery Diagnostics & Automatic Calibration (`P1 v2`).
 //!
-//! Dynamically hooks into `Settings -> Battery` via `hook = "settings.battery"`.
+//! Native Kern OS UX: Live Hero Dashboard + scrollable menu -> dedicated full-screen
+//! subviews (Live Graph, Cell Load-Sag Test, Auto Calibrate, Deep Stats). Zero clunky tabs.
 #![no_std]
 #![no_main]
 
@@ -8,11 +9,20 @@ mod shared;
 
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
+    KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, nth_packed_slice, prop,
 };
 use shared::*;
 
 static mut STATE: PowerState = PowerState::new();
+
+#[inline(never)]
+fn update_title(api: &KrxApiTable, view: u8) {
+    let t = nth_packed_slice(
+        b"Battery\0Live Graph\0Cell Test\0Auto Calibrate\0Deep Stats\0",
+        view.min(4),
+    );
+    set_title(api, t);
+}
 
 #[inline(never)]
 fn sample_now(api: &KrxApiTable, st: &mut PowerState) {
@@ -22,11 +32,19 @@ fn sample_now(api: &KrxApiTable, st: &mut PowerState) {
     let adc = api.prop_get32(prop::BATT_ADC) as u16;
     let temp = api.prop_get32(prop::MCU_TEMP) as i16;
 
+    // Instantaneous ripple (short-window delta)
+    if st.v_mv > 0 {
+        let diff = if v >= st.v_mv { v - st.v_mv } else { st.v_mv - v };
+        st.v_ripple_mv = ((st.v_ripple_mv as u32 * 3 + diff as u32) >> 2) as u16;
+    }
+
     st.v_mv = v;
     st.i_ma = i_ma;
     st.pct = pct;
     st.adc_raw = adc;
     st.temp_dc = temp;
+    st.mah_uamp_s = st.mah_uamp_s.saturating_add(i_ma as u32);
+
     if v > 0 {
         if v < st.v_min {
             st.v_min = v;
@@ -46,13 +64,12 @@ fn sample_now(api: &KrxApiTable, st: &mut PowerState) {
         st.ring_len += 1;
     }
 
-    // Live dV/dt in mV/min over the available sample window (500 ms per sample = 120 samples/min)
+    // Live dV/dt in mV/min (500 ms per sample -> 120 samples/min)
     if st.ring_len >= 4 {
-        let span = (st.ring_len as usize).min(30); // up to 15 seconds window
+        let span = (st.ring_len as usize).min(30);
         let oldest_idx = (st.ring_head as usize + RING_CAP - span) & (RING_CAP - 1);
         let v_old = unsafe { *st.v_ring.get_unchecked(oldest_idx) } as i32;
         let dv = (v as i32) - v_old;
-        // scale dv * 120 / span using hardware divider
         let abs_dv = if dv < 0 { (-dv) as u32 } else { dv as u32 };
         let scaled = udiv32(api, abs_dv.saturating_mul(120), span as u32).min(9999) as i16;
         st.dv_dt_mv_min = if dv < 0 { -scaled } else { scaled };
@@ -66,16 +83,50 @@ fn tick_sag_test(api: &KrxApiTable, st: &mut PowerState) {
     }
     st.sag_ticks = st.sag_ticks.saturating_add(1);
     if st.sag_ticks >= 4 {
-        // 2.0 s under controlled LED load: sample V1/I1 and restore torch
         let v1 = api.prop_get32(prop::BATT_MV) as u16;
         let i1 = api.prop_get32(prop::BATT_MA) as u16;
         let _ = api.prop_set(prop::FLASHLIGHT, st.sag_saved_torch);
+        st.sag_v1 = v1;
+        st.sag_i1 = i1;
         st.sag_active = 0;
         let dv = st.sag_v0.saturating_sub(v1) as u32;
         let di = i1.saturating_sub(st.sag_i0).max(10) as u32;
-        // R_int (mOhm) = dV (mV) * 1000 / dI (mA)
         st.sag_r_mohm = udiv32(api, dv.saturating_mul(1000), di).min(9999) as u16;
-        api.show_toast(b"Load Test Done", 1100);
+        api.show_toast(b"Cell Test Done", 1000);
+    }
+}
+
+#[inline(never)]
+fn step_nav(st: &mut PowerState, dir: i8) {
+    match st.view {
+        VIEW_HOME => {
+            st.home_sel = if dir < 0 {
+                if st.home_sel == 0 { HOME_ITEMS - 1 } else { st.home_sel - 1 }
+            } else if st.home_sel + 1 >= HOME_ITEMS {
+                0
+            } else {
+                st.home_sel + 1
+            };
+            if st.home_sel < st.home_top {
+                st.home_top = st.home_sel;
+            } else if st.home_sel >= st.home_top + 3 {
+                st.home_top = st.home_sel - 2;
+            }
+        }
+        VIEW_GRAPH => {
+            st.graph_span = if dir < 0 {
+                if st.graph_span == 0 { 2 } else { st.graph_span - 1 }
+            } else if st.graph_span >= 2 {
+                0
+            } else {
+                st.graph_span + 1
+            };
+        }
+        VIEW_CALIB => {
+            let next = (st.cal_ref_mv as i32) + (dir as i32) * 10;
+            st.cal_ref_mv = next.clamp(6000, 8600) as u16;
+        }
+        _ => {}
     }
 }
 
@@ -95,49 +146,72 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
             0
         }
         KRX_EV_ENCODER => {
-            let dir = if (ev.payload as i32) < 0 { -1i8 } else { 1i8 };
-            if st.tab == TAB_LAB {
-                st.lab_sel = ((st.lab_sel as i8 + dir + 3) % 3) as u8;
-            } else {
-                st.tab = ((st.tab as i8 + dir + 3) % 3) as u8;
-            }
+            step_nav(st, if (ev.payload as i32) < 0 { -1 } else { 1 });
             1
         }
         KRX_EV_KEY => {
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
+            let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
             match ev.key {
-                key::EXIT => 0,
+                key::EXIT => {
+                    if st.view != VIEW_HOME {
+                        st.view = VIEW_HOME;
+                        update_title(api, VIEW_HOME);
+                        1
+                    } else {
+                        0
+                    }
+                }
+                key::UP => {
+                    let is_adj = st.view == VIEW_CALIB;
+                    step_nav(st, if is_adj ^ flip { 1 } else { -1 });
+                    1
+                }
+                key::DOWN => {
+                    let is_adj = st.view == VIEW_CALIB;
+                    step_nav(st, if is_adj ^ flip { -1 } else { 1 });
+                    1
+                }
+                key::KEY2 => {
+                    step_nav(st, if st.view == VIEW_CALIB { 1 } else { -1 });
+                    1
+                }
+                key::KEY8 => {
+                    step_nav(st, if st.view == VIEW_CALIB { -1 } else { 1 });
+                    1
+                }
                 key::KEY4 => {
-                    st.tab = if st.tab == 0 { 2 } else { st.tab - 1 };
+                    step_nav(st, -1);
                     1
                 }
                 key::KEY6 => {
-                    st.tab = if st.tab >= 2 { 0 } else { st.tab + 1 };
-                    1
-                }
-                key::UP | key::KEY2 => {
-                    if st.tab == TAB_LAB {
-                        st.lab_sel = if st.lab_sel == 0 { 2 } else { st.lab_sel - 1 };
-                    } else {
-                        st.tab = if st.tab == 0 { 2 } else { st.tab - 1 };
-                    }
-                    1
-                }
-                key::DOWN | key::KEY8 => {
-                    if st.tab == TAB_LAB {
-                        st.lab_sel = if st.lab_sel >= 2 { 0 } else { st.lab_sel + 1 };
-                    } else {
-                        st.tab = if st.tab >= 2 { 0 } else { st.tab + 1 };
-                    }
+                    step_nav(st, 1);
                     1
                 }
                 key::MENU | key::KEY5 => {
-                    if st.tab == TAB_GRAPH {
-                        st.graph_mode ^= 1;
-                    } else if st.tab == TAB_LAB {
-                        let _ = call_page(api, PAGE_LAB, st, 1);
+                    match st.view {
+                        VIEW_HOME => {
+                            st.view = st.home_sel + 1;
+                            if st.view == VIEW_CALIB && st.v_mv >= 6000 {
+                                st.cal_ref_mv = (st.v_mv / 10) * 10;
+                            }
+                            update_title(api, st.view);
+                        }
+                        VIEW_GRAPH => {
+                            st.graph_metric = if st.graph_metric >= 2 { 0 } else { st.graph_metric + 1 };
+                        }
+                        VIEW_TEST => {
+                            let _ = call_page(api, PAGE_LAB, st, 1);
+                        }
+                        VIEW_CALIB => {
+                            let _ = call_page(api, PAGE_CALIB, st, 1);
+                        }
+                        VIEW_STATS => {
+                            let _ = call_page(api, PAGE_LAB, st, 3);
+                        }
+                        _ => {}
                     }
                     1
                 }
@@ -158,13 +232,10 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                     core::mem::size_of::<PowerState>(),
                 )
             };
-            let mut i = 0usize;
-            while i < raw.len() {
-                set_byte(raw, i, 0);
-                i += 1;
-            }
+            kern_sdk::util::fill_bytes(raw, 0);
             st.v_min = 0xFFFF;
-            set_title(api, b"Power Lab");
+            st.cal_ref_mv = 7800;
+            update_title(api, VIEW_HOME);
             sample_now(api, st);
             1
         }
@@ -177,13 +248,14 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         }
         KRX_OP_RENDER => {
             api.clear();
-            let pg = match st.tab {
-                TAB_GRAPH => PAGE_GRAPH,
-                TAB_LAB => PAGE_LAB,
-                _ => PAGE_LIVE,
+            let (pg, cmd) = match st.view {
+                VIEW_HOME => (PAGE_LIVE, 0),
+                VIEW_GRAPH => (PAGE_GRAPH, 0),
+                VIEW_TEST => (PAGE_LAB, 0),
+                VIEW_CALIB => (PAGE_CALIB, 0),
+                _ => (PAGE_STATS, 0),
             };
-            let _ = call_page(api, pg, st, 0);
-            draw_tab_bar(api, st.tab);
+            let _ = call_page(api, pg, st, cmd);
             1
         }
         KRX_OP_EXIT => {

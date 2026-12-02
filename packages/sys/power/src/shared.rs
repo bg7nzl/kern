@@ -1,22 +1,25 @@
-//! Shared State & Helpers for `power.mod` (Battery & Power Lab) — powered by `kern_sdk::util`.
+//! Shared State & Helpers for `power.mod` (Battery Diagnostics & Calibration).
 #![allow(dead_code)]
 
-use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable,
-};
+use kern_sdk::{ALIGN_LEFT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable};
 pub use kern_sdk::util::{
     byte_at, call_paged, copy_bytes, push_fixed2, push_signed_fixed1, push_u16_dec, set_byte,
     set_status_title as set_title, subslice, udiv32,
 };
 
-pub const PAGE_LIVE: u8 = 0;
-pub const PAGE_GRAPH: u8 = 1;
-pub const PAGE_LAB: u8 = 2;
+pub const PAGE_LIVE: u8 = 0;  // Home dashboard
+pub const PAGE_GRAPH: u8 = 1; // Full-screen zoomable Voltage/Current/Power graph
+pub const PAGE_LAB: u8 = 2;   // Cell Load-Sag Test & Auto-Calibration subviews
+pub const PAGE_STATS: u8 = 3; // Deep Power Diagnostics subview
+pub const PAGE_CALIB: u8 = 4; // Automatic Calibration subview
 
-pub const TAB_LIVE: u8 = 0;
-pub const TAB_GRAPH: u8 = 1;
-pub const TAB_LAB: u8 = 2;
+pub const VIEW_HOME: u8 = 0;
+pub const VIEW_GRAPH: u8 = 1;
+pub const VIEW_TEST: u8 = 2;
+pub const VIEW_CALIB: u8 = 3;
+pub const VIEW_STATS: u8 = 4;
 
+pub const HOME_ITEMS: u8 = 4;
 pub const RING_CAP: usize = 64;
 
 /// 16-byte power-of-two snapshot record appended to `/user/battery.hst`.
@@ -39,29 +42,39 @@ const _: () = assert!(core::mem::size_of::<PowerLogRecord>() == 16);
 pub struct PowerState {
     pub uptime_s: u32,
     pub sample_ms: u32,
+    pub mah_uamp_s: u32, // accumulated mA * half-sec for session mAh estimate
     pub v_mv: u16,
     pub v_min: u16,
     pub v_max: u16,
+    pub v_ripple_mv: u16,
     pub adc_raw: u16,
     pub i_ma: u16,
     pub temp_dc: i16,
     pub dv_dt_mv_min: i16,
+    // Load-sag internal resistance test
     pub sag_v0: u16,
     pub sag_i0: u16,
+    pub sag_v1: u16,
+    pub sag_i1: u16,
     pub sag_r_mohm: u16,
+    // Automatic calibration reference voltage (mV)
+    pub cal_ref_mv: u16,
+    pub cal_tweak_mv: i16,
     pub sag_ticks: u8,
     pub sag_active: u8,
     pub sag_saved_torch: u8,
     pub pct: u8,
-    pub tab: u8,
-    pub graph_mode: u8,
-    pub lab_sel: u8,
+    pub view: u8,
+    pub home_sel: u8,
+    pub home_top: u8,
+    pub graph_metric: u8, // 0=Voltage, 1=Current, 2=Power
+    pub graph_span: u8,   // 0=30s (64x0.5s), 1=2m, 2=10m
     pub ring_head: u8,
     pub ring_len: u8,
     pub log_count: u8,
     pub v_ring: [u16; RING_CAP],
     pub i_ring: [u16; RING_CAP],
-    pub fmt_buf: [u8; 24],
+    pub fmt_buf: [u8; 28],
 }
 
 impl PowerState {
@@ -69,29 +82,37 @@ impl PowerState {
         Self {
             uptime_s: 0,
             sample_ms: 0,
+            mah_uamp_s: 0,
             v_mv: 0,
             v_min: 0xFFFF,
             v_max: 0,
+            v_ripple_mv: 0,
             adc_raw: 0,
             i_ma: 0,
             temp_dc: 0,
             dv_dt_mv_min: 0,
             sag_v0: 0,
             sag_i0: 0,
+            sag_v1: 0,
+            sag_i1: 0,
             sag_r_mohm: 0,
+            cal_ref_mv: 7800,
+            cal_tweak_mv: 0,
             sag_ticks: 0,
             sag_active: 0,
             sag_saved_torch: 0,
             pct: 0,
-            tab: TAB_LIVE,
-            graph_mode: 0,
-            lab_sel: 0,
+            view: VIEW_HOME,
+            home_sel: 0,
+            home_top: 0,
+            graph_metric: 0,
+            graph_span: 0,
             ring_head: 0,
             ring_len: 0,
             log_count: 0,
             v_ring: [0; RING_CAP],
             i_ring: [0; RING_CAP],
-            fmt_buf: [0; 24],
+            fmt_buf: [0; 28],
         }
     }
 }
@@ -99,32 +120,6 @@ impl PowerState {
 #[inline(always)]
 pub fn call_page(api: &KrxApiTable, page_id: u8, st: &mut PowerState, cmd: u8) -> u32 {
     call_paged(api, page_id, st, cmd)
-}
-
-#[inline(never)]
-pub fn draw_tab_bar(api: &KrxApiTable, active: u8) {
-    let mut i = 0u8;
-    while i < 3 {
-        let x = 2 + (i as i16) * 42;
-        let sel = i == active;
-        if sel {
-            api.fill_rect(x, 54, 40, 10, COLOR_FILL);
-            api.clear_corners(x, 54, 40, 10);
-        } else {
-            api.draw_rect(x, 54, 40, 10, COLOR_FILL);
-            api.clear_corners(x, 54, 40, 10);
-        }
-        let lbl = kern_sdk::nth_packed_slice(b"Live\0Graph\0Lab\0", i);
-        api.draw_text(
-            x + 20,
-            61,
-            lbl,
-            FONT_TOMTHUMB,
-            if sel { COLOR_CLEAR } else { COLOR_FILL },
-            ALIGN_CENTER,
-        );
-        i += 1;
-    }
 }
 
 #[inline(always)]
