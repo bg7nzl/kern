@@ -259,9 +259,6 @@ pub unsafe fn op_rf_vfo(a0: usize, a1: usize, a2: usize) -> usize {
             }) else {
                 return 1;
             };
-            if (a2 & 3) != 0 {
-                return 1;
-            }
             if is_get {
                 unsafe { core::ptr::write_bytes(rec, 0, 1) };
                 rec.zone_mask = 1;

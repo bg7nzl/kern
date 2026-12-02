@@ -23,11 +23,6 @@ pub fn set_tray_icon(icon_id: u8) -> u8 {
     }
 }
 
-#[inline(always)]
-fn is_persistent_guest_ptr(_ptr: *const u8, _len: usize) -> bool {
-    true
-}
-
 unsafe fn show_modal_req(req: *const KrxModalReq) {
     let Some(r) = (unsafe { ptr_ref(req) }) else {
         return;
@@ -38,11 +33,6 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
     }
     if r.kind == 3 {
         let opts_len = (r.m_len as usize) | ((r.o_len as usize) << 8);
-        if !is_persistent_guest_ptr(r.title, r.t_len as usize)
-            || !is_persistent_guest_ptr(r.msg, opts_len)
-        {
-            return;
-        }
         let t_str = unsafe { str_or_default(r.title, r.t_len as usize, "Select") };
         if let Some(raw) = unsafe { super::ptr_slice(r.msg, opts_len) }
             && raw.iter().all(|&b| b == 0 || (0x20..=0x7E).contains(&b))
