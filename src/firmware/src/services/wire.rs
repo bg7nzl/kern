@@ -463,8 +463,17 @@ fn on_handle_get(
         (DOMAIN_STORAGE, FACET_STORAGE_DIAG) => {
             let jedec = hw.filesystem.dev.read_jedec_id();
             let mut sb = [0u8; 32];
-            let read_ok = hw.filesystem.dev.read_data(0, &mut sb).is_ok();
-            let fourcc = u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]);
+            let addr = if c.inp.len() >= 4 {
+                c.rd_u32()?
+            } else {
+                (handle.instance as u32) << 12
+            };
+            let mut read_ok = hw.filesystem.dev.read_data(addr, &mut sb).is_ok();
+            let mut fourcc = u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]);
+            if c.inp.is_empty() && handle.instance == 0 && fourcc == 0xFFFF_FFFF {
+                read_ok = hw.filesystem.dev.read_data(0x1000, &mut sb).is_ok();
+                fourcc = u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]);
+            }
             let stored_crc = u32::from_le_bytes([sb[28], sb[29], sb[30], sb[31]]);
             let calc_crc = crypto::crc::CrcEngine::crc32(&sb[..28]);
             let (spi2_cr1, gpioa_moder) = {

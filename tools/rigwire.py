@@ -1860,7 +1860,8 @@ def main():
     subparsers.add_parser("ping", help="Ping device and measure round-trip latency and uptime")
     subparsers.add_parser("caps", help="Query advertised hardware capabilities catalogue")
     subparsers.add_parser("tables", help="Query structured binary table descriptors (CORE::TABLES)")
-    subparsers.add_parser("diag", help="Query live SPI2 flash & KernFS hardware diagnostics (FACET_STORAGE_DIAG)")
+    diag_p = subparsers.add_parser("diag", help="Query live SPI2 flash & KernFS hardware diagnostics (FACET_STORAGE_DIAG)")
+    diag_p.add_argument("--addr", type=lambda s: int(s, 0), default=None, help="Optional raw SPI flash byte address to read (32 B)")
     subparsers.add_parser("info", help="Display full radio, hardware, and audio telemetry dashboard")
     subparsers.add_parser("status", help="Alias for info")
 
@@ -1993,7 +1994,8 @@ def main():
                 )
 
         elif args.command == "diag":
-            raw = client.handle_get(DOMAIN_STORAGE, 0, FACET_STORAGE_DIAG)
+            params = struct.pack("<I", args.addr) if args.addr is not None else b""
+            raw = client.handle_get(DOMAIN_STORAGE, 0, FACET_STORAGE_DIAG, params)
             if len(raw) < 24:
                 raise ValueError(f"Short FACET_STORAGE_DIAG response: {len(raw)} bytes")
             jedec, spi2_cr1, flags, fourcc, stored_crc, calc_crc, gpioa_moder = struct.unpack(
