@@ -128,28 +128,57 @@ def synthesize_detent_click_pcm(
     *,
     on: bool = True,
     sample_rate: int = SAMPLE_RATE,
-    volume: float = 0.48,
+    volume: float = 0.58,
 ) -> bytes:
     """
-    Synthesize a crisp 7 ms mechanical rotary switch detent snap-click (signed 16-bit mono PCM).
-    Click-ON has a slightly brighter spring snap (~2.4 kHz); click-OFF has a deeper stop thump (~1.4 kHz).
+    Physically modeled 9mm RV09/RK097 SPST rotary potentiometer switch snap-click (16-bit mono PCM).
+    Uses a broadband mechanical transient + damped ABS housing body thump + 1.5 ms brass leaf
+    contact micro-bounce (zero tonal sine beepiness).
     """
     vol = max(0.0, min(1.0, float(volume)))
     if vol <= 0.0:
         return b""
-    n_samp = max(32, int(sample_rate * 0.007))
-    f0 = 2400.0 if on else 1420.0
-    f1 = 4100.0 if on else 2300.0
-    decay = 520.0 if on else 440.0
-    amp = vol * 0.85 * 32767.0
+    n_samp = max(64, int(sample_rate * 0.011))  # 11 ms total tail
+    # Deterministic xorshift32 noise for consistent crisp mechanical texture
+    seed = 0x5A17_9C31 if on else 0x3C49_1F27
+    # Resonant plastic body thump parameters (ON = crisper snap, OFF = heavier stop release)
+    f_body = 960.0 if on else 680.0
+    q_damp = 0.84 if on else 0.87
+    w0 = 2.0 * math.pi * f_body / float(sample_rate)
+    a1 = -2.0 * q_damp * math.cos(w0)
+    a2 = q_damp * q_damp
+    y1 = 0.0
+    y2 = 0.0
+    prev_n = 0.0
+    bounce_idx = int(sample_rate * (0.0015 if on else 0.0019))
+    amp = vol * 32767.0
     buf = bytearray(n_samp * 2)
     for i in range(n_samp):
+        # Xorshift32 white noise in [-1, 1]
+        seed ^= (seed << 13) & 0xFFFF_FFFF
+        seed ^= (seed >> 17) & 0xFFFF_FFFF
+        seed ^= (seed << 5) & 0xFFFF_FFFF
+        n_raw = ((seed & 0xFFFF) / 32768.0) - 1.0
+        # High-pass differentiated crisp transient
+        n_hp = n_raw - 0.65 * prev_n
+        prev_n = n_raw
+
         t = i / float(sample_rate)
-        env = math.exp(-decay * t)
-        if i < 6:
-            env *= i / 6.0
-        snap = 0.68 * math.sin(2.0 * math.pi * f0 * t) + 0.32 * math.sin(2.0 * math.pi * f1 * t)
-        val = max(-32767, min(32767, int(snap * env * amp)))
+        # 1. Primary brass leaf-spring cam snap (0 .. 0.8 ms)
+        e_snap = math.exp(-t * (4800.0 if on else 3600.0))
+        # 2. Secondary micro-bounce at ~1.5 ms when contact seats
+        dt_b = (i - bounce_idx) / float(sample_rate)
+        e_bounce = (0.42 if on else 0.28) * math.exp(-dt_b * 5200.0) if dt_b >= 0.0 else 0.0
+        # 3. Damped ABS knob housing resonance driven by the impulse
+        imp = (1.0 if i == 0 else (-0.55 if i == 1 else 0.0)) + 0.35 * n_raw * e_snap
+        body = imp - a1 * y1 - a2 * y2
+        y2 = y1
+        y1 = body
+
+        sample = (0.58 * n_hp * (e_snap + e_bounce) + 0.52 * body * math.exp(-t * 420.0))
+        # Soft-clip for punch without harsh digital clipping
+        sample = math.tanh(sample * 1.45)
+        val = max(-32767, min(32767, int(sample * amp)))
         struct.pack_into("<h", buf, i * 2, val)
     return bytes(buf)
 

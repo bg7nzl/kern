@@ -595,9 +595,9 @@ class HandsetRenderer:
         cr.stroke()
 
         lz_w = int(uw - 80)
-        lz_h = int(round(lz_w / 1.43))
+        lz_h = int(round(lz_w / 1.58))
         lz_x = int(ux + (uw - lz_w) * 0.5)
-        lz_y = int(uy + 32)
+        lz_y = int(uy + 34)
         round_rect(cr, lz_x - 5.5, lz_y - 5.5, lz_w + 11.0, lz_h + 11.0, 11.5)
         pat_k5ch = cairo.LinearGradient(lz_x, lz_y - 5.5, lz_x, lz_y + lz_h + 5.5)
         pat_k5ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.46)
@@ -1730,30 +1730,34 @@ class HandsetRenderer:
                     c_g = k10_cyan[1] * (1.0 - p) + 0.28 * p
                     c_b = k10_cyan[2] * (1.0 - p) + 0.26 * p
                     pat_c = cairo.LinearGradient(sx + dx, sy, sx + dx, sy + sh)
-                    pat_c.add_color_stop_rgb(0.0, min(1.0, c_r * 1.15), min(1.0, c_g * 1.15), min(1.0, c_b * 1.15))
-                    pat_c.add_color_stop_rgb(0.5, c_r * 0.88, c_g * 0.88, c_b * 0.88)
-                    pat_c.add_color_stop_rgb(1.0, c_r * 0.56, c_g * 0.56, c_b * 0.56)
+                    pat_c.add_color_stop_rgb(0.0, min(1.0, c_r * 1.12), min(1.0, c_g * 1.12), min(1.0, c_b * 1.12))
+                    pat_c.add_color_stop_rgb(0.5, c_r * 0.84, c_g * 0.84, c_b * 0.84)
+                    pat_c.add_color_stop_rgb(1.0, c_r * 0.52, c_g * 0.52, c_b * 0.52)
                     cr.set_source(pat_c)
-                    cr.set_line_width(1.6 if spec.chassis == "k10-pro" else 2.2)
+                    cr.set_line_width(1.35 if spec.chassis == "k10-pro" else 1.75)
                     cr.stroke()
-                    if is_k1_collar:
-                        for ry in (sy + 18, sy + 40, sy + 62, sy + 84):
-                            round_rect(cr, sx + 6.4 + dx, ry - 0.8, 5.2, 13.6, 2.4)
-                            cr.set_source_rgba(0.02, 0.02, 0.03, 0.75)
-                            cr.fill()
-                            round_rect(cr, sx + 7.2 + dx, ry, 3.6, 12.0, 1.7)
-                            cr.set_source_rgb(
-                                accent[0] * (1.0 - p) + 1.0 * p,
-                                accent[1] * (1.0 - p) + 0.72 * p,
-                                accent[2] * (1.0 - p) + 0.72 * p,
-                            )
-                            cr.fill()
-                    else:
-                        # Subtle K10 Pro center dash ribs matching real side-view photos
-                        for ry in (sy + 26, sy + 48, sy + 70):
-                            round_rect(cr, sx + 5.2 + dx, ry, 2.8, 13.0, 1.3)
-                            cr.set_source_rgba(c_r, c_g, c_b, 0.78)
-                            cr.fill()
+                    # Authentic side-profile sculpted PTT grip texture (horizontal raised ribs viewed
+                    # edge-on in 3/4 profile with recessed valleys & top bevel catchlights)
+                    cr.save()
+                    round_rect(cr, sx + 1.5 + dx, sy + 4.0, sw - 5.0, sh - 8.0, 4.5)
+                    cr.clip()
+                    rib_y = sy + 14.0
+                    rib_end = sy + sh - 14.0
+                    while rib_y <= rib_end:
+                        # Recessed valley shadow
+                        cr.set_source_rgba(0.01, 0.012, 0.016, 0.78)
+                        cr.set_line_width(1.5)
+                        cr.move_to(sx + 2.0 + dx, rib_y)
+                        cr.line_to(sx + sw - 6.5 + dx, rib_y + 0.6)
+                        cr.stroke()
+                        # Raised rubber ridge catchlight
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.14 + 0.08 * hv)
+                        cr.set_line_width(0.85)
+                        cr.move_to(sx + 2.0 + dx, rib_y + 1.4)
+                        cr.line_to(sx + sw - 7.0 + dx, rib_y + 2.0)
+                        cr.stroke()
+                        rib_y += 5.2
+                    cr.restore()
                 else:
                     if p > 0.05:
                         cr.set_source_rgba(0.98, 0.30, 0.28, 0.92 * p)
@@ -1772,10 +1776,20 @@ class HandsetRenderer:
                     cr.set_source_rgba(1.0, 1.0, 1.0, 0.10)
                     cr.set_line_width(0.75)
                     cr.stroke()
-                    gv_x, gv_y, gv_h = sx + 5.5 + dx, sy + 20.0, sh - 40.0
-                    round_rect(cr, gv_x, gv_y, 3.6, gv_h, 1.8)
-                    cr.set_source_rgba(0.03, 0.035, 0.04, 0.88)
-                    cr.fill()
+                    # Fine horizontal grip ribs on K5 / UV-5R side-profile PTT paddle
+                    rib_y = sy + 16.0
+                    while rib_y <= sy + sh - 16.0:
+                        cr.set_source_rgba(0.02, 0.022, 0.028, 0.72)
+                        cr.set_line_width(1.3)
+                        cr.move_to(sx + 3.4 + dx, rib_y)
+                        cr.line_to(sx + sw - 7.8 + dx, rib_y)
+                        cr.stroke()
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.11 + 0.06 * hv)
+                        cr.set_line_width(0.75)
+                        cr.move_to(sx + 3.4 + dx, rib_y + 1.3)
+                        cr.line_to(sx + sw - 8.0 + dx, rib_y + 1.3)
+                        cr.stroke()
+                        rib_y += 5.4
             elif kn == "side3":
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.42 if p > 0.05 else (0.28 + 0.14 * hv))
                 cr.set_line_width(0.85)
@@ -1872,78 +1886,80 @@ class HandsetRenderer:
         strain: float,
         accent: tuple[float, float, float],
     ) -> None:
-        """Dynamic 3D cylindrical rotation index & tactile detent HUD for the power/volume potentiometer."""
-        cx, top_y, kw, kh = anchor
-        rad = math.radians(max(-135.0, min(135.0, angle_deg)))
-        # Project cylindrical rotation onto front turret face (-135°..+135° -> smooth foreshortened arc)
-        proj = math.sin(rad * 0.62)
-        ix = cx + proj * (kw * 0.36)
-        vis = max(0.35, math.cos(rad * 0.55))
+        """
+        Photorealistic cylindrical knurl rotation overlay for the 9mm R097/RV09 power/volume knob.
+        Clockwise rotation (0° -> 45° click ON -> 285° max) physically rolls 24 knurl stripes
+        (15° pitch) from RIGHT -> LEFT across the front face (~3 stripes before snapping ON).
+        (Text readout is rendered by the native Libadwaita `.osd` overlay, never custom Cairo boxes.)
+        """
+        import cairo
 
-        # Crisp rotating index pip on the top turret lip
-        pip_w = 4.2 * vis
-        pip_h = min(13.0, kh * 0.36)
-        round_rect(cr, ix - pip_w * 0.5, top_y + 2.5, pip_w, pip_h, 1.5)
-        if not powered:
-            cr.set_source_rgba(0.92, 0.30, 0.25, 0.85 if (dragging or hover_t > 0.1) else 0.60)
-        else:
-            cr.set_source_rgba(
-                min(1.0, accent[0] * 1.15 + 0.12),
-                min(1.0, accent[1] * 1.15 + 0.12),
-                min(1.0, accent[2] * 1.15 + 0.12),
-                0.92,
-            )
+        cx, top_y, kw, kh = anchor
+        r_cyl = kw * 0.48
+        rad_rot = math.radians(angle_deg)
+
+        # Clip to the cylindrical turret barrel and redraw live rotating knurl stripes
+        cr.save()
+        round_rect(cr, cx - kw * 0.5 + 1.0, top_y + 1.5, kw - 2.0, kh - 4.0, 5.5)
+        cr.clip()
+
+        # Subtle cylindrical shading veil so the live rotating stripes replace the static baked flutes
+        pat_cyl = cairo.LinearGradient(cx - kw * 0.5, 0, cx + kw * 0.5, 0)
+        pat_cyl.add_color_stop_rgba(0.00, 0.05, 0.055, 0.065, 0.88)
+        pat_cyl.add_color_stop_rgba(0.28, 0.24, 0.255, 0.28, 0.82)
+        pat_cyl.add_color_stop_rgba(0.62, 0.13, 0.14, 0.16, 0.84)
+        pat_cyl.add_color_stop_rgba(1.00, 0.04, 0.045, 0.055, 0.88)
+        cr.set_source(pat_cyl)
+        cr.rectangle(cx - kw * 0.5, top_y + 6.5, kw, kh - 9.0)
         cr.fill()
 
-        # Subtle interactive rim halo on hover or drag
-        if hover_t > 0.02 or dragging:
-            a = 0.72 if dragging else 0.42 * hover_t
-            round_rect(cr, cx - kw * 0.5 - 1.5, top_y - 1.5, kw + 3.0, kh + 2.0, 7.5)
-            cr.set_source_rgba(accent[0], accent[1], accent[2], a)
-            cr.set_line_width(1.4 if dragging else 1.0)
+        # 24 vertical knurl ribs (15° pitch): increasing `angle_deg` shifts front ribs RIGHT -> LEFT
+        for idx in range(24):
+            theta = math.radians(idx * 15.0) - rad_rot
+            # Wrap to [-pi, pi]
+            theta = (theta + math.pi) % (2.0 * math.pi) - math.pi
+            if abs(theta) > 1.48:
+                continue
+            sx = cx + math.sin(theta) * r_cyl
+            facing = max(0.0, math.cos(theta))
+            rib_w = max(1.2, 4.0 * facing)
+            # Recessed knurl flute
+            round_rect(cr, sx - rib_w * 0.5, top_y + 7.5, rib_w, kh - 12.5, 1.3)
+            cr.set_source_rgba(0.015, 0.018, 0.024, 0.68 * facing + 0.18)
+            cr.fill()
+            # Specular edge catchlight on left flank of rib
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.15 * facing)
+            cr.set_line_width(0.75)
+            cr.move_to(sx - rib_w * 0.5, top_y + 8.5)
+            cr.line_to(sx - rib_w * 0.5, top_y + kh - 6.0)
             cr.stroke()
 
-            # Compact translucent HUD pill tucked cleanly on the knob face
-            pill_w, pill_h = 56.0, 17.0
-            px = cx - pill_w * 0.5
-            py = max(3.0, top_y - pill_h - 4.0)
-            round_rect(cr, px, py, pill_w, pill_h, 5.5)
-            cr.set_source_rgba(0.05, 0.07, 0.10, 0.90)
-            cr.fill_preserve()
-            cr.set_source_rgba(accent[0], accent[1], accent[2], 0.85 if dragging else 0.55)
-            cr.set_line_width(1.0)
-            cr.stroke()
-
-            # Micro resistance/volume progress bar along the bottom edge of the pill
-            fill_frac = strain if (not powered or (volume_pct == 0 and strain > 0.0)) else (volume_pct / 100.0)
-            if fill_frac > 0.01:
-                bar_w = max(2.0, (pill_w - 6.0) * min(1.0, fill_frac))
-                round_rect(cr, px + 3.0, py + pill_h - 3.2, bar_w, 2.0, 1.0)
-                if not powered or (volume_pct == 0 and strain > 0.0):
-                    cr.set_source_rgba(0.98, 0.62, 0.14, 0.95)
-                else:
-                    cr.set_source_rgba(accent[0], accent[1], accent[2], 0.95)
-                cr.fill()
-
+        # Machined index notch on the rotating turret (starts right-of-center at OFF, rolls RIGHT -> LEFT)
+        idx_theta = math.radians(52.0) - rad_rot * 0.55
+        if abs(idx_theta) <= 1.42:
+            ix = cx + math.sin(idx_theta) * r_cyl
+            ivis = max(0.30, math.cos(idx_theta))
+            nw = 4.6 * ivis
+            round_rect(cr, ix - nw * 0.5, top_y + 2.0, nw, 12.0, 1.4)
             if not powered:
-                lbl = "CLICK…" if strain > 0.12 else "OFF"
-                col = (0.98, 0.72, 0.30, 1.0) if strain > 0.12 else (0.94, 0.45, 0.42, 1.0)
-            elif volume_pct == 0 and strain > 0.12:
-                lbl = "OFF…"
-                col = (0.98, 0.62, 0.25, 1.0)
+                cr.set_source_rgba(0.90, 0.34, 0.28, 0.85)
             else:
-                lbl = f"VOL {volume_pct}%"
-                col = (0.94, 0.97, 1.0, 1.0)
-            draw_pango_text(
-                cr,
-                lbl,
-                cx,
-                py + pill_h * 0.45,
-                font_desc="Sans Bold 7.4",
-                rgba=col,
-                halign="center",
-                valign="center",
-            )
+                cr.set_source_rgba(
+                    min(1.0, accent[0] * 1.15 + 0.10),
+                    min(1.0, accent[1] * 1.15 + 0.10),
+                    min(1.0, accent[2] * 1.15 + 0.10),
+                    0.94,
+                )
+            cr.fill()
+        cr.restore()
+
+        # Subtle Adwaita-style focus/hover rim when interacting
+        if hover_t > 0.02 or dragging:
+            a = 0.65 if dragging else 0.36 * hover_t
+            round_rect(cr, cx - kw * 0.5 - 1.0, top_y - 1.0, kw + 2.0, kh + 1.0, 7.0)
+            cr.set_source_rgba(accent[0], accent[1], accent[2], a)
+            cr.set_line_width(1.35 if dragging else 0.95)
+            cr.stroke()
 
     @staticmethod
     def _paint_key(

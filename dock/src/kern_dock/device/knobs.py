@@ -1,6 +1,10 @@
 """Physical rotary knob models for Kern Dock:
-  • `PowerPotentiometer`: Quansheng top power-switch + analog volume potentiometer
-    with mechanical breakaway resistance, tactile ON/OFF detent click, and log audio taper.
+  • `PowerPotentiometer`: Exact 9mm RV09 / RK097 / R097 A10K rotary potentiometer with
+    integrated SPST power switch (used in Quansheng UV-K5 / UV-K1 / UV-K10 Pro):
+      - Total mechanical rotation: 285° (~3/4 turn; datasheet range 280°–300°).
+      - Integrated switch actuation angle: 45° (datasheet range 40°–50°), corresponding to
+        ~3 knurl stripes moving RIGHT -> LEFT across the front face before snapping ON.
+      - Remaining resistive track: 240° continuous logarithmic A-taper audio sweep (0..100%).
   • `RotaryEncoderKnob`: Stepped quadrature rotary encoder model ready for K10 Pro dual knobs
     and future Kern OS global gain / encoder volume dialog integration.
 """
@@ -23,30 +27,29 @@ class KnobEvent:
 
 class PowerPotentiometer:
     """
-    Exact mechanical model of a Quansheng power/volume potentiometer:
-      • `OFF` state sits at `-135°`. Turning clockwise (dragging up/right) encounters
-        spring-loaded initial breakaway resistance (`BREAKAWAY_ON_PX`), straining visually
-        from `-135° -> -122°` until the torque threshold is crossed and it **snaps ON**
-        to `-102°` (`volume = 0.08`) with a crisp detent click.
-      • Once `ON`, continuous rotation sweeps `-102° .. +135°` across `volume = 0.0 .. 1.0`,
-        producing a realistic logarithmic audio taper (`audio_gain = volume ** 1.65`).
-      • Turning counter-clockwise below `0.0` hits the OFF stop resistance (`BREAKAWAY_OFF_PX`),
-        straining before snapping **OFF** at `-135°`.
+    9mm R097 / RV09 A10K power-switch + analog volume potentiometer model.
+
+    Viewed from the front of the radio, turning the top knob clockwise (OFF -> ON -> louder)
+    moves the front knurled stripes from **RIGHT to LEFT**:
+      • `0° .. 45°` (3 knurl stripes @ 15°/stripe): spring-loaded switch actuation travel
+        with tactile breakaway resistance before the SPST cam snaps ON at `45°`.
+      • `45° .. 285°` (240° sweep, total 285° ≈ 3/4 turn): smooth continuous A-taper volume.
+      • Turning back from LEFT to RIGHT below `45°` hits the switch cam stop before snapping OFF.
     """
 
-    ANGLE_OFF_DEG = -135.0
-    ANGLE_STRAIN_ON_DEG = -122.0
-    ANGLE_ON_MIN_DEG = -102.0
-    ANGLE_ON_MAX_DEG = 135.0
+    STRIPE_PITCH_DEG = 15.0  # 24 knurl ribs around 360° -> 45° switch travel = 3 stripes
+    SWITCH_ANGLE_DEG = 45.0  # Datasheet R097/RV09 switch actuation angle (40°–50°)
+    SWEEP_ANGLE_DEG = 240.0  # Remaining resistive track (total 285° ≈ 3/4 turn)
+    TOTAL_ROTATION_DEG = SWITCH_ANGLE_DEG + SWEEP_ANGLE_DEG
 
-    BREAKAWAY_ON_PX = 26.0
-    BREAKAWAY_OFF_PX = 24.0
-    SWEEP_PX = 155.0
+    BREAKAWAY_ON_PX = 34.0   # ~3 stripes right-to-left drag before cam snaps ON
+    BREAKAWAY_OFF_PX = 26.0  # Tactile stop resistance before cam snaps OFF
+    SWEEP_PX = 185.0         # Full 240° volume track drag distance
 
     def __init__(self, *, powered: bool = True, volume: float = 0.35) -> None:
         self.powered: bool = bool(powered)
         self.volume: float = max(0.0, min(1.0, float(volume))) if self.powered else 0.0
-        self.detent_strain: float = 0.0  # 0.0 .. 1.0 while pushing against ON/OFF breakaway
+        self.detent_strain: float = 0.0  # 0.0 .. 1.0 across the 45° switch actuation travel
         self.dragging: bool = False
         self._accum_px: float = 0.0
 
@@ -56,20 +59,30 @@ class PowerPotentiometer:
 
     @property
     def audio_gain(self) -> float:
-        """Logarithmic analog potentiometer taper (A-taper) for natural speaker/headphone volume."""
+        """Logarithmic analog potentiometer taper (Type A10K) for natural audio gain."""
         if not self.powered or self.volume <= 0.001:
             return 0.0
         return max(0.0, min(1.0, self.volume**1.65))
 
     @property
     def angle_deg(self) -> float:
+        """
+        Absolute clockwise rotation angle in degrees (`0.0°` = OFF stop, `45.0°` = ON click,
+        `285.0°` = max volume). Increasing angle moves front knurl stripes RIGHT -> LEFT.
+        """
         if not self.powered:
-            return self.ANGLE_OFF_DEG + self.detent_strain * (self.ANGLE_STRAIN_ON_DEG - self.ANGLE_OFF_DEG)
-        base = self.ANGLE_ON_MIN_DEG + self.volume * (self.ANGLE_ON_MAX_DEG - self.ANGLE_ON_MIN_DEG)
+            # Visibly rotates ~3 stripes (0° -> 42°) right-to-left before snapping at 45°
+            return self.detent_strain * (self.SWITCH_ANGLE_DEG - 3.0)
+        base = self.SWITCH_ANGLE_DEG + self.volume * self.SWEEP_ANGLE_DEG
         if self.volume <= 0.001 and self.detent_strain > 0.0:
-            # Visual pre-click dip toward the OFF detent
-            return base - self.detent_strain * 12.0
+            # Pulling back into the switch cam before clicking OFF
+            return max(4.0, base - self.detent_strain * (self.SWITCH_ANGLE_DEG * 0.72))
         return base
+
+    @property
+    def stripe_phase(self) -> float:
+        """Number of 15° knurl stripes traveled from RIGHT -> LEFT since the OFF stop."""
+        return self.angle_deg / self.STRIPE_PITCH_DEG
 
     def sync_external(self, *, powered: bool, volume_pct: int | None = None) -> None:
         """Synchronize model from live emulator/device state when not actively dragging."""
@@ -97,8 +110,9 @@ class PowerPotentiometer:
 
     def drag_delta(self, delta_cw_px: float) -> KnobEvent:
         """
-        Apply a clockwise drag increment in logical pixels (positive = turn clockwise / louder / ON,
-        negative = turn counter-clockwise / quieter / OFF).
+        Apply a clockwise rotation drag increment in logical pixels
+        (positive = front face moving RIGHT -> LEFT = ON / louder;
+         negative = front face moving LEFT -> RIGHT = quieter / OFF).
         """
         if abs(delta_cw_px) < 1e-4:
             return KnobEvent()
@@ -111,7 +125,7 @@ class PowerPotentiometer:
                     self.powered = True
                     self.detent_strain = 0.0
                     self._accum_px = 0.0
-                    self.volume = max(0.08, min(1.0, 0.08 + overshoot / self.SWEEP_PX))
+                    self.volume = max(0.06, min(1.0, 0.06 + overshoot / self.SWEEP_PX))
                     return KnobEvent(clicked_on=True, volume_changed=True)
                 self.detent_strain = min(1.0, self._accum_px / self.BREAKAWAY_ON_PX)
                 return KnobEvent(strained=True)
@@ -122,7 +136,7 @@ class PowerPotentiometer:
                     return KnobEvent(strained=True)
                 return KnobEvent()
 
-        # Powered ON: smooth continuous potentiometer sweep with mechanical OFF stop
+        # Powered ON: smooth 240° continuous potentiometer sweep with mechanical OFF cam stop
         prev_vol = self.volume
         if self.volume <= 0.0001 and delta_cw_px < 0.0:
             self._accum_px += -delta_cw_px
@@ -136,7 +150,6 @@ class PowerPotentiometer:
             return KnobEvent(strained=True)
 
         if self._accum_px > 0.0 and delta_cw_px > 0.0:
-            # Pulling back off the OFF stop before resuming volume sweep
             self._accum_px = max(0.0, self._accum_px - delta_cw_px)
             self.detent_strain = min(1.0, self._accum_px / self.BREAKAWAY_OFF_PX)
             return KnobEvent(strained=True)
@@ -144,7 +157,7 @@ class PowerPotentiometer:
         raw_vol = self.volume + (delta_cw_px / self.SWEEP_PX)
         if raw_vol < 0.0:
             self.volume = 0.0
-            self._accum_px = min(self.BREAKAWAY_OFF_PX, -raw_vol * self.SWEEP_PX * 0.5)
+            self._accum_px = min(self.BREAKAWAY_OFF_PX, -raw_vol * self.SWEEP_PX * 0.45)
             self.detent_strain = min(1.0, self._accum_px / self.BREAKAWAY_OFF_PX)
             return KnobEvent(volume_changed=(prev_vol != 0.0), strained=True)
 
@@ -154,13 +167,13 @@ class PowerPotentiometer:
         return KnobEvent(volume_changed=(abs(self.volume - prev_vol) >= 0.002))
 
     def scroll_step(self, steps_cw: float) -> KnobEvent:
-        """Discrete wheel rotation (+1 = clockwise/up, -1 = counter-clockwise/down)."""
+        """Discrete wheel rotation (+1 = clockwise / right-to-left / ON / louder)."""
         if not self.powered:
             if steps_cw > 0:
-                self._accum_px += steps_cw * (self.BREAKAWAY_ON_PX * 0.55)
+                self._accum_px += steps_cw * (self.BREAKAWAY_ON_PX * 0.36)
                 if self._accum_px >= self.BREAKAWAY_ON_PX:
                     self.powered = True
-                    self.volume = 0.12
+                    self.volume = 0.10
                     self.detent_strain = 0.0
                     self._accum_px = 0.0
                     return KnobEvent(clicked_on=True, volume_changed=True)
@@ -171,7 +184,7 @@ class PowerPotentiometer:
             return KnobEvent()
 
         if steps_cw < 0 and self.volume <= 0.001:
-            self._accum_px += (-steps_cw) * (self.BREAKAWAY_OFF_PX * 0.55)
+            self._accum_px += (-steps_cw) * (self.BREAKAWAY_OFF_PX * 0.40)
             if self._accum_px >= self.BREAKAWAY_OFF_PX:
                 self.powered = False
                 self.volume = 0.0
@@ -184,7 +197,7 @@ class PowerPotentiometer:
         self._accum_px = 0.0
         self.detent_strain = 0.0
         prev_vol = self.volume
-        self.volume = max(0.0, min(1.0, self.volume + steps_cw * 0.06))
+        self.volume = max(0.0, min(1.0, self.volume + steps_cw * 0.05))
         return KnobEvent(volume_changed=(abs(self.volume - prev_vol) >= 0.002))
 
 

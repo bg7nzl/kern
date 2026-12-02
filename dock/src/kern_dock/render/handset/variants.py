@@ -265,21 +265,22 @@ def build_k1_clear(
     rend.hitboxes["_torch"] = (tx - 19.0, by - 16.0, 38.0, 20.0)
     rend._led_anchor = (bx + 84.0, by - 8.5, 22.0, 10.0, True)
 
-    # Molded Mini Kong body (crystal-clear polycarbonate OR opaque matte-black polymer)
+    # Molded Mini Kong body (genuinely translucent clear polycarbonate OR opaque matte-black polymer)
     round_rect(cr, bx, by, bw, bh, 16.0)
     pat_cl = cairo.LinearGradient(bx, by, bx + bw, by)
     if transparent:
-        pat_cl.add_color_stop_rgb(0.00, 0.90, 0.93, 0.95)
-        pat_cl.add_color_stop_rgb(0.06, 0.66, 0.70, 0.74)
-        pat_cl.add_color_stop_rgb(0.14, 0.76, 0.80, 0.83)
-        pat_cl.add_color_stop_rgb(0.50, 0.60, 0.64, 0.68)
-        pat_cl.add_color_stop_rgb(0.86, 0.74, 0.78, 0.82)
-        pat_cl.add_color_stop_rgb(0.94, 0.64, 0.68, 0.72)
-        pat_cl.add_color_stop_rgb(1.00, 0.90, 0.93, 0.95)
+        # True semi-transparent clear polycarbonate glaze (allows window backdrop & internal PCB to show through!)
+        pat_cl.add_color_stop_rgba(0.00, 0.90, 0.94, 0.98, 0.48)
+        pat_cl.add_color_stop_rgba(0.07, 0.72, 0.78, 0.84, 0.24)
+        pat_cl.add_color_stop_rgba(0.18, 0.86, 0.90, 0.95, 0.18)
+        pat_cl.add_color_stop_rgba(0.50, 0.56, 0.62, 0.68, 0.15)
+        pat_cl.add_color_stop_rgba(0.82, 0.84, 0.88, 0.94, 0.18)
+        pat_cl.add_color_stop_rgba(0.93, 0.70, 0.76, 0.82, 0.24)
+        pat_cl.add_color_stop_rgba(1.00, 0.90, 0.94, 0.98, 0.48)
         cr.set_source(pat_cl)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.62)
-        cr.set_line_width(1.4)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.68)
+        cr.set_line_width(1.35)
         cr.stroke()
     else:
         pat_cl.add_color_stop_rgb(0.00, 0.22, 0.23, 0.25)
@@ -294,63 +295,77 @@ def build_k1_clear(
         cr.stroke()
 
     if transparent:
-        # Inner dark polycarbonate wall thickness refraction frame + visible internal ribs
+        # Visible internal hardware suspended behind clear polycarbonate (recessed from outer transparent walls)
         cr.save()
-        round_rect(cr, bx + 5.5, by + 5.5, bw - 11.0, bh - 11.0, 12.0)
-        cr.set_source_rgba(0.18, 0.22, 0.26, 0.34)
+        # Inner dark FR-4 mainboard silhouette (inset so clear rim shows genuine transparency!)
+        round_rect(cr, bx + 15.0, by + 16.0, bw - 30.0, bh - 34.0, 9.0)
+        pat_pcb = cairo.LinearGradient(bx + 15.0, by + 16.0, bx + bw - 15.0, by + bh - 18.0)
+        pat_pcb.add_color_stop_rgba(0.0, 0.04, 0.17, 0.10, 0.72)
+        pat_pcb.add_color_stop_rgba(0.5, 0.03, 0.13, 0.08, 0.68)
+        pat_pcb.add_color_stop_rgba(1.0, 0.02, 0.10, 0.06, 0.74)
+        cr.set_source(pat_pcb)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.45)
-        cr.set_line_width(1.0)
+        cr.set_source_rgba(0.18, 0.42, 0.24, 0.45)
+        cr.set_line_width(0.9)
         cr.stroke()
 
-        # Internal screw standoffs peeking through clear corners
-        for cx_b, cy_b in (
-            (bx + 18.0, by + 24.0),
-            (bx + bw - 18.0, by + 24.0),
-            (bx + 18.0, by + bh - 26.0),
-            (bx + bw - 18.0, by + bh - 26.0),
-        ):
-            cr.new_path()
-            cr.arc(cx_b, cy_b, 6.2, 0, 2 * math.pi)
-            cr.set_source_rgba(0.24, 0.28, 0.32, 0.55)
-            cr.fill()
-            cr.new_path()
-            cr.arc(cx_b, cy_b, 3.0, 0, 2 * math.pi)
-            cr.set_source_rgba(0.75, 0.78, 0.82, 0.70)
-            cr.fill()
+        # Brushed RF shield can & MCU package peeking cleanly behind the clear shell
+        round_rect(cr, bx + 26.0, by + 26.0, 74.0, 46.0, 4.0)
+        cr.set_source_rgba(0.68, 0.72, 0.76, 0.34)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.30)
+        cr.set_line_width(0.8)
+        cr.stroke()
 
-        # Authentic frosted-clear polycarbonate interior: softly diffused FR-4 PCB silhouette,
-        # copper bus hints, gold vias & internal speaker driver ring (no cartoonish neon glow!)
-        round_rect(cr, bx + 16.0, by + 12.0, bw - 32.0, bh - 28.0, 10.0)
-        pat_pcb = cairo.LinearGradient(bx + 16.0, by + 12.0, bx + bw - 16.0, by + bh - 16.0)
-        pat_pcb.add_color_stop_rgba(0.0, 0.08, 0.34, 0.17, 0.36)
-        pat_pcb.add_color_stop_rgba(0.5, 0.06, 0.28, 0.14, 0.30)
-        pat_pcb.add_color_stop_rgba(1.0, 0.05, 0.22, 0.11, 0.26)
-        cr.set_source(pat_pcb)
-        cr.fill()
+        # Subtle copper trace bus lines & gold test vias on the internal PCB
+        cr.set_source_rgba(0.22, 0.56, 0.32, 0.34)
+        cr.set_line_width(1.0)
+        for tx_tr in (bx + 24.0, bx + 29.0, bx + bw - 29.0, bx + bw - 24.0):
+            cr.move_to(tx_tr, by + 54.0)
+            cr.line_to(tx_tr, by + bh - 62.0)
+            cr.stroke()
 
-        # Subtle diffused internal speaker magnet ring & copper traces behind translucent shell
+        # Internal speaker magnet ring visible behind clear lower housing
         cr.new_path()
-        cr.arc(bx + bw * 0.50, by + 295.0, 56.0, 0, 2 * math.pi)
-        cr.set_source_rgba(0.10, 0.12, 0.14, 0.18)
-        cr.set_line_width(8.0)
+        cr.arc(bx + bw * 0.50, by + 295.0, 54.0, 0, 2 * math.pi)
+        cr.set_source_rgba(0.06, 0.07, 0.09, 0.42)
+        cr.set_line_width(8.5)
         cr.stroke()
         cr.new_path()
         cr.arc(bx + bw * 0.50, by + 295.0, 22.0, 0, 2 * math.pi)
-        cr.set_source_rgba(0.70, 0.74, 0.78, 0.18)
+        cr.set_source_rgba(0.76, 0.80, 0.84, 0.34)
         cr.fill()
 
-        # Subtle gold via dots & diagonal frosted polycarbonate edge refraction highlights
-        for vx, vy in ((bx + 32.0, by + 44.0), (bx + bw - 32.0, by + 44.0), (bx + 26.0, by + 220.0), (bx + bw - 26.0, by + 220.0)):
+        # Internal metallic screw standoffs visible through clear polycarbonate corners
+        for cx_b, cy_b in (
+            (bx + 17.0, by + 22.0),
+            (bx + bw - 17.0, by + 22.0),
+            (bx + 17.0, by + bh - 24.0),
+            (bx + bw - 17.0, by + bh - 24.0),
+        ):
             cr.new_path()
-            cr.arc(vx, vy, 2.8, 0, 2 * math.pi)
-            cr.set_source_rgba(0.84, 0.72, 0.38, 0.42)
+            cr.arc(cx_b, cy_b, 6.0, 0, 2 * math.pi)
+            cr.set_source_rgba(0.10, 0.12, 0.15, 0.52)
+            cr.fill()
+            cr.new_path()
+            cr.arc(cx_b, cy_b, 2.8, 0, 2 * math.pi)
+            cr.set_source_rgba(0.86, 0.89, 0.94, 0.80)
             cr.fill()
 
-        for rx, rw in ((bx + 9.0, 5.5), (bx + bw - 14.5, 5.5)):
-            round_rect(cr, rx, by + 34.0, rw, bh - 70.0, 2.5)
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.30)
-            cr.fill()
+        # Inner polycarbonate wall thickness refraction frame + glossy diagonal acrylic sheen
+        round_rect(cr, bx + 5.5, by + 5.5, bw - 11.0, bh - 11.0, 12.0)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.48)
+        cr.set_line_width(1.1)
+        cr.stroke()
+
+        pat_glaze = cairo.LinearGradient(bx, by, bx + bw * 0.8, by + bh * 0.55)
+        pat_glaze.add_color_stop_rgba(0.00, 1.0, 1.0, 1.0, 0.24)
+        pat_glaze.add_color_stop_rgba(0.35, 1.0, 1.0, 1.0, 0.04)
+        pat_glaze.add_color_stop_rgba(0.68, 0.88, 0.94, 1.0, 0.0)
+        pat_glaze.add_color_stop_rgba(1.00, 1.0, 1.0, 1.0, 0.14)
+        round_rect(cr, bx + 1.5, by + 1.5, bw - 3.0, bh - 3.0, 15.0)
+        cr.set_source(pat_glaze)
+        cr.fill()
         cr.restore()
     else:
         # Opaque matte-black Mini Kong molded inner fascia bevel & vertical side grip steps
@@ -544,7 +559,7 @@ def build_k5_black(
 
     # Proper 1.50:1 Ice White ST7565 LCD
     lz_w = 216
-    lz_h = int(round(lz_w / 1.46))  # 148px -> inner 204x136 (1.50:1)
+    lz_h = int(round(lz_w / 1.58))  # 148px -> inner 204x136 (1.50:1)
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 46)
     rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=8.0, chamfer=5.0, glow_alpha=0.16)
@@ -735,7 +750,7 @@ def build_k5_99(
 
     # Proper 1.50:1 amber ST7565 LCD
     lz_w = 216
-    lz_h = int(round(lz_w / 1.46))  # 148px -> inner 204x136
+    lz_h = int(round(lz_w / 1.58))  # 148px -> inner 204x136
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 20)
     rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=5.0, glow_alpha=0.22)
@@ -883,7 +898,7 @@ def build_uv5r_plus(
 
     # Proper 1.49:1 Cobalt-blue ST7565 LCD
     lz_w = 218
-    lz_h = int(round(lz_w / 1.46))  # 149px -> inner 206x137
+    lz_h = int(round(lz_w / 1.58))  # 149px -> inner 206x137
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 24)
     rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=4.5, glow_alpha=0.26)
@@ -1178,15 +1193,20 @@ def build_k10_pro(
         cr.close_path()
         pat_sb = cairo.LinearGradient(cx_b - w_bot * 0.5, y_top, cx_b + w_bot * 0.5, y_top)
         if is_clear:
-            pat_sb.add_color_stop_rgba(0.00, 0.72, 0.77, 0.83, 0.82)
-            pat_sb.add_color_stop_rgba(0.30, 0.94, 0.97, 1.00, 0.90)
-            pat_sb.add_color_stop_rgba(0.65, 0.76, 0.81, 0.86, 0.78)
-            pat_sb.add_color_stop_rgba(1.00, 0.56, 0.62, 0.68, 0.82)
+            pat_sb.add_color_stop_rgba(0.00, 0.82, 0.87, 0.93, 0.42)
+            pat_sb.add_color_stop_rgba(0.30, 0.96, 0.98, 1.00, 0.34)
+            pat_sb.add_color_stop_rgba(0.65, 0.76, 0.82, 0.88, 0.22)
+            pat_sb.add_color_stop_rgba(1.00, 0.64, 0.70, 0.76, 0.40)
         elif is_green:
             pat_sb.add_color_stop_rgb(0.00, 0.34, 0.68, 0.06)
             pat_sb.add_color_stop_rgb(0.30, 0.58, 0.94, 0.16)
             pat_sb.add_color_stop_rgb(0.62, 0.44, 0.80, 0.08)
             pat_sb.add_color_stop_rgb(1.00, 0.28, 0.58, 0.04)
+        elif is_orange:
+            pat_sb.add_color_stop_rgb(0.00, 0.68, 0.24, 0.03)
+            pat_sb.add_color_stop_rgb(0.30, 0.99, 0.50, 0.14)
+            pat_sb.add_color_stop_rgb(0.62, 0.88, 0.35, 0.06)
+            pat_sb.add_color_stop_rgb(1.00, 0.58, 0.20, 0.02)
         else:
             pat_sb.add_color_stop_rgb(0.00, 0.12, 0.145, 0.20)
             pat_sb.add_color_stop_rgb(0.30, 0.25, 0.285, 0.365)
@@ -1243,13 +1263,14 @@ def build_k10_pro(
     _body_path()
     pb = cairo.LinearGradient(bx, by, bx + bw, by)
     if is_clear:
-        pb.add_color_stop_rgba(0.00, 0.70, 0.74, 0.79, 0.88)
-        pb.add_color_stop_rgba(0.05, 0.94, 0.96, 0.99, 0.94)
-        pb.add_color_stop_rgba(0.14, 0.80, 0.84, 0.88, 0.82)
-        pb.add_color_stop_rgba(0.50, 0.72, 0.76, 0.81, 0.78)
-        pb.add_color_stop_rgba(0.86, 0.80, 0.84, 0.88, 0.82)
-        pb.add_color_stop_rgba(0.95, 0.93, 0.95, 0.98, 0.94)
-        pb.add_color_stop_rgba(1.00, 0.64, 0.68, 0.73, 0.88)
+        # True translucent clear polycarbonate shell (backdrop & dark internal PCB/shield visible through!)
+        pb.add_color_stop_rgba(0.00, 0.86, 0.90, 0.95, 0.46)
+        pb.add_color_stop_rgba(0.06, 0.94, 0.97, 1.00, 0.34)
+        pb.add_color_stop_rgba(0.15, 0.76, 0.82, 0.88, 0.20)
+        pb.add_color_stop_rgba(0.50, 0.58, 0.64, 0.70, 0.16)
+        pb.add_color_stop_rgba(0.85, 0.76, 0.82, 0.88, 0.20)
+        pb.add_color_stop_rgba(0.94, 0.94, 0.97, 1.00, 0.34)
+        pb.add_color_stop_rgba(1.00, 0.82, 0.86, 0.92, 0.46)
     elif is_green:
         pb.add_color_stop_rgb(0.00, 0.34, 0.68, 0.06)
         pb.add_color_stop_rgb(0.05, 0.62, 0.96, 0.18)
@@ -1259,13 +1280,13 @@ def build_k10_pro(
         pb.add_color_stop_rgb(0.95, 0.58, 0.93, 0.16)
         pb.add_color_stop_rgb(1.00, 0.30, 0.62, 0.05)
     elif is_orange:
-        pb.add_color_stop_rgb(0.00, 0.10, 0.115, 0.15)
-        pb.add_color_stop_rgb(0.05, 0.22, 0.24, 0.29)
-        pb.add_color_stop_rgb(0.13, 0.135, 0.15, 0.19)
-        pb.add_color_stop_rgb(0.50, 0.11, 0.125, 0.16)
-        pb.add_color_stop_rgb(0.87, 0.135, 0.15, 0.19)
-        pb.add_color_stop_rgb(0.95, 0.20, 0.22, 0.27)
-        pb.add_color_stop_rgb(1.00, 0.09, 0.10, 0.135)
+        pb.add_color_stop_rgb(0.00, 0.66, 0.23, 0.03)
+        pb.add_color_stop_rgb(0.05, 1.00, 0.54, 0.16)
+        pb.add_color_stop_rgb(0.13, 0.94, 0.39, 0.08)
+        pb.add_color_stop_rgb(0.50, 0.88, 0.34, 0.06)
+        pb.add_color_stop_rgb(0.87, 0.94, 0.39, 0.08)
+        pb.add_color_stop_rgb(0.95, 0.99, 0.50, 0.14)
+        pb.add_color_stop_rgb(1.00, 0.58, 0.20, 0.02)
     else:
         pb.add_color_stop_rgb(0.00, 0.125, 0.145, 0.195)
         pb.add_color_stop_rgb(0.05, 0.265, 0.295, 0.365)
@@ -1415,16 +1436,7 @@ def build_k10_pro(
 
     _titanium_fascia_path()
     pa = cairo.LinearGradient(bx, fy_top_outer, bx + bw, fy_top_outer)
-    if is_orange:
-        # High-visibility Safety Orange polymer-coated fascia shield (replaces metallic shield!)
-        pa.add_color_stop_rgb(0.00, 0.56, 0.19, 0.03)
-        pa.add_color_stop_rgb(0.07, 0.90, 0.37, 0.07)
-        pa.add_color_stop_rgb(0.16, 0.99, 0.50, 0.15)
-        pa.add_color_stop_rgb(0.38, 0.92, 0.38, 0.07)
-        pa.add_color_stop_rgb(0.66, 0.84, 0.32, 0.05)
-        pa.add_color_stop_rgb(0.88, 0.88, 0.35, 0.06)
-        pa.add_color_stop_rgb(1.00, 0.50, 0.17, 0.02)
-    elif is_clear:
+    if is_clear:
         # Bright satin brushed silver-titanium shield over crystal-clear shell
         pa.add_color_stop_rgb(0.00, 0.38, 0.39, 0.41)
         pa.add_color_stop_rgb(0.06, 0.70, 0.71, 0.73)
@@ -1448,8 +1460,7 @@ def build_k10_pro(
 
     cr.save()
     cr.clip_preserve()
-    if not is_orange:
-        paint_brushed_metal_grain(cr, bx, fy_top_outer, bw, fy_bridge_bot - fy_top_outer, vertical=False, alpha=0.032)
+    paint_brushed_metal_grain(cr, bx, fy_top_outer, bw, fy_bridge_bot - fy_top_outer, vertical=False, alpha=0.032)
     # Soft top metallic brow highlight
     pat_brow = cairo.LinearGradient(0, fy_top_outer, 0, fy_top_outer + 30.0)
     pat_brow.add_color_stop_rgba(0.0, 1.0, 0.99, 0.92, 0.28)
@@ -1475,11 +1486,11 @@ def build_k10_pro(
     arc_ox, arc_oy, logo_sc = draw_k10_logo_badge(cr, bx + bw * 0.505, by + 31.0, scale=0.92)
     rend._led_anchor = (arc_ox, arc_oy, logo_sc, 0.0, False)
 
-    # --- Deep Sloped Titanium Rim + Glossy-Black LCD Lens Window ---
+    # --- Deep Sloped Titanium Rim + Glossy-Black LCD Lens Window (exact 40x30 mm caliper ratio!) ---
     lz_w = 198
-    lz_h = 152
+    lz_h = 149
     lz_x = int(bx + (bw - lz_w) * 0.5)
-    lz_y = int(by + 55)
+    lz_y = int(by + 56)
 
     # Outer 3D sloped titanium chamfer framing the screen
     round_rect(cr, lz_x - 6.5, lz_y - 6.5, lz_w + 13.0, lz_h + 13.0, 14.0)
@@ -1521,8 +1532,8 @@ def build_k10_pro(
     cr.set_line_width(0.95)
     cr.stroke()
 
-    # Active ST7565 LCD window (matched to studio photo: 1.333:1 aperture vs 1.336:1 measured)
-    pad_x, pad_top, pad_bot = 17, 13, 16
+    # Active ST7565 LCD window (exact 29x22 mm inside 40x30 mm black lens: 144x109 px, 1.321:1!)
+    pad_x, pad_top, pad_bot = 27, 18, 22
     act_x, act_y = lz_x + pad_x, lz_y + pad_top
     act_w, act_h = lz_w - pad_x * 2, lz_h - pad_top - pad_bot
     if lcd_st.backlight_glow and lcd_st.backlight > 0:
@@ -1533,11 +1544,11 @@ def build_k10_pro(
         cr.stroke()
     rend._lcd_rect = (act_x, act_y, act_w, act_h)
 
-    # --- Integrated 3-Key Quick Bar (`[A|B]`, `V/M`, `Band`) with Bright Metallic Vertical Dividers ---
-    qk_y = lz_y + lz_h + 13.0
+    # --- Integrated 3-Key Quick Bar (`[A|B]`, `V/M`, `Band`) — V/M ~10x6 mm (50x30 px) ---
+    qk_y = lz_y + lz_h + 14.0
     bar_x = lz_x + 1.0
     bar_w = float(lz_w) - 2.0
-    bar_h = 29.0
+    bar_h = 30.0
 
     # Deeply beveled recessed pocket in titanium fascia
     round_rect(cr, bar_x - 3.5, qk_y - 3.5, bar_w + 7.0, bar_h + 7.0, 10.0)
@@ -1552,11 +1563,11 @@ def build_k10_pro(
     cr.set_source_rgb(0.025, 0.028, 0.034)
     cr.fill()
 
-    # Authentic asymmetric widths: [A|B] wider (~38%), V/M (~31%), Band (~31%), separated by fascia vertical ribs!
+    # Authentic caliper widths: A/B (~13.5mm), V/M (~10mm = 50px), Band (~12mm), separated by titanium ribs!
     # Registered as interactive keys (`ab`, `vm`, `band`) so clicking, hovering, and shortcuts work natively.
     q_gap = 6.5
     avail_w = bar_w - q_gap * 2.0
-    q_widths = (avail_w * 0.38, avail_w * 0.31, avail_w * 0.31)
+    q_widths = (avail_w * 0.39, avail_w * 0.275, avail_w * 0.335)
     qx_cur = bar_x
     for qi, ((qkn, qtxt, qstyle), qk_w) in enumerate(
         zip((("ab", "A/B", "k10-ab"), ("vm", "V/M", "k10-vm"), ("band", "Band", "k10-band")), q_widths)
@@ -1567,16 +1578,12 @@ def build_k10_pro(
         rend.hitboxes[qkn] = (qx, qy, qk_w, qh)
         rend._key_specs.append((qkn, qx, qy, qk_w, qh, qtxt, "", "", 4.0, True, False, qstyle))
 
-        # Bright brushed metallic (or safety-orange) vertical divider rib between quick keys
+        # Bright brushed metallic vertical divider rib between quick keys
         if qi < 2:
             div_x = qx + qk_w + 1.5
             round_rect(cr, div_x, qy + 0.5, q_gap - 3.0, qh - 1.0, 1.2)
             pat_vd = cairo.LinearGradient(div_x, qy, div_x + q_gap - 3.0, qy)
-            if is_orange:
-                pat_vd.add_color_stop_rgb(0.0, 0.72, 0.28, 0.05)
-                pat_vd.add_color_stop_rgb(0.5, 0.99, 0.52, 0.16)
-                pat_vd.add_color_stop_rgb(1.0, 0.64, 0.24, 0.04)
-            elif is_clear:
+            if is_clear:
                 pat_vd.add_color_stop_rgb(0.0, 0.48, 0.49, 0.51)
                 pat_vd.add_color_stop_rgb(0.5, 0.88, 0.89, 0.91)
                 pat_vd.add_color_stop_rgb(1.0, 0.40, 0.41, 0.43)
@@ -1614,13 +1621,17 @@ def build_k10_pro(
         pat_bar.add_color_stop_rgb(0.00, 0.64, 0.98, 0.20)
         pat_bar.add_color_stop_rgb(0.45, 0.46, 0.86, 0.09)
         pat_bar.add_color_stop_rgb(1.00, 0.30, 0.64, 0.05)
+    elif is_orange:
+        pat_bar.add_color_stop_rgb(0.00, 1.00, 0.56, 0.18)
+        pat_bar.add_color_stop_rgb(0.45, 0.94, 0.40, 0.08)
+        pat_bar.add_color_stop_rgb(1.00, 0.66, 0.24, 0.03)
     else:
         pat_bar.add_color_stop_rgb(0.00, 0.28, 0.31, 0.39)
         pat_bar.add_color_stop_rgb(0.45, 0.175, 0.195, 0.255)
         pat_bar.add_color_stop_rgb(1.00, 0.105, 0.120, 0.165)
     cr.set_source(pat_bar)
     cr.fill_preserve()
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.48 if is_clear else (0.36 if is_green else 0.22))
+    cr.set_source_rgba(1.0, 1.0, 1.0, 0.48 if is_clear else (0.36 if (is_green or is_orange) else 0.22))
     cr.set_line_width(0.75)
     cr.stroke()
 

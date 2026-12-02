@@ -106,6 +106,8 @@ class HandsetStage(Gtk.Box):
         self._knob_drag_active: bool = False
         self._knob_drag_last_xy: tuple[float, float] = (0.0, 0.0)
         self._knob_last_sync: float = 0.0
+        self._knob_osd: Gtk.Label | None = None
+        self._knob_osd_timer: int | None = None
         self.pressed_keys: set[str] = set()
         self.long_pressing: set[str] = set()
         self._hovered_key: str | None = None
@@ -163,7 +165,7 @@ class HandsetStage(Gtk.Box):
         drop.connect("drop", self._on_drop)
         self.add_controller(drop)
 
-        self.append(self.area)
+        self.append(self._wrap_stage_overlay(self.area))
 
         # --- Single Bottom Control Row: [hardware & keyboard pill]  [mic & headphone pill] ---
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.CENTER, margin_bottom=8)
@@ -224,6 +226,42 @@ class HandsetStage(Gtk.Box):
         self.set_sizing("desktop")
         self.refresh_state()
         self._refresh_audio_btns()
+
+    def _wrap_stage_overlay(self, child: Gtk.Widget) -> Gtk.Overlay:
+        """Native GTK4/Libadwaita HIG OSD overlay for rotary knob readout (replaces custom canvas HUDs)."""
+        overlay = Gtk.Overlay(vexpand=True)
+        overlay.set_child(child)
+        osd = Gtk.Label(
+            halign=Gtk.Align.END,
+            valign=Gtk.Align.START,
+            margin_top=10,
+            margin_end=14,
+            visible=False,
+            can_target=False,
+        )
+        osd.add_css_class("osd")
+        osd.add_css_class("caption")
+        osd.add_css_class("numeric")
+        overlay.add_overlay(osd)
+        self._knob_osd = osd
+        return overlay
+
+    def _show_knob_osd(self, text: str, *, hold_ms: int = 1100) -> None:
+        if self._knob_osd is None:
+            return
+        self._knob_osd.set_text(text)
+        self._knob_osd.set_visible(True)
+        if self._knob_osd_timer is not None:
+            GLib.source_remove(self._knob_osd_timer)
+            self._knob_osd_timer = None
+        if not self._knob_drag_active:
+            def _hide() -> bool:
+                self._knob_osd_timer = None
+                if self._knob_osd is not None and not self._knob_drag_active:
+                    self._knob_osd.set_visible(False)
+                return False
+
+            self._knob_osd_timer = GLib.timeout_add(hold_ms, _hide)
 
     def _on_drop(self, _target: Any, value: Any, _x: float, _y: float) -> bool:
         self.remove_css_class("drop-active")
@@ -601,8 +639,9 @@ class HandsetStage(Gtk.Box):
         dx = off_x - lx
         dy = off_y - ly
         self._knob_drag_last_xy = (off_x, off_y)
-        # Dragging right or up turns clockwise (ON / louder); left or down turns counter-clockwise (quieter / OFF)
-        delta_cw = (dx * 0.85) - (dy * 1.10)
+        # Authentic Quansheng front-view physics: dragging RIGHT -> LEFT (dx < 0) rotates the
+        # top knob clockwise (~3 stripes before snapping ON, then ~3/4 turn volume sweep).
+        delta_cw = (-dx * 1.0) + (-dy * 0.65)
         ev = self.power_knob.drag_delta(delta_cw)
         self._apply_knob_event(ev)
 
@@ -612,6 +651,8 @@ class HandsetStage(Gtk.Box):
         self._knob_drag_active = False
         self.power_knob.end_drag()
         self.area.set_cursor_from_name("grab" if self._hovered_key == "_knob_vol" else None)
+        if self._knob_osd is not None and self._knob_osd.get_visible():
+            self._show_knob_osd(self._knob_osd.get_text(), hold_ms=900)
         self.area.queue_draw()
 
     def _on_knob_scroll(self, _ctrl: Gtk.EventControllerScroll, _dx: float, dy: float) -> bool:
@@ -632,20 +673,26 @@ class HandsetStage(Gtk.Box):
             if lk.connected:
                 lk.set_power_knob(True, self.power_knob.volume_pct)
             self._knob_last_sync = time.monotonic()
-            self._on_toast(f"Power ON · Vol {self.power_knob.volume_pct}%")
+            self._show_knob_osd(f"Power On · {self.power_knob.volume_pct}%")
         elif ev.clicked_off:
             aud.play_detent_click(on=False)
             aud.set_volume(0.0)
             if lk.connected:
                 lk.set_power_knob(False, 0)
             self._knob_last_sync = time.monotonic()
-            self._on_toast("Power OFF")
+            self._show_knob_osd("Power Off")
         elif ev.volume_changed:
             aud.set_volume(self.power_knob.audio_gain)
             now = time.monotonic()
             if lk.connected and (now - self._knob_last_sync) >= 0.05:
                 self._knob_last_sync = now
                 lk.set_power_knob(self.power_knob.powered, self.power_knob.volume_pct)
+            self._show_knob_osd(f"Volume {self.power_knob.volume_pct}%")
+        elif ev.strained:
+            if not self.power_knob.powered:
+                self._show_knob_osd("Turn Left to Click On")
+            else:
+                self._show_knob_osd("Turn Right to Click Off")
         self.area.queue_draw()
 
     def _set_hovered_probe(self, probe: tuple[str, str, str, tuple[float, float, float, float]] | None) -> None:
