@@ -12,6 +12,7 @@ caps = [
     "KEYPAD",
     "POWER_MANAGE",
     "PREFERENCES",
+    "RADIO_TX",
     "STORAGE_READ",
     "STORAGE_WRITE",
 ]

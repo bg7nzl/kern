@@ -4,7 +4,7 @@
 
 mod shared;
 
-use kern_sdk::{ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry};
+use kern_sdk::{ALIGN_LEFT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry};
 use shared::*;
 
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -41,17 +41,16 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     m = copy_bytes(&mut st.fmt_buf, m, b"mAh");
     draw_kv(api, 68, 42, b"USED", subslice(&st.fmt_buf, 0, m));
 
-    // Footer: Session Min-Max + Log snapshot hint
-    api.fill_rect(4, 49, 120, 1, COLOR_FILL);
+    // Footer: Session Min-Max + standard Kern UI key badge (zero separator line, zero "[MENU]" text!)
     let mut f = push_u16_dec(&mut st.fmt_buf, 0, st.v_min.min(st.v_mv), 1);
     f = copy_bytes(&mut st.fmt_buf, f, b"-");
     f = push_u16_dec(&mut st.fmt_buf, f, st.v_max, 1);
     f = copy_bytes(&mut st.fmt_buf, f, b"mV");
-    api.draw_text(4, 60, subslice(&st.fmt_buf, 0, f), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    api.draw_text(4, 61, subslice(&st.fmt_buf, 0, f), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
-    let mut l = copy_bytes(&mut st.fmt_buf, 0, b"[MENU] Log #");
+    let mut l = copy_bytes(&mut st.fmt_buf, 0, b"Log #");
     l = push_u16_dec(&mut st.fmt_buf, l, st.log_count as u16, 1);
-    api.draw_text(124, 60, subslice(&st.fmt_buf, 0, l), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    draw_key_badge_right(api, 126, 56, b"M", subslice(&st.fmt_buf, 0, l));
     0
 }
 

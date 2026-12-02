@@ -1,10 +1,11 @@
 //! Shared State & Helpers for `power.mod` (Battery Diagnostics & Calibration).
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use kern_sdk::{ALIGN_LEFT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable};
 pub use kern_sdk::util::{
-    byte_at, call_paged, copy_bytes, push_fixed2, push_signed_fixed1, push_u16_dec, set_byte,
-    set_status_title as set_title, subslice, udiv32,
+    byte_at, call_paged, copy_bytes, draw_key_badge, draw_key_badge_box, draw_key_badge_right,
+    push_fixed2, push_signed_fixed1, push_u16_dec, set_byte, set_status_title as set_title,
+    subslice, udiv32,
 };
 
 pub const PAGE_LIVE: u8 = 0;  // Home dashboard
@@ -57,12 +58,14 @@ pub struct PowerState {
     pub sag_v1: u16,
     pub sag_i1: u16,
     pub sag_r_mohm: u16,
+    pub sag_load_mw: u16,
     // Automatic calibration reference voltage (mV)
     pub cal_ref_mv: u16,
     pub cal_tweak_mv: i16,
     pub sag_ticks: u8,
     pub sag_active: u8,
     pub sag_saved_torch: u8,
+    pub load_mode: u8, // 0=LED load, 1=50-ohm RF load
     pub pct: u8,
     pub view: u8,
     pub home_sel: u8,
@@ -96,11 +99,13 @@ impl PowerState {
             sag_v1: 0,
             sag_i1: 0,
             sag_r_mohm: 0,
+            sag_load_mw: 0,
             cal_ref_mv: 7800,
             cal_tweak_mv: 0,
             sag_ticks: 0,
             sag_active: 0,
             sag_saved_torch: 0,
+            load_mode: 0,
             pct: 0,
             view: VIEW_HOME,
             home_sel: 0,

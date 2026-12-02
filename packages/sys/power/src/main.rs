@@ -85,13 +85,18 @@ fn tick_sag_test(api: &KrxApiTable, st: &mut PowerState) {
     if st.sag_ticks >= 4 {
         let v1 = api.prop_get32(prop::BATT_MV) as u16;
         let i1 = api.prop_get32(prop::BATT_MA) as u16;
-        let _ = api.prop_set(prop::FLASHLIGHT, st.sag_saved_torch);
+        if st.load_mode != 0 {
+            let _ = api.prop_set(prop::RF_TX, 0);
+        } else {
+            let _ = api.prop_set(prop::FLASHLIGHT, st.sag_saved_torch);
+        }
         st.sag_v1 = v1;
         st.sag_i1 = i1;
         st.sag_active = 0;
         let dv = st.sag_v0.saturating_sub(v1) as u32;
         let di = i1.saturating_sub(st.sag_i0).max(10) as u32;
         st.sag_r_mohm = udiv32(api, dv.saturating_mul(1000), di).min(9999) as u16;
+        st.sag_load_mw = udiv32(api, (v1 as u32).saturating_mul(di), 1000).min(65535) as u16;
         api.show_toast(b"Cell Test Done", 1000);
     }
 }
@@ -182,12 +187,23 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
                     step_nav(st, if st.view == VIEW_CALIB { -1 } else { 1 });
                     1
                 }
-                key::KEY4 => {
-                    step_nav(st, -1);
+                key::KEY4 | key::SIDE1 => {
+                    let step = if st.view == VIEW_CALIB { -10 } else { -1 };
+                    step_nav(st, step);
                     1
                 }
-                key::KEY6 => {
-                    step_nav(st, 1);
+                key::KEY6 | key::SIDE2 => {
+                    let step = if st.view == VIEW_CALIB { 10 } else { 1 };
+                    step_nav(st, step);
+                    1
+                }
+                key::STAR => {
+                    match st.view {
+                        VIEW_GRAPH => step_nav(st, 1),
+                        VIEW_TEST => st.load_mode = u8::from(st.load_mode == 0),
+                        VIEW_CALIB => { let _ = call_page(api, PAGE_CALIB, st, 2); }
+                        _ => {}
+                    }
                     1
                 }
                 key::MENU | key::KEY5 => {
@@ -260,7 +276,11 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         }
         KRX_OP_EXIT => {
             if st.sag_active != 0 {
-                let _ = api.prop_set(prop::FLASHLIGHT, st.sag_saved_torch);
+                if st.load_mode != 0 {
+                    let _ = api.prop_set(prop::RF_TX, 0);
+                } else {
+                    let _ = api.prop_set(prop::FLASHLIGHT, st.sag_saved_torch);
+                }
                 st.sag_active = 0;
             }
             1
