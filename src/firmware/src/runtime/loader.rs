@@ -26,8 +26,23 @@ fn store_dynamic_app_name(name: &str) -> &'static str {
 }
 
 enum LoadedSlot {
-    Foreground(::abi::CapabilitySet, &'static str),
+    Foreground(::abi::CapabilitySet, &'static str, Option<(u16, u16)>),
     Background(usize),
+}
+
+#[cfg(feature = "krx_paged")]
+#[inline(never)]
+fn resolve_initial_paged_entry(pending: Option<(u16, u16)>) -> Result<(), KrxLaunchError> {
+    if let Some((init_page, init_off)) = pending {
+        let resolved = super::native_runner::krx_page_fault(init_page, init_off);
+        if resolved == 0 {
+            let pid = super::native_runner::slot_ref().pid;
+            super::native_runner::slot_mut().is_loaded = false;
+            return Err(reap_err(pid, KrxLaunchError::InvalidEntryPoint));
+        }
+        super::native_runner::slot_mut().entry_point = resolved;
+    }
+    Ok(())
 }
 
 fn reap_err(pid: kernel::proc::Pid, err: KrxLaunchError) -> KrxLaunchError {
@@ -332,6 +347,7 @@ fn load_krx_into_slot(
         slot.file_size = 0;
     }
 
+    let mut pending_entry_fault: Option<(u16, u16)> = None;
     if is_paged {
         #[cfg(feature = "krx_paged")]
         {
@@ -411,13 +427,7 @@ fn load_krx_into_slot(
                     slot.current_slot = 0;
                     super::native_runner::set_way_tag(0, 0, p0_sz, 1);
                 } else {
-                    slot.is_loaded = true;
-                    let resolved = super::native_runner::krx_page_fault(init_page, init_off);
-                    if resolved == 0 {
-                        super::native_runner::slot_mut().is_loaded = false;
-                        return Err(reap_err(pid, KrxLaunchError::InvalidEntryPoint));
-                    }
-                    entry_thumb = resolved;
+                    pending_entry_fault = Some((init_page, init_off));
                 }
             }
         }
@@ -447,7 +457,11 @@ fn load_krx_into_slot(
     slot.is_loaded = true;
     super::fault::note_loaded_pkg(pid, path);
 
-    Ok(LoadedSlot::Foreground(required_caps, app_name))
+    Ok(LoadedSlot::Foreground(
+        required_caps,
+        app_name,
+        pending_entry_fault,
+    ))
 }
 
 /// Load a verified KRX package into Zone A (background daemon/service) or Zone B (foreground app).
@@ -456,7 +470,11 @@ fn load_krx_into_slot(
 pub fn launch_krx_package(path: &str, start_arg: u32) -> Result<usize, KrxLaunchError> {
     match load_krx_into_slot(crate::services::storage_mut(), path, true, true, start_arg)? {
         LoadedSlot::Background(slot_idx) => Ok(0xE0 + slot_idx),
-        LoadedSlot::Foreground(required_caps, app_name) => {
+        LoadedSlot::Foreground(required_caps, app_name, pending_entry) => {
+            #[cfg(feature = "krx_paged")]
+            resolve_initial_paged_entry(pending_entry)?;
+            #[cfg(not(feature = "krx_paged"))]
+            let _ = pending_entry;
             #[cfg(feature = "filesystem")]
             crate::services::lang::bind_app(crate::services::storage_mut(), path);
             super::native_runner::set_pending_start_arg(start_arg);
@@ -478,7 +496,14 @@ pub fn try_launch_boot_module(
     path: &str,
     param: usize,
 ) -> Result<u32, KrxLaunchError> {
-    load_krx_into_slot(storage, path, false, false, 0)?;
+    if let LoadedSlot::Foreground(_, _, pending_entry) =
+        load_krx_into_slot(storage, path, false, false, 0)?
+    {
+        #[cfg(feature = "krx_paged")]
+        resolve_initial_paged_entry(pending_entry)?;
+        #[cfg(not(feature = "krx_paged"))]
+        let _ = pending_entry;
+    }
 
     let res = unsafe {
         let rc = super::native_runner::invoke_boot_start(param);
@@ -679,6 +704,33 @@ mod tests {
         assert_eq!(BgManager::active_count(), 0);
         assert_eq!(crate::data::arena::zone_a_used_bytes(), 0);
         crate::orchestrator::reap_pid_only(pid);
+    }
+
+    #[test]
+    fn pkgman_mod_validates_layout_and_binds_cleanly() {
+        const PKG: &[u8] = include_bytes!("../../../../packages/sys/pkgman/pkgman.mod");
+        let summary = kernel::runtime::KrxPreamble::summarize(PKG).expect("valid pkgman summary");
+        let (exec, _profile) =
+            validate_krx_layout(&summary, true, false, 0).expect("pkgman layout must validate");
+        let hlen = summary.preamble.header_len as usize;
+        let payload = &PKG[hlen..];
+        let arena = super::super::native_runner::transient_arena_bytes_mut();
+        arena[..payload.len()].copy_from_slice(payload);
+        let res = super::super::native_runner::bind_krx_payload_at(
+            0,
+            crate::data::arena::TRANSIENT_ARENA_BYTES,
+            payload.len(),
+            &summary,
+            exec,
+            kernel::proc::Pid(1),
+            false,
+        );
+        assert!(res.is_ok(), "pkgman bind failed: {:?}", res);
+
+        const DFU: &[u8] = include_bytes!("../../../../packages/sys/dfu/dfu.mod");
+        let dfu_sum = kernel::runtime::KrxPreamble::summarize(DFU).expect("valid dfu summary");
+        let dfu_res = validate_krx_layout(&dfu_sum, false, false, 0);
+        assert!(dfu_res.is_ok(), "dfu layout failed: {:?}", dfu_res);
     }
 
     #[test]

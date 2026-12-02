@@ -279,6 +279,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pkgman_mod_header_and_seal_validate() {
+        const PKGMAN_MOD: &[u8] = include_bytes!("../../../../../packages/sys/pkgman/pkgman.mod");
+        let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(PKGMAN_MOD.len());
+        let summary = KrxPreamble::summarize(&PKGMAN_MOD[..hdr_len])
+            .expect("pkgman.mod header must parse");
+        assert_eq!(summary.abi, ::abi::VERSION);
+        assert_eq!(summary.title(), "Packages");
+        let exec = summary.exec().expect("pkgman.mod must have execution section");
+        let scratch_start = crate::data::arena::TRANSIENT_ARENA_BYTES
+            - KrxPreamble::MAX_HEADER_SIZE
+            - ((core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7);
+        assert!(
+            (exec.payload_size as usize) <= scratch_start,
+            "pkgman.mod payload ({}) exceeds N1 scratch_start ({})",
+            exec.payload_size,
+            scratch_start
+        );
+    }
+
+    #[test]
     fn panic_mod_header_validates_within_max_header_size() {
         const PANIC_MOD: &[u8] = include_bytes!("../../../../../packages/sys/panic/panic.mod");
         let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(PANIC_MOD.len());

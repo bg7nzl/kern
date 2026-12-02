@@ -137,10 +137,7 @@ impl KrxExecType {
     }
 
     pub const fn is_service_or_daemon(&self) -> bool {
-        matches!(
-            self,
-            Self::Service | Self::Daemon | Self::Driver | Self::Module
-        )
+        matches!(self, Self::Service | Self::Daemon | Self::Driver)
     }
 
     pub const fn default_priority(&self) -> crate::sched::Priority {

@@ -34,6 +34,7 @@ enum CtlReq {
     SetUsb { connected: bool, charging: bool },
     SetRf { rssi_dbm: i16, carrier: bool },
     SetTurbo { turbo: bool },
+    Peek { addr: u32, len: usize },
     SerialLog,
     Quit,
 }
@@ -144,6 +145,10 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
             },
             "set_turbo" => CtlReq::SetTurbo {
                 turbo: json_bool(trimmed, "turbo").unwrap_or(false),
+            },
+            "peek" => CtlReq::Peek {
+                addr: json_i64(trimmed, "addr").unwrap_or(0x2000_0000) as u32,
+                len: json_i64(trimmed, "len").unwrap_or(64).clamp(1, 512) as usize,
             },
             "serial_log" | "logs" => CtlReq::SerialLog,
             "quit" | "stop" => CtlReq::Quit,
@@ -506,6 +511,13 @@ fn main() {
                     turbo = t;
                     last_pace_wall = Instant::now();
                     "{\"ok\":true}".to_string()
+                }
+                CtlReq::Peek { addr, len } => {
+                    let mut buf = Vec::with_capacity(len);
+                    for i in 0..len {
+                        buf.push(soc.read_u8(addr.wrapping_add(i as u32)));
+                    }
+                    format!("{{\"ok\":true,\"hex\":\"{}\"}}", hex_encode(&buf))
                 }
                 CtlReq::SerialLog => {
                     let items: Vec<String> = soc

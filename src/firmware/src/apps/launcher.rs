@@ -697,9 +697,9 @@ impl LauncherApp {
             return;
         };
         let opts = if self.selected_is_user_pkg().is_some() {
-            gfx::views::SheetOptions::Packed("Open\0App Info\0Uninstall...")
+            gfx::views::SheetOptions::Packed("Open\0App Info\0Uninstall...\0")
         } else {
-            gfx::views::SheetOptions::Packed("Open\0App Info")
+            gfx::views::SheetOptions::Packed("Open\0App Info\0")
         };
         let sheet = gfx::views::OptionSheet::new(entry.title(), opts, 0);
         crate::orchestrator::compositor::active_modal_mut().show_sheet(TAG_LAUNCHER_SHEET, sheet);

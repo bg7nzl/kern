@@ -147,6 +147,9 @@ impl<'a, 'b> WireDataHost for FirmwareDataHost<'a, 'b> {
 
     fn on_path_mutated(&mut self, path: &str) {
         if path.starts_with("/apps/") {
+            #[cfg(not(test))]
+            crate::apps::launcher::reload_launcher(crate::kern_fs());
+            #[cfg(test)]
             crate::apps::launcher::catalog::get_catalog().mark_dirty();
         }
     }
