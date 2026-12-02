@@ -3,14 +3,18 @@
 use super::{parse_str, parse_user_path, ptr_ref, ptr_slice, ptr_slice_mut, str_or_default};
 use kernel::proc::abi::{KrxDirEntry, KrxFsReq};
 
+#[inline(never)]
 fn app_config_path_into<'a>(app_name: &str, buf: &'a mut [u8; 32]) -> &'a str {
     const PFX: &[u8] = b"/pref/app/";
     const SFX: &[u8] = b".cfg";
     let n = app_name.len().min(buf.len() - PFX.len() - SFX.len());
-    buf[..PFX.len()].copy_from_slice(PFX);
-    buf[PFX.len()..PFX.len() + n].copy_from_slice(&app_name.as_bytes()[..n]);
-    buf[PFX.len() + n..PFX.len() + n + SFX.len()].copy_from_slice(SFX);
-    unsafe { core::str::from_utf8_unchecked(&buf[..PFX.len() + n + SFX.len()]) }
+    let p = buf.as_mut_ptr();
+    unsafe {
+        core::ptr::copy_nonoverlapping(PFX.as_ptr(), p, PFX.len());
+        core::ptr::copy_nonoverlapping(app_name.as_ptr(), p.add(PFX.len()), n);
+        core::ptr::copy_nonoverlapping(SFX.as_ptr(), p.add(PFX.len() + n), SFX.len());
+        core::str::from_utf8_unchecked(core::slice::from_raw_parts(p, PFX.len() + n + SFX.len()))
+    }
 }
 
 pub fn load_app_config<D: kernfs::BlockDevice>(
@@ -49,7 +53,9 @@ pub fn list_krx_dir_at<D: kernfs::BlockDevice>(
                     unsafe { core::ptr::write_bytes(dst, 0, 1) };
                     let b = path.as_bytes();
                     let n = b.len().min(24);
-                    dst.name[..n].copy_from_slice(&b[..n]);
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(b.as_ptr(), dst.name.as_mut_ptr(), n);
+                    }
                     dst.size = size as u32;
                     dst.is_dir = u8::from(is_dir);
                     written += 1;
@@ -114,6 +120,14 @@ fn proc_remove(path: &str) -> Option<u8> {
         crate::panic::BOOT_RECORD.get_mut().reset_all();
     }
     Some(0)
+}
+
+#[inline(always)]
+fn is_writable_user_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    utils::path::is_clean_path(b)
+        && utils::path::root_bit(b) != 0
+        && utils::path::root_bit(b) != utils::path::ROOT_SYS
 }
 
 fn parse_non_sys_user_path<'a>(path: *const u8, path_len: u8) -> Option<&'a str> {
@@ -277,27 +291,28 @@ unsafe fn dispatch_fs_write(
     };
     match sub {
         fs_write::FILE | fs_write::APPEND => {
-            if sub == fs_write::FILE && src.len() == 512 {
-                if let Some(raw_path) = unsafe { parse_str(r.path, r.path_len as usize) } {
-                    if raw_path == crate::services::calibration::CALIB_FILE_PATH
-                        && super::has_cap(::abi::Cap::FactoryCalib)
-                    {
-                        return usize::from(
-                            crate::services::calibration::commit_calib_slice(
-                                crate::calibration_mut(),
-                                st,
-                                src,
-                            )
-                            .is_err(),
-                        );
-                    }
-                }
+            let Some(raw_path) = (unsafe { parse_str(r.path, r.path_len as usize) }) else {
+                return 1;
+            };
+            if sub == fs_write::FILE
+                && src.len() == 512
+                && raw_path == crate::services::calibration::CALIB_FILE_PATH
+                && super::has_cap(::abi::Cap::FactoryCalib)
+            {
+                return usize::from(
+                    crate::services::calibration::commit_calib_slice(
+                        crate::calibration_mut(),
+                        st,
+                        src,
+                    )
+                    .is_err(),
+                );
             }
-            if let Some(path_str) = parse_non_sys_user_path(r.path, r.path_len) {
+            if is_writable_user_path(raw_path) {
                 let ok = if sub == fs_write::APPEND {
-                    st.append_file(path_str, src).is_ok()
+                    st.append_file(raw_path, src).is_ok()
                 } else {
-                    crate::security::write_classified_file(st, path_str, src).is_ok()
+                    crate::security::write_classified_file(st, raw_path, src).is_ok()
                 };
                 return usize::from(!ok);
             }
@@ -341,18 +356,19 @@ pub unsafe fn op_fs_meta(a0: usize, a1: usize, a2: usize) -> usize {
         }
         fs_meta::REMOVE | fs_meta::MKDIR => {
             let create_dir = (a0 as u8) == fs_meta::MKDIR;
-            if !create_dir {
-                if let Some(raw) = unsafe { parse_str(path, plen as usize) } {
-                    if let Some(rc) = proc_remove(raw) {
-                        return rc as usize;
-                    }
-                }
+            let Some(raw) = (unsafe { parse_str(path, plen as usize) }) else {
+                return 1;
+            };
+            if !create_dir
+                && let Some(rc) = proc_remove(raw)
+            {
+                return rc as usize;
             }
-            if let Some(p_str) = parse_non_sys_user_path(path, plen) {
+            if is_writable_user_path(raw) {
                 let res = if create_dir {
-                    st.create_dir(p_str)
+                    st.create_dir(raw)
                 } else {
-                    st.remove(p_str)
+                    st.remove(raw)
                 };
                 return usize::from(res.is_err());
             }

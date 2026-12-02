@@ -525,14 +525,16 @@ impl OsCompositor {
     fn render_status_bar(
         active_app_id: usize,
         canvas: &mut Canvas,
-        sb_cfg_in: kernel::app::StatusBarConfig<'_>,
+        sb_cfg_in: &kernel::app::StatusBarConfig<'_>,
     ) {
+        let mut sb_cfg = *sb_cfg_in;
         let mut native_center_icons =
             [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 4];
         let mut merged = [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 6];
-        let mut sb_cfg = sb_cfg_in;
         let mut n = sb_cfg.left_icons.len().min(merged.len());
-        merged[..n].copy_from_slice(&sb_cfg.left_icons[..n]);
+        unsafe {
+            core::ptr::copy_nonoverlapping(sb_cfg.left_icons.as_ptr(), merged.as_mut_ptr(), n);
+        }
         #[cfg(feature = "krx_native")]
         if active_app_id >= crate::apps::AppRegistry::count() {
             let ln = crate::runtime::native_runner::apply_slot_status_icons(
@@ -587,7 +589,7 @@ impl OsCompositor {
                 n += 1;
             }
         }
-        sb_cfg.left_icons = &merged[..n];
+        sb_cfg.left_icons = unsafe { core::slice::from_raw_parts(merged.as_ptr(), n) };
         crate::services::draw_status_bar_cfg(canvas, &sb_cfg);
     }
 
@@ -607,7 +609,7 @@ impl OsCompositor {
         let sb_visible = sb_cfg.visible;
 
         if sb_visible && !is_text_input {
-            Self::render_status_bar(active_app_id, canvas, sb_cfg);
+            Self::render_status_bar(active_app_id, canvas, &sb_cfg);
         }
 
         // Render OS modal overlay on top of screen if active
@@ -638,6 +640,7 @@ impl OsCompositor {
 }
 
 /// Slide-up `[F]` key shortcut quick-glance HUD: 2x3 grid of `[key]` inverted badges + 8x8 icons.
+#[inline(never)]
 fn render_f_shortcut_drawer(
     canvas: &mut Canvas,
     keys: &crate::config::keys::KeyConfig,
