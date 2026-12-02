@@ -559,9 +559,7 @@ impl Canvas {
             let sweep_x = (progress as usize) << 3;
             for page in 0..8 {
                 let row = &mut self.buffer[page];
-                for col in sweep_x..LCD_WIDTH {
-                    row[col] = 0;
-                }
+                row[sweep_x..LCD_WIDTH].fill(0);
                 if sweep_x < 127 {
                     row[sweep_x] = 0xFF;
                 }
@@ -676,8 +674,17 @@ fn scroll_plane_vertical(plane: &mut [[u8; LCD_WIDTH]; 8], dy: i8, fill_byte: u8
     }
 
     let page_shift = abs_dy >> 3;
-    let bit_shift = abs_dy & 7;
+    let bit_shift = (abs_dy & 7) as u32;
     let down = dy > 0;
+    let fill_word = u32::from_le_bytes([fill_byte; 4]);
+    let inv = 8 - bit_shift;
+    let lo_mask = if down {
+        ((0xFFu32 << bit_shift) & 0xFF) * 0x0101_0101
+    } else {
+        (0xFFu32 >> bit_shift) * 0x0101_0101
+    };
+    let hi_mask = !lo_mask;
+    const WORDS_PER_PAGE: usize = LCD_WIDTH / 4;
 
     for i in 0..8usize {
         let p = if down { 7 - i } else { i };
@@ -696,14 +703,23 @@ fn scroll_plane_vertical(plane: &mut [[u8; LCD_WIDTH]; 8], dy: i8, fill_byte: u8
         } else {
             (src_p + 1 < 8).then_some(src_p + 1)
         };
-        for col in 0..LCD_WIDTH {
-            let curr = plane[src_p][col] as u16;
-            let adj = adj_p.map_or(fill_byte, |ap| plane[ap][col]) as u16;
-            plane[p][col] = if down {
-                (((curr << 8) | adj) << bit_shift) >> 8
+        // SWAR 4-column parallel vertical shift (plane is 4-byte aligned inside #[repr(C, align(4))] Canvas).
+        // Also handles bit_shift == 0 cleanly (lo_mask == 0xFFFF_FFFF, hi_mask == 0, inv == 8 < 32).
+        let dst_w = plane[p].as_mut_ptr() as *mut u32;
+        let src_w = plane[src_p].as_ptr() as *const u32;
+        let adj_w = adj_p.map(|ap| plane[ap].as_ptr() as *const u32);
+        for w in 0..WORDS_PER_PAGE {
+            let cw = unsafe { *src_w.add(w) };
+            let aw = match adj_w {
+                Some(ap) => unsafe { *ap.add(w) },
+                None => fill_word,
+            };
+            let out = if down {
+                ((cw << bit_shift) & lo_mask) | ((aw >> inv) & hi_mask)
             } else {
-                ((adj << 8) | curr) >> bit_shift
-            } as u8;
+                ((cw >> bit_shift) & lo_mask) | ((aw << inv) & hi_mask)
+            };
+            unsafe { *dst_w.add(w) = out };
         }
     }
 }
@@ -713,18 +729,10 @@ fn scroll_plane_horizontal(plane: &mut [[u8; LCD_WIDTH]; 8], dx: i8, fill_byte: 
     let keep = LCD_WIDTH - shift;
     for row in plane.iter_mut() {
         let fill_slice = if dx > 0 {
-            let mut i = LCD_WIDTH;
-            while i > shift {
-                i -= 1;
-                row[i] = row[i - shift];
-            }
+            row.copy_within(0..keep, shift);
             &mut row[..shift]
         } else {
-            let mut i = 0;
-            while i < keep {
-                row[i] = row[i + shift];
-                i += 1;
-            }
+            row.copy_within(shift..LCD_WIDTH, 0);
             &mut row[keep..]
         };
         fill_slice.fill(fill_byte);
@@ -1126,5 +1134,73 @@ mod tests {
         let snapshot = canvas.buffer;
         canvas.dim_backdrop(9);
         assert_eq!(canvas.buffer, snapshot);
+    }
+
+    #[test]
+    fn test_swar_scroll_vertical_and_horizontal_bit_exact() {
+        let mut base = Canvas::new();
+        for p in 0..8 {
+            for c in 0..LCD_WIDTH {
+                base.buffer[p][c] = ((p as u8).wrapping_mul(37))
+                    ^ ((c as u8).wrapping_mul(13))
+                    ^ 0xA5;
+            }
+        }
+        // Exhaustive bit-exact verification against scalar pixel oracle across all dy/fill combos.
+        for &fill in &[0x00u8, 0xFFu8, 0x5Au8] {
+            for &dy in &[-64i8, -63, -17, -16, -9, -8, -7, -3, -1, 1, 3, 7, 8, 9, 16, 17, 63, 64] {
+                let mut got = base;
+                got.scroll_vertical(dy, fill);
+
+                let mut want = [[0u8; LCD_WIDTH]; 8];
+                let abs_dy = dy.unsigned_abs() as usize;
+                if abs_dy >= LCD_HEIGHT {
+                    want.as_flattened_mut().fill(fill);
+                } else {
+                    let page_shift = abs_dy >> 3;
+                    let bit_shift = abs_dy & 7;
+                    let down = dy > 0;
+                    for p in 0..8usize {
+                        let has_src = if down { p >= page_shift } else { p + page_shift < 8 };
+                        if !has_src {
+                            want[p].fill(fill);
+                            continue;
+                        }
+                        let src_p = if down { p - page_shift } else { p + page_shift };
+                        let adj_p = if down {
+                            src_p.checked_sub(1)
+                        } else {
+                            (src_p + 1 < 8).then_some(src_p + 1)
+                        };
+                        for col in 0..LCD_WIDTH {
+                            let curr = base.buffer[src_p][col] as u16;
+                            let adj = adj_p.map_or(fill, |ap| base.buffer[ap][col]) as u16;
+                            want[p][col] = if down {
+                                (((curr << 8) | adj) << bit_shift) >> 8
+                            } else {
+                                ((adj << 8) | curr) >> bit_shift
+                            } as u8;
+                        }
+                    }
+                }
+                assert_eq!(got.buffer, want, "SWAR vertical scroll mismatch for dy={dy} fill={fill:#x}");
+            }
+            for &dx in &[-128i8, -65, -4, -1, 1, 4, 65, 127] {
+                let mut got = base;
+                got.scroll_horizontal(dx, fill);
+                let mut want = [[fill; LCD_WIDTH]; 8];
+                let s = (dx.unsigned_abs() as usize).min(LCD_WIDTH);
+                for p in 0..8 {
+                    for c in 0..LCD_WIDTH {
+                        if dx > 0 && c >= s {
+                            want[p][c] = base.buffer[p][c - s];
+                        } else if dx < 0 && c + s < LCD_WIDTH {
+                            want[p][c] = base.buffer[p][c + s];
+                        }
+                    }
+                }
+                assert_eq!(got.buffer, want, "horizontal scroll mismatch for dx={dx} fill={fill:#x}");
+            }
+        }
     }
 }

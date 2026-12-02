@@ -40,7 +40,9 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
     }
 
     /// Enter Deep Power-Down (`0xB9`, <1 uA standby until `release_power_down()`).
+    /// Synchronizes any overlapped page program / sector erase before sleeping flash.
     pub fn deep_power_down(&mut self) {
+        let _ = self.wait_while_busy();
         self.send_cmd(0xB9);
     }
 
@@ -64,6 +66,7 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
 
     /// Read JEDEC Manufacturer and Device ID.
     pub fn read_jedec_id(&mut self) -> u32 {
+        let _ = self.wait_while_busy();
         self.cs_assert();
         self.bus.transfer_byte(0x9F);
         let b1 = self.bus.transfer_byte(0xFF) as u32;
@@ -123,13 +126,10 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
 
         self.begin_addr_cmd(0x20, addr);
         self.cs_release();
+        // Overlap internal sector erase with subsequent CPU work; the next bus
+        // operation (or deep_power_down / reboot) synchronizes via wait_while_busy().
         self.write_in_progress = true;
-
-        if self.wait_while_busy() {
-            Ok(())
-        } else {
-            Err(())
-        }
+        Ok(())
     }
 
     pub fn program_page(&mut self, address: u32, data: &[u8]) -> Result<(), ()> {
@@ -143,13 +143,10 @@ impl<B: SpiFlashBus> Py25q16FlashDriver<B> {
         self.begin_addr_cmd(0x02, address);
         self.bus.write_bytes(data);
         self.cs_release();
+        // Overlap PY25Q16 internal page programming (~0.6-1.5 ms) with CPU work
+        // (CRC32, Ascon-128, RigWire framing, next-page prep, UI rendering).
         self.write_in_progress = true;
-
-        if self.wait_while_busy() {
-            Ok(())
-        } else {
-            Err(())
-        }
+        Ok(())
     }
 
     pub fn read_data(&mut self, address: u32, buffer: &mut [u8]) -> Result<(), ()> {

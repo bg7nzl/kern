@@ -92,5 +92,7 @@ pub fn firmware_reboot_handler(mode: kernel::power::RebootMode) -> ! {
             0,
         ),
     }
+    // Drain any overlapped PY25Q16 page program / sector erase before NVIC reset.
+    let _ = crate::kern_fs().dev.wait_while_busy();
     kernel::power::PowerControl::reboot_raw()
 }

@@ -192,9 +192,12 @@ fn handle_core_service(
             let mtu = req_mtu.clamp(32, max_mtu);
             let tp = hw.wire.transport_profile;
             hw.wire.session.begin_session(epoch, mtu);
-            #[repr(C, packed)]
-            struct HelloReply(u8, u16, u32, u16, u32, u32);
-            c.put(as_raw_bytes(&HelloReply(0, mtu, 1, tp, 1, 2)));
+            c.wr_u8(0);
+            c.wr_u16(mtu);
+            c.wr_u32(1);
+            c.wr_u16(tp);
+            c.wr_u32(1);
+            c.wr_u32(2);
         }
         OP_CORE_AUTH => {
             let inp = c.inp;
