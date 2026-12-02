@@ -9,6 +9,7 @@
 #![no_std]
 #![no_main]
 
+use kern_sdk::util::{draw_key_badge, draw_key_badge_right};
 use kern_sdk::{
     ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KRX_EV_ENCODER, KRX_EV_KEY,
     KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KRX_STATUS_CUSTOM_TITLE,
@@ -234,6 +235,14 @@ fn move_cursor(api: &KrxApiTable, st: &mut State, delta: i32) {
     }
 }
 
+fn clamp_picker(st: &mut State) {
+    if st.sel < st.top {
+        st.top = st.sel;
+    } else if st.sel >= st.top + 3 {
+        st.top = st.sel - 2;
+    }
+}
+
 #[inline(never)]
 fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
     match ev.kind {
@@ -248,11 +257,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     } else {
                         st.sel + 1
                     };
-                    if st.sel < st.top {
-                        st.top = st.sel;
-                    } else if st.sel >= st.top + 5 {
-                        st.top = st.sel - 4;
-                    }
+                    clamp_picker(st);
                 }
             } else {
                 let stride = if st.mode == 1 { 8 } else if st.mode == 0 { 4 } else { 1 };
@@ -282,14 +287,14 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 if k == key::UP || k == key::KEY2 {
                     if st.file_count > 0 {
                         st.sel = if st.sel == 0 { st.file_count - 1 } else { st.sel - 1 };
-                        if st.sel < st.top { st.top = st.sel; }
+                        clamp_picker(st);
                     }
                     return 1;
                 }
                 if k == key::DOWN || k == key::KEY8 {
                     if st.file_count > 0 {
                         st.sel = if st.sel + 1 >= st.file_count { 0 } else { st.sel + 1 };
-                        if st.sel >= st.top + 5 { st.top = st.sel - 4; }
+                        clamp_picker(st);
                     }
                     return 1;
                 }
@@ -347,12 +352,14 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
 fn render(api: &KrxApiTable, st: &State) {
     api.clear();
     if st.view == 0 {
+        let next_dir = nth_packed_slice(DIRS, if st.dir_idx >= 4 { 0 } else { st.dir_idx + 1 });
         if st.file_count == 0 {
-            api.draw_text(64, 34, b"Empty (* dir)", FONT_TOMTHUMB, COLOR_FILL, 1);
+            api.draw_text(64, 30, b"Empty Folder", FONT_TOMTHUMB, COLOR_FILL, 1);
+            draw_key_badge(api, 2, 56, b"*", next_dir);
             return;
         }
         let mut row = 0u8;
-        while row < 5 && (st.top + row) < st.file_count {
+        while row < 3 && (st.top + row) < st.file_count {
             let idx = ((st.top + row) as usize).min(MAX_FILES - 1);
             let lbl = cstr(unsafe { st.files.get_unchecked(idx) });
             let sz_b = unsafe { *st.sizes.get_unchecked(idx) };
@@ -366,17 +373,18 @@ fn render(api: &KrxApiTable, st: &State) {
                 set_byte(&mut sz, p, b'B');
                 p + 1
             };
+            let is_sel = (st.top + row) == st.sel;
             let w = KrxWidget {
                 p0: lbl.as_ptr(),
                 p1: sz.as_ptr(),
                 x: 2,
-                y: 9 + (row as i16) * 11,
+                y: 9 + (row as i16) * 13,
                 len0: lbl.len() as u16,
                 len1: p as u16,
                 extra: 0,
                 w: 120,
-                h: 11,
-                a: u8::from((st.top + row) == st.sel),
+                h: 13,
+                a: if is_sel { 1 | 2 } else { 0 },
                 b: icon::FILE_BIN,
                 _pad: [0; 2],
             };
@@ -388,13 +396,15 @@ fn render(api: &KrxApiTable, st: &State) {
             );
             row += 1;
         }
-        api.draw_scrollbar(125, 9, 54, st.top as u16, 5, st.file_count as u16);
+        api.draw_scrollbar(124, 9, 40, st.top as u16, st.file_count as u16, 3);
+        draw_key_badge(api, 2, 56, b"*", next_dir);
+        draw_key_badge_right(api, 126, 56, b"M", b"Open");
         return;
     }
 
     let mut line = [0u8; 32];
     let cur_in_page = (st.cursor - st.page_base) as usize;
-    let vis_rows: usize = if st.inspector != 0 { 5 } else { 7 };
+    let vis_rows: usize = if st.inspector != 0 { 5 } else { 6 };
 
     if st.mode == 2 {
         // Bitfield inspector for cursor byte
@@ -485,6 +495,10 @@ fn render(api: &KrxApiTable, st: &State) {
         let p = copy_bytes(&mut line, p, b"/");
         let p = push_hex16(&mut line, p, st.file_size as u16);
         api.draw_text(126, 62, subslice(&line, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    } else {
+        let next_mode = nth_packed_slice(b"Dense\0Bits\0Split\0", st.mode.min(2));
+        draw_key_badge(api, 2, 56, b"*", next_mode);
+        draw_key_badge_right(api, 126, 56, b"M", b"Inspect");
     }
     api.fill_rect(0, 0, 128, 7, COLOR_CLEAR);
 }

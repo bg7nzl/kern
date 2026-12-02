@@ -40,7 +40,6 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     n = copy_bytes(&mut st.fmt_buf, n, unit);
     api.draw_text(4, 15, subslice(&st.fmt_buf, 0, n), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
-    let span_lbl = nth_packed_slice(b"16s\032s\064s\0", st.graph_span.min(2));
     let mut avg = cur;
     let mut delta = 0u16;
 
@@ -114,9 +113,11 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     b = push_u16_dec(&mut st.fmt_buf, b, delta, 1);
     api.draw_text(124, 15, subslice(&st.fmt_buf, 0, b), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-    // Bottom standard Kern keycap badges (zero "[M]" plain text!)
-    draw_key_badge(api, 2, 56, b"*", span_lbl);
-    draw_key_badge_right(api, 126, 56, b"M", b"Metric");
+    // Bottom standard Kern keycap badges showing NEXT value (instant clarity!)
+    let next_span = nth_packed_slice(b"32s\064s\016s\0", st.graph_span.min(2));
+    let next_metric = nth_packed_slice(b"Current\0Power\0Voltage\0", st.graph_metric.min(2));
+    draw_key_badge(api, 2, 56, b"*", next_span);
+    draw_key_badge_right(api, 126, 56, b"M", next_metric);
     0
 }
 

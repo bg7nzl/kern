@@ -32,14 +32,18 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     r = copy_bytes(&mut st.fmt_buf, r, b"mV");
     draw_kv(api, 68, 30, b"RIPP", subslice(&st.fmt_buf, 0, r));
 
-    // Row 3: Raw ADC & Session mAh (mah_uamp_s / 7200)
-    let a = push_u16_dec(&mut st.fmt_buf, 0, st.adc_raw, 1);
-    draw_kv(api, 4, 42, b"ADC", subslice(&st.fmt_buf, 0, a));
+    // Row 3: Per-Cell Voltage (2S) & Est. Runtime (assuming 2200 mAh pack)
+    let cell_c = udiv32(api, st.v_mv as u32, 20) as u16;
+    let mut c = push_fixed2(&mut st.fmt_buf, 0, cell_c);
+    c = copy_bytes(&mut st.fmt_buf, c, b"V/c");
+    draw_kv(api, 4, 42, b"CELL", subslice(&st.fmt_buf, 0, c));
 
-    let mah = udiv32(api, st.mah_uamp_s, 7200) as u16;
-    let mut m = push_u16_dec(&mut st.fmt_buf, 0, mah, 1);
-    m = copy_bytes(&mut st.fmt_buf, m, b"mAh");
-    draw_kv(api, 68, 42, b"USED", subslice(&st.fmt_buf, 0, m));
+    let rem_mah = (st.pct as u32).saturating_mul(22);
+    let hrs = if st.i_ma > 0 { udiv32(api, rem_mah, st.i_ma as u32).min(999) as u16 } else { 0 };
+    let mut m = copy_bytes(&mut st.fmt_buf, 0, b"~");
+    m = push_u16_dec(&mut st.fmt_buf, m, hrs, 1);
+    m = copy_bytes(&mut st.fmt_buf, m, b"h");
+    draw_kv(api, 68, 42, b"EST", subslice(&st.fmt_buf, 0, m));
 
     // Footer: Session Min-Max + standard Kern UI key badge (zero separator line, zero "[MENU]" text!)
     let mut f = push_u16_dec(&mut st.fmt_buf, 0, st.v_min.min(st.v_mv), 1);

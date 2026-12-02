@@ -30,9 +30,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     api.draw_progress_bar(4, 20, 120, 4, st.pct.min(100), true);
 
-    // 3 visible comfortable 13px Kern menu rows (y = 25, 38, 51)
+    // 3 visible comfortable 13px Kern menu rows (y = 25, 38, 51) with complete 8x8 system icons
     const TITLES: &[u8] = b"Live Graph\0Cell Test\0Auto Calibrate\0Deep Stats\0";
-    const ICONS: [u8; 4] = [icon::SPECTRUM, icon::BOLT, icon::LEVELS, icon::THERMOMETER];
+    const ICONS: [u8; 4] = [icon::SPECTRUM, icon::BATTERY, icon::SYSTEM, icon::CLOCK];
 
     let mut row = 0u8;
     while row < 3 {

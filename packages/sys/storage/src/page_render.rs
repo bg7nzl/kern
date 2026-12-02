@@ -10,6 +10,18 @@ use kern_sdk::{
 };
 use shared::*;
 
+#[inline(never)]
+fn draw_num_sfx(api: &KrxApiTable, st: &mut StorageState, x: i16, y: i16, val: u16, sfx: &[u8], align: i16) {
+    let p = push_u16_dec(&mut st.fmt_buf, 0, val, 1);
+    let p = copy_bytes(&mut st.fmt_buf, p, sfx);
+    api.draw_text(x, y, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, align);
+}
+
+#[inline(never)]
+fn badge(api: &KrxApiTable, x: i16, y: i16, k: &[u8], l: &[u8]) {
+    draw_key_badge(api, x, y, k, l);
+}
+
 fn vis(y: i16) -> bool {
     y >= 2 && y <= 68
 }
@@ -72,23 +84,14 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     let ysub = 36 - sy;
     if vis(ysub) {
-        let mut p = push_u16_dec(&mut st.fmt_buf, 0, free_kb as u16, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b" KB free");
-        api.draw_text(4, ysub, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-
-        let mut f = push_u16_dec(&mut st.fmt_buf, 0, st.active_files, 1);
-        f = copy_bytes(&mut st.fmt_buf, f, b" files");
-        api.draw_text(120, ysub, subslice(&st.fmt_buf, 0, f), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        draw_num_sfx(api, st, 4, ysub, free_kb as u16, b" KB free", ALIGN_LEFT);
+        draw_num_sfx(api, st, 120, ysub, st.active_files, b" files", ALIGN_RIGHT);
     }
 
-    // ── Section 2: Folder Breakdown (y = 43..88) ────────────────────────────
-    let ydiv1 = 41 - sy;
-    if ydiv1 >= 9 && ydiv1 <= 63 {
-        api.fill_rect(4, ydiv1, 116, 1, COLOR_FILL);
-    }
-    let yhdr1 = 49 - sy;
-    if vis(yhdr1) {
-        api.draw_text(4, yhdr1, b"Folders", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    // ── Section 2: Folder Breakdown (y = 43..88, zero harsh divider lines!) ─
+    let yhdr1 = 44 - sy;
+    if yhdr1 >= 8 && yhdr1 <= 56 {
+        badge(api, 4, yhdr1, b"FOLDERS", b"");
     }
     const DNAMES: &[u8] = b"Apps & Modules\0User Data\0Preferences\0System\0";
     let mut d = 0u8;
@@ -97,51 +100,34 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         if vis(yd) {
             api.draw_text(4, yd, nth_packed_slice(DNAMES, d), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
             let kb = (unsafe { *st.dir_bytes.get_unchecked(d as usize) } + 512) >> 10;
-            let mut p = push_u16_dec(&mut st.fmt_buf, 0, kb as u16, 1);
-            p = copy_bytes(&mut st.fmt_buf, p, b" KB");
-            api.draw_text(120, yd, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+            draw_num_sfx(api, st, 120, yd, kb as u16, b" KB", ALIGN_RIGHT);
         }
         d += 1;
     }
 
     // ── Section 3: Flash Health & Endurance (y = 92..118) ───────────────────
-    let ydiv2 = 91 - sy;
-    if ydiv2 >= 9 && ydiv2 <= 63 {
-        api.fill_rect(4, ydiv2, 116, 1, COLOR_FILL);
-    }
-    let yhl = 100 - sy;
-    if vis(yhl) {
-        let wear_pct = udiv32(api, st.wear, 1000).min(100) as u8;
+    let yhl = 95 - sy;
+    if yhl >= 8 && yhl <= 56 {
+        let wear_pct = (st.wear >> 10).min(100) as u8;
         let health = 100u8.saturating_sub(wear_pct);
-        api.draw_text(4, yhl, b"Flash Health", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        let mut p = push_u16_dec(&mut st.fmt_buf, 0, health as u16, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b"%");
-        api.draw_text(120, yhl, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        let gi = if health >= 80 { 2 } else if health >= 40 { 1 } else { 0 };
+        badge(api, 4, yhl, b"HEALTH", nth_packed_slice(b"WORN\0FAIR\0GOOD\0", gi));
+        draw_num_sfx(api, st, 120, yhl + 5, health as u16, b"%", ALIGN_RIGHT);
     }
     let yw = 110 - sy;
     if vis(yw) {
-        let mut p = push_u16_dec(&mut st.fmt_buf, 0, st.wear.min(65535) as u16, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b" erases");
-        api.draw_text(4, yw, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-
+        draw_num_sfx(api, st, 4, yw, st.wear.min(65535) as u16, b" erases", ALIGN_LEFT);
         let r_kb = (st.recl_sec as u32) << 2;
-        let mut rp = push_u16_dec(&mut st.fmt_buf, 0, r_kb as u16, 1);
-        rp = copy_bytes(&mut st.fmt_buf, rp, b" KB recl");
-        api.draw_text(120, yw, subslice(&st.fmt_buf, 0, rp), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        draw_num_sfx(api, st, 120, yw, r_kb as u16, b" KB recl", ALIGN_RIGHT);
     }
 
-    // ── Section 4: Format User Data Pill (y = 116..129) ─────────────────────
-    let ybtn = 116 - sy;
-    if ybtn >= 8 && ybtn <= 52 {
-        let active = st.fmt_focused != 0;
-        if active {
-            api.fill_rect(14, ybtn, 96, 13, COLOR_FILL);
-            api.clear_corners(14, ybtn, 96, 13);
-            api.draw_text(62, ybtn + 9, b"Format Storage", FONT_MUMATRIX, COLOR_CLEAR, ALIGN_CENTER);
+    // ── Section 4: Format User Data Action (y = 118..129) ───────────────────
+    let ybtn = 118 - sy;
+    if ybtn >= 8 && ybtn <= 54 {
+        if st.fmt_focused != 0 {
+            badge(api, 26, ybtn, b"M", b"Format Storage");
         } else {
-            api.draw_rect(14, ybtn, 96, 13, COLOR_FILL);
-            api.clear_corners(14, ybtn, 96, 13);
-            api.draw_text(62, ybtn + 9, b"Format Storage", FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+            api.draw_text(62, ybtn + 5, b"Format Storage", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
         }
     }
 

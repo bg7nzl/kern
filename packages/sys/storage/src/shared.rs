@@ -1,9 +1,9 @@
 //! Shared State for `storage.mod` (Kinetic-Scrollable Storage & Flash Health Manager).
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{
-    byte_at, call_paged, copy_bytes, fill_bytes, push_u16_dec, set_byte,
-    set_status_title as set_title, subslice, udiv32,
+    byte_at, call_paged, copy_bytes, draw_key_badge, draw_key_badge_box, draw_key_badge_right,
+    fill_bytes, push_u16_dec, set_byte, set_status_title as set_title, subslice, udiv32,
 };
 
 pub const PAGE_SCAN: u8 = 0;
