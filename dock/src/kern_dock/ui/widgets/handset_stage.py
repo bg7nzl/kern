@@ -83,6 +83,7 @@ class HandsetStage(Gtk.Box):
         on_toggle_keyboard: Callable[[], None],
         on_record: Callable[[], None],
         on_snapshot: Callable[[], None],
+        on_open_hardware: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.runtime = runtime
@@ -91,6 +92,7 @@ class HandsetStage(Gtk.Box):
         self._on_toggle_keyboard = on_toggle_keyboard
         self._on_record = on_record
         self._on_snapshot = on_snapshot
+        self._on_open_hardware = on_open_hardware
 
         self.add_css_class("handset-stage")
         self.set_hexpand(False)
@@ -100,6 +102,7 @@ class HandsetStage(Gtk.Box):
         self.pressed_keys: set[str] = set()
         self.long_pressing: set[str] = set()
         self._hovered_key: str | None = None
+        self._hovered_probe: tuple[str, str, str, tuple[float, float, float, float]] | None = None
         self._pointer_active_key: str | None = None
         self._press_anim: dict[str, float] = {}
         self._hover_anim: dict[str, float] = {}
@@ -116,6 +119,8 @@ class HandsetStage(Gtk.Box):
         self.area.set_margin_top(6)
         self.area.set_margin_start(10)
         self.area.set_margin_end(10)
+        self.area.set_has_tooltip(True)
+        self.area.connect("query-tooltip", self._on_query_tooltip)
         self.area.set_draw_func(self._draw)
 
         g_l = Gtk.GestureClick(button=1)
@@ -131,8 +136,8 @@ class HandsetStage(Gtk.Box):
         self.area.add_controller(g_r)
 
         g_m = Gtk.EventControllerMotion()
-        g_m.connect("motion", lambda _c, x, y: self._set_hovered(self._hit_test(x, y)))
-        g_m.connect("leave", lambda _c: self._set_hovered(None))
+        g_m.connect("motion", self._on_motion)
+        g_m.connect("leave", lambda _c: (self._set_hovered(None), self._set_hovered_probe(None)))
         self.area.add_controller(g_m)
 
         # Drag-and-drop (.kfw, .bin, .krx, or KernFS files right onto the radio)
@@ -442,7 +447,29 @@ class HandsetStage(Gtk.Box):
         )
         if self.alt_hints:
             self._draw_key_hints(cr)
+        if self._hovered_probe is not None and self._hovered_key is None:
+            _pid, _title, _detail, (rx, ry, rw, rh) = self._hovered_probe
+            round_rect(cr, rx - 1.5, ry - 1.5, rw + 3.0, rh + 3.0, 4.5)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.65)
+            cr.set_line_width(1.1)
+            cr.stroke()
         cr.restore()
+
+    def _on_query_tooltip(self, _widget: Gtk.Widget, x: int, y: int, _kb: bool, tooltip: Gtk.Tooltip) -> bool:
+        """Native GTK4 tooltip for PCB/bench hardware components (GNOME HIG compliant)."""
+        if self._hit_test(float(x), float(y)) is not None:
+            return False
+        probe = self._hit_test_probe(float(x), float(y))
+        if probe is None:
+            return False
+        _pid, title, detail, _rect = probe
+        tooltip.set_markup(
+            f"<b>{GLib.markup_escape_text(title)}</b>\n"
+            f"<small>{GLib.markup_escape_text(detail)}</small>"
+        )
+        return True
 
     def _draw_key_hints(self, cr: Any) -> None:
         hints = {action: keyval_label(names[0]) for action, _d, names in KEY_BINDINGS}
@@ -461,20 +488,48 @@ class HandsetStage(Gtk.Box):
             cr.stroke()
             draw_pango_text(cr, label, bx + bw * 0.5, by + 9.0, font_desc="Sans Bold 8", rgba=(0.95, 0.97, 1.0, 1.0), halign="center")
 
-    def _hit_test(self, x: float, y: float) -> str | None:
+    def _to_logical(self, x: float, y: float) -> tuple[float, float] | None:
         lw, lh = compute_handset_geometry(self.runtime.active_model)
         w, h = self.area.get_width(), self.area.get_height()
         if w <= 0 or h <= 0:
             return None
         scale = min(w / float(lw), h / float(lh))
-        lx = (x - (w - lw * scale) * 0.5) / scale
-        ly = (y - (h - lh * scale) * 0.5) / scale
-        return hit_test_handset(self.renderer.hitboxes, lx, ly)
+        return (x - (w - lw * scale) * 0.5) / scale, (y - (h - lh * scale) * 0.5) / scale
+
+    def _hit_test(self, x: float, y: float) -> str | None:
+        pt = self._to_logical(x, y)
+        if pt is None:
+            return None
+        return hit_test_handset(self.renderer.hitboxes, pt[0], pt[1])
+
+    def _hit_test_probe(self, x: float, y: float) -> tuple[str, str, str, tuple[float, float, float, float]] | None:
+        if not self.renderer.probe_zones:
+            return None
+        pt = self._to_logical(x, y)
+        if pt is None:
+            return None
+        lx, ly = pt
+        for zone in self.renderer.probe_zones:
+            rx, ry, rw, rh = zone[3]
+            if rx <= lx <= rx + rw and ry <= ly <= ry + rh:
+                return zone
+        return None
+
+    def _on_motion(self, _c: Any, x: float, y: float) -> None:
+        kn = self._hit_test(x, y)
+        self._set_hovered(kn)
+        self._set_hovered_probe(None if kn else self._hit_test_probe(x, y))
 
     def _set_hovered(self, kn: str | None) -> None:
         if kn != self._hovered_key:
             self._hovered_key = kn
             self.ensure_anim_loop()
+
+    def _set_hovered_probe(self, probe: tuple[str, str, str, tuple[float, float, float, float]] | None) -> None:
+        if probe != self._hovered_probe:
+            self._hovered_probe = probe
+            self.area.set_cursor_from_name("pointer" if (probe is not None and probe[0] == "_swd") else None)
+            self.area.queue_draw()
 
     def _on_press(self, _g: Any, _n: int, x: float, y: float) -> None:
         kn = self._hit_test(x, y)
@@ -484,6 +539,11 @@ class HandsetStage(Gtk.Box):
         if kn:
             self._pointer_active_key = kn
             self.press_key(kn)
+            return
+        probe = self._hit_test_probe(x, y)
+        if probe is not None and probe[0] == "_swd" and self._on_open_hardware is not None:
+            self._on_open_hardware()
+            self._on_toast("Opened SWD Debug Probe")
 
     def _on_right_click(self, _g: Any, _n: int, x: float, y: float) -> None:
         kn = self._hit_test(x, y)

@@ -147,9 +147,19 @@ def launch_external_terminal(
 
 
 def open_path_in_os(target: str | Path) -> bool:
-    """Open a local path or URL using the OS desktop handler."""
+    """Open a local path or URI (including dav:// WebDAV mounts) using the OS desktop handler."""
     t = str(target)
-    for opener in ("xdg-open", "gio"):
+    if t.startswith(("dav://", "davs://", "webdav://")):
+        # Many Linux desktops lack an x-scheme-handler/dav MIME entry even when their native
+        # file manager supports dav:// directly via GVFS/KIO — invoke the file manager first.
+        for fm in ("nautilus", "dolphin", "nemo", "thunar", "caja"):
+            if shutil.which(fm):
+                try:
+                    subprocess.Popen([fm, t], start_new_session=True)
+                    return True
+                except Exception:
+                    continue
+    for opener in ("gio", "xdg-open"):
         if shutil.which(opener):
             cmd = [opener, "open", t] if opener == "gio" else [opener, t]
             try:

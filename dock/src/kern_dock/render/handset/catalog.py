@@ -195,7 +195,18 @@ MODELS: dict[str, HandsetSpec] = {
         armor_stops=((0.0, (0.11, 0.43, 0.21)), (0.5, (0.09, 0.36, 0.17)), (1.0, (0.07, 0.30, 0.14))),
         body_tone=(0.09, 0.38, 0.18),
         size=(340, 574),
-        description="Green PCB · SWD pads",
+        description="K5 FR-4 · SWD & snap domes",
+    ),
+    "pcb-k1": HandsetSpec(
+        id="pcb-k1",
+        label="K1-V5.0 Bare PCB",
+        chassis="pcb-k1",
+        palette="Classic Green",
+        accent=(0.18, 0.62, 0.98),
+        armor_stops=((0.0, (0.11, 0.45, 0.22)), (0.5, (0.08, 0.37, 0.18)), (1.0, (0.06, 0.30, 0.14))),
+        body_tone=(0.09, 0.40, 0.19),
+        size=(340, 574),
+        description="K1 FR-4 · BK1080 · PY25Q16",
     ),
 }
 
@@ -216,6 +227,8 @@ MODEL_ALIASES: dict[str, str] = {
     "naked": "k1-naked",
     "pcb": "pcb-r51",
     "r51": "pcb-r51",
+    "k1-pcb": "pcb-k1",
+    "k1-v5": "pcb-k1",
 }
 
 

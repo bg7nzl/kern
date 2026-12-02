@@ -441,8 +441,15 @@ class OverviewView:
             bsub.set_text("No reading")
 
         lval, lsub = self._tiles["link"]
-        lval.set_text("Demo" if lk.demo_mode else f"{lk.fps:.0f} fps")
-        lsub.set_text(f"TCP · {lk.rtt_ms:.1f} ms" if lk.is_emulated else f"{lk.rtt_ms:.1f} ms")
+        hz = int(lk.radio_state.get("rx_freq_hz") or 0)
+        mod = str(lk.radio_state.get("mod_name") or "").strip()
+        if hz > 0:
+            lval.set_text(f"{hz / 1e6:.3f} MHz")
+            rtt_s = f"{lk.rtt_ms:.1f} ms"
+            lsub.set_text(f"{mod} · {rtt_s}" if mod else rtt_s)
+        else:
+            lval.set_text(f"{lk.fps:.0f} fps" if not lk.demo_mode else "Live")
+            lsub.set_text(f"TCP · {lk.rtt_ms:.1f} ms" if lk.is_emulated else f"{lk.rtt_ms:.1f} ms")
 
         uval, usub = self._tiles["uptime"]
         up_ms = t.get("uptime_ms")

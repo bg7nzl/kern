@@ -299,22 +299,37 @@ def build_k1_clear(
             cr.set_source_rgba(0.75, 0.78, 0.82, 0.70)
             cr.fill()
 
-        # Signature vivid emerald-green internal PCB glow radiating around LCD & top bezel!
-        pat_g1 = cairo.RadialGradient(bx + bw * 0.50, by + 115.0, 38.0, bx + bw * 0.50, by + 135.0, 142.0)
-        pat_g1.add_color_stop_rgba(0.0, 0.12, 0.88, 0.28, 0.78)
-        pat_g1.add_color_stop_rgba(0.62, 0.10, 0.72, 0.24, 0.46)
-        pat_g1.add_color_stop_rgba(1.0, 0.12, 0.48, 0.20, 0.0)
-        cr.set_source(pat_g1)
-        round_rect(cr, bx + 12.0, by + 8.0, bw - 24.0, 240.0, 10.0)
+        # Authentic frosted-clear polycarbonate interior: softly diffused FR-4 PCB silhouette,
+        # copper bus hints, gold vias & internal speaker driver ring (no cartoonish neon glow!)
+        round_rect(cr, bx + 16.0, by + 12.0, bw - 32.0, bh - 28.0, 10.0)
+        pat_pcb = cairo.LinearGradient(bx + 16.0, by + 12.0, bx + bw - 16.0, by + bh - 16.0)
+        pat_pcb.add_color_stop_rgba(0.0, 0.08, 0.34, 0.17, 0.36)
+        pat_pcb.add_color_stop_rgba(0.5, 0.06, 0.28, 0.14, 0.30)
+        pat_pcb.add_color_stop_rgba(1.0, 0.05, 0.22, 0.11, 0.26)
+        cr.set_source(pat_pcb)
         cr.fill()
 
-        round_rect(cr, bx + 26.0, by + 4.0, bw - 52.0, 12.0, 4.0)
-        cr.set_source_rgba(0.14, 0.88, 0.28, 0.52)
+        # Subtle diffused internal speaker magnet ring & copper traces behind translucent shell
+        cr.new_path()
+        cr.arc(bx + bw * 0.50, by + 295.0, 56.0, 0, 2 * math.pi)
+        cr.set_source_rgba(0.10, 0.12, 0.14, 0.18)
+        cr.set_line_width(8.0)
+        cr.stroke()
+        cr.new_path()
+        cr.arc(bx + bw * 0.50, by + 295.0, 22.0, 0, 2 * math.pi)
+        cr.set_source_rgba(0.70, 0.74, 0.78, 0.18)
         cr.fill()
+
+        # Subtle gold via dots & diagonal frosted polycarbonate edge refraction highlights
+        for vx, vy in ((bx + 32.0, by + 44.0), (bx + bw - 32.0, by + 44.0), (bx + 26.0, by + 220.0), (bx + bw - 26.0, by + 220.0)):
+            cr.new_path()
+            cr.arc(vx, vy, 2.8, 0, 2 * math.pi)
+            cr.set_source_rgba(0.84, 0.72, 0.38, 0.42)
+            cr.fill()
 
         for rx, rw in ((bx + 9.0, 5.5), (bx + bw - 14.5, 5.5)):
             round_rect(cr, rx, by + 34.0, rw, bh - 70.0, 2.5)
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.34)
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.30)
             cr.fill()
         cr.restore()
     else:
@@ -342,11 +357,11 @@ def build_k1_clear(
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 50)
     if transparent:
-        round_rect(cr, lz_x - 8, lz_y - 8, lz_w + 16, lz_h + 16, 11.0)
-        cr.set_source_rgba(0.16, 0.90, 0.30, 0.34)
+        round_rect(cr, lz_x - 6, lz_y - 6, lz_w + 12, lz_h + 12, 10.0)
+        cr.set_source_rgba(0.88, 0.92, 0.95, 0.32)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.58)
-        cr.set_line_width(1.2)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.56)
+        cr.set_line_width(1.1)
         cr.stroke()
     rend._lcd_rect = _draw_lcd_bezel(cr, lz_x, lz_y, lz_w, lz_h, lcd_st, radius=7.0, chamfer=3.5 if transparent else 5.5, glow_alpha=0.14)
 

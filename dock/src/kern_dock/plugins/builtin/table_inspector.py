@@ -236,7 +236,7 @@ class TableInspectorPlugin:
                 subtitle=GLib.markup_escape_text(sub),
                 activatable=True,
             )
-            row.add_suffix(Gtk.Image(icon_name="accessories-text-editor-symbolic", tooltip_text="Inspect Record Hex"))
+            row.add_suffix(Gtk.Image(icon_name="kern-hex-symbolic", tooltip_text="Inspect Record Hex"))
             row.connect("activated", lambda _r, d=rec["raw"], t=f"{rec['name']} ({off_s})": self._show_hex(d, t))
             self._list_box.append(row)
 
@@ -299,7 +299,7 @@ class TableInspectorPlugin:
         srch_t.add_css_class("flat")
         bar.append(srch_t)
 
-        self._hex_btn = Gtk.Button(icon_name="accessories-text-editor-symbolic", tooltip_text="Inspect Full Table Hex", sensitive=False)
+        self._hex_btn = Gtk.Button(icon_name="kern-hex-symbolic", tooltip_text="Inspect Full Table Hex", sensitive=False)
         self._hex_btn.add_css_class("flat")
         self._hex_btn.connect("clicked", lambda _b: self._show_hex(self._raw_bytes, Path(RADIO_TABLES[self._cur_table_idx][0]).name))
         bar.append(self._hex_btn)

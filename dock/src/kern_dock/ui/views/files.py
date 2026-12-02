@@ -15,6 +15,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import kernfs_mount
 
+from ...system.desktop import open_path_in_os
 from ..runtime import DockRuntime
 from ..widgets.hex_view import show_remote_hex_viewer_dialog
 from ..widgets.util import file_icon_name, fmt_size
@@ -373,7 +374,7 @@ class FilesView:
                 chev.add_css_class("dim-label")
                 line.append(chev)
             else:
-                hv = Gtk.Button(icon_name="accessories-text-editor-symbolic", tooltip_text=f"Inspect Hex ({name})", valign=Gtk.Align.CENTER)
+                hv = Gtk.Button(icon_name="kern-hex-symbolic", tooltip_text=f"Inspect Hex ({name})", valign=Gtk.Align.CENTER)
                 hv.add_css_class("flat")
                 hv.connect("clicked", lambda _b, p=full, n=name: self._on_hex_view(p, n))
                 line.append(hv)
@@ -518,8 +519,8 @@ class FilesView:
 
             def _w() -> None:
                 try:
-                    port = lk.start_dav(http_port=0, read_only=ro)
-                    GLib.idle_add(self._on_toast, f"Mounted KernFS on dav://127.0.0.1:{port}/")
+                    lk.start_dav(http_port=0, read_only=ro)
+                    GLib.idle_add(self._on_toast, f"Mounted KernFS on dav://127.0.0.1:{lk.dav_port}/")
                 except Exception as exc:
                     GLib.idle_add(self._on_toast, f"Mount failed: {exc}")
                 finally:
@@ -536,10 +537,5 @@ class FilesView:
         target = lk.dav_open_target or (f"dav://127.0.0.1:{lk.dav_port}/" if lk.dav_server else "")
         if not target:
             return
-        try:
-            Gio.AppInfo.launch_default_for_uri(
-                target if "://" in target else Path(target).as_uri(),
-                None,
-            )
-        except Exception as exc:
-            self._on_toast(f"Open failed: {exc}")
+        if not open_path_in_os(target):
+            self._on_toast(f"No file manager found to open {target}")

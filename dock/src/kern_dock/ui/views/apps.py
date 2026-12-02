@@ -92,7 +92,7 @@ class AppsView:
         self.prev_hdr_row.add_prefix(self.prev_icon_slot)
 
         self.prev_hex_btn = Gtk.Button(
-            icon_name="accessories-text-editor-symbolic",
+            icon_name="kern-hex-symbolic",
             valign=Gtk.Align.CENTER,
             tooltip_text="Inspect Package Hex",
         )
@@ -479,7 +479,7 @@ class AppsView:
                 lock.add_css_class("dim-label")
                 row.add_suffix(lock)
 
-            hex_b = Gtk.Button(icon_name="accessories-text-editor-symbolic", valign=Gtk.Align.CENTER, tooltip_text=f"Inspect {name} Hex")
+            hex_b = Gtk.Button(icon_name="kern-hex-symbolic", valign=Gtk.Align.CENTER, tooltip_text=f"Inspect {name} Hex")
             hex_b.add_css_class("flat")
             hex_b.connect("clicked", lambda _b, p=full, n=name: self._inspect_app_hex(p, n))
             row.add_suffix(hex_b)

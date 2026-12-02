@@ -85,13 +85,10 @@ class RadioBridgesPlugin:
             pass
 
     def _open_uri(self, uri: str) -> None:
-        try:
-            from gi.repository import Gio
+        from ...system.desktop import open_path_in_os
 
-            Gio.AppInfo.launch_default_for_uri(uri, None)
-        except Exception as exc:
-            if self._ctx:
-                self._ctx.toast(f"Could not open {uri}: {exc}")
+        if not open_path_in_os(uri) and self._ctx:
+            self._ctx.toast(f"Could not open {uri}")
 
     def _refresh_ui(self) -> None:
         try:
@@ -282,8 +279,8 @@ class RadioBridgesPlugin:
         lk = self._ctx.link
         try:
             if active:
-                p = lk.start_dav(http_port=0, read_only=self._ctx._runtime.security.policy.read_only)
-                self._ctx.toast(f"WebDAV mounted on dav://127.0.0.1:{p}/")
+                lk.start_dav(http_port=0, read_only=self._ctx._runtime.security.policy.read_only)
+                self._ctx.toast(f"WebDAV mounted on dav://127.0.0.1:{lk.dav_port}/")
             else:
                 lk.stop_dav()
                 self._ctx.toast("WebDAV stopped")

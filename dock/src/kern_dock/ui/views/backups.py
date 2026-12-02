@@ -1,7 +1,9 @@
-"""Backups View: native Libadwaita snapshot creator (.kfw, .zip, calib) & archive inspector."""
+"""Backups View: GNOME-native backup vault, 1-click snapshots, live diff & selective restore."""
 
 from __future__ import annotations
 
+import datetime
+import os
 import re
 import threading
 import time
@@ -21,14 +23,49 @@ from ...device.firmware import (
     inspect_backup_file,
     restore_backup_to_backend,
 )
+from ...system.desktop import open_path_in_os
 from ..runtime import DockRuntime
 from ..widgets.app_icon import inspect_krx_metadata, make_app_icon_widget
 from ..widgets.hex_view import detect_binary_format, show_hex_viewer_dialog
 from ..widgets.util import fmt_size
 
 
+def backups_vault_dir() -> Path:
+    """XDG_DATA_HOME-compliant local backup vault (~/.local/share/kern-dock/backups)."""
+    data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    return data / "kern-dock" / "backups"
+
+
+def _fmt_timestamp(ts: float) -> str:
+    dt = datetime.datetime.fromtimestamp(ts)
+    today = datetime.date.today()
+    if dt.date() == today:
+        return f"Today, {dt.strftime('%H:%M')}"
+    if dt.date() == today - datetime.timedelta(days=1):
+        return f"Yesterday, {dt.strftime('%H:%M')}"
+    return dt.strftime("%b %d, %Y · %H:%M")
+
+
+def _describe_vault_file(p: Path) -> tuple[str, str, str]:
+    """Return (title, scope_tag, icon_name) from a vault backup filename without parsing the whole archive."""
+    stem = p.stem
+    ext = p.suffix.lower()
+    # Standard naming: <radio_slug>_<kernfs|calib>_YYYYMMDD_HHMMSS.<ext>
+    m = re.match(r"^(.+?)_(kernfs|calib)_(\d{8}_\d{6})$", stem)
+    if m:
+        radio = m.group(1).replace("_", " ").upper()
+        scope = "Calibration" if m.group(2) == "calib" else "Full Backup"
+        icon = "security-high-symbolic" if m.group(2) == "calib" else "drive-harddisk-symbolic"
+        return f"{radio} · {scope}", scope, icon
+    if ext == ".dat":
+        return p.name, "Calibration", "security-high-symbolic"
+    if ext == ".zip":
+        return p.name, "Archive", "package-x-generic-symbolic"
+    return p.name, "Snapshot", "drive-harddisk-symbolic"
+
+
 class BackupsView:
-    """Native Libadwaita backup creator, verified archive inspector & selective extractor."""
+    """Dedicated backup manager: managed vault, 1-click snapshots, live diff & selective restore."""
 
     def __init__(
         self,
@@ -45,83 +82,139 @@ class BackupsView:
         self._on_confirm = on_confirm
         self._on_progress = on_progress
         self._loaded_backup: dict[str, Any] | None = None
+        self._diff_map: dict[str, str] = {}
         self._busy: bool = False
         self._filter_q: str = ""
+        self._vault_files: list[Path] = []
 
         self.widget = self._build()
+        self.widget.connect("map", lambda _w: self.refresh_vault())
 
         runtime.events.subscribe("link.connected", lambda _e: self._sync_sensitivity(), main_thread=True)
         runtime.events.subscribe("link.disconnected", lambda _e: self._sync_sensitivity(), main_thread=True)
         runtime.events.subscribe("security.changed", lambda _e: self._sync_sensitivity(), main_thread=True)
+        self.refresh_vault()
         self._sync_sensitivity()
 
     def _build(self) -> Gtk.Box:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         page = Adw.PreferencesPage()
 
-        # === 1. CREATE BACKUP ===
-        grp_new = Adw.PreferencesGroup(
-            title="Create Backup",
-            description="Snapshot KernFS files or factory calibration from the connected radio",
+        # === 1. QUICK BACKUP (1-click into managed vault + menu for calibration / export) ===
+        grp_top = Adw.PreferencesGroup(title="Backup")
+        self.hero_row = Adw.ActionRow(
+            title="Radio Backup",
+            subtitle="No backups saved yet",
         )
-        self._online_rows: list[Any] = []
-        for title, sub, icon, fmt, calib_only in (
-            ("Full Snapshot (.kfw)", "Ascon-Hash256 verified container (/user, /pref, /apps, /sys)", "drive-harddisk-symbolic", "kfw", False),
-            ("Portable Archive (.zip)", "Standard ZIP archive with JSON manifest", "package-x-generic-symbolic", "zip", False),
-            ("Factory Calibration (.kfw)", "Signed /sys/calib.dat &amp; /sys/calib.sig", "security-high-symbolic", "kfw", True),
-            ("Raw Calibration (.dat)", "Exact 512-byte calibration dump", "document-save-symbolic", "raw", True),
+        self.hero_row.add_prefix(Gtk.Image(icon_name="drive-harddisk-symbolic"))
+
+        self.backup_split = Adw.SplitButton(
+            label="Back Up Now",
+            valign=Gtk.Align.CENTER,
+            tooltip_text="Save a verified .kfw snapshot to the backup vault",
+        )
+        self.backup_split.add_css_class("suggested-action")
+        self.backup_split.connect("clicked", lambda _b: self.create_vault_backup(calib_only=False))
+
+        # Native GMenu for secondary backup & export options
+        b_actions = Gio.SimpleActionGroup()
+        for name, cb in (
+            ("calib-vault", lambda: self.create_vault_backup(calib_only=True)),
+            ("export-zip", lambda: self.run_backup(fmt="zip", calib_only=False)),
+            ("export-raw", lambda: self.run_backup(fmt="raw", calib_only=True)),
+            ("import", self.open_inspect_picker),
         ):
-            row = Adw.ActionRow(title=title, subtitle=sub, activatable=True)
-            row.add_prefix(Gtk.Image(icon_name=icon))
-            row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-            row.connect("activated", lambda _r, f=fmt, c=calib_only: self.run_backup(fmt=f, calib_only=c))
-            grp_new.add(row)
-            self._online_rows.append(row)
-        page.add(grp_new)
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", lambda _a, _p, f=cb: f())
+            b_actions.add_action(act)
+        root.insert_action_group("bkp", b_actions)
 
-        # === 2. INSPECT & RESTORE ===
-        grp_ins = Adw.PreferencesGroup(title="Inspect &amp; Restore")
-        self.inspect_hdr = Adw.ActionRow(title="No Backup Open", subtitle="Open or drop a .kfw, .zip, or .dat file")
-        self.inspect_hdr.add_prefix(Gtk.Image(icon_name="folder-open-symbolic"))
+        b_menu = Gio.Menu()
+        s_vault = Gio.Menu()
+        s_vault.append("Calibration Backup (.kfw)", "bkp.calib-vault")
+        b_menu.append_section(None, s_vault)
+        s_exp = Gio.Menu()
+        s_exp.append("Export Archive (.zip)…", "bkp.export-zip")
+        s_exp.append("Export Raw Calibration (.dat)…", "bkp.export-raw")
+        b_menu.append_section(None, s_exp)
+        s_imp = Gio.Menu()
+        s_imp.append("Open Backup File…", "bkp.import")
+        b_menu.append_section(None, s_imp)
+        self.backup_split.set_menu_model(b_menu)
 
-        open_b = Gtk.Button(label="Open…", valign=Gtk.Align.CENTER)
-        open_b.connect("clicked", lambda _b: self.open_inspect_picker())
-        self.inspect_hdr.add_suffix(open_b)
+        self.hero_row.add_suffix(self.backup_split)
+        grp_top.add(self.hero_row)
+        page.add(grp_top)
 
-        self.restore_btn = Gtk.Button(label="Restore…", valign=Gtk.Align.CENTER, visible=False)
+        # === 2. SAVED BACKUPS (Managed Local Vault) ===
+        self.vault_group = Adw.PreferencesGroup(title="Saved Backups")
+        vault_hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        imp_b = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Open or Import Backup File…")
+        imp_b.add_css_class("flat")
+        imp_b.connect("clicked", lambda _b: self.open_inspect_picker())
+        folder_b = Gtk.Button(icon_name="folder-open-symbolic", tooltip_text="Open Backups Folder")
+        folder_b.add_css_class("flat")
+        folder_b.connect("clicked", lambda _b: self._open_vault_folder())
+        vault_hdr_box.append(imp_b)
+        vault_hdr_box.append(folder_b)
+        self.vault_group.set_header_suffix(vault_hdr_box)
+
+        self.vault_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.vault_list.add_css_class("boxed-list")
+        self.vault_group.add(self.vault_list)
+        page.add(self.vault_group)
+
+        # === 3. SELECTED BACKUP (Inspect, Compare & Selective Restore) ===
+        self.detail_group = Adw.PreferencesGroup(title="Selected Backup", visible=False)
+        self.inspect_hdr = Adw.ActionRow(title="", subtitle="", title_lines=1, subtitle_lines=1)
+        self.inspect_icon = Gtk.Image(icon_name="drive-harddisk-symbolic")
+        self.inspect_hdr.add_prefix(self.inspect_icon)
+
+        self.compare_btn = Gtk.Button(
+            icon_name="view-dual-symbolic",
+            valign=Gtk.Align.CENTER,
+            tooltip_text="Compare with Connected Radio",
+        )
+        self.compare_btn.add_css_class("flat")
+        self.compare_btn.connect("clicked", lambda _b: self._compare_with_radio())
+        self.inspect_hdr.add_suffix(self.compare_btn)
+
+        extract_all = Gtk.Button(
+            icon_name="document-save-symbolic",
+            valign=Gtk.Align.CENTER,
+            tooltip_text="Extract All Files…",
+        )
+        extract_all.add_css_class("flat")
+        extract_all.connect("clicked", lambda _b: self._extract_all())
+        self.inspect_hdr.add_suffix(extract_all)
+
+        self.restore_btn = Gtk.Button(label="Restore", valign=Gtk.Align.CENTER)
         self.restore_btn.add_css_class("suggested-action")
         self.restore_btn.connect("clicked", lambda _b: self._confirm_restore_loaded())
         self.inspect_hdr.add_suffix(self.restore_btn)
 
-        self.close_btn = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Close Archive", visible=False)
+        self.close_btn = Gtk.Button(
+            icon_name="window-close-symbolic",
+            valign=Gtk.Align.CENTER,
+            tooltip_text="Close",
+        )
         self.close_btn.add_css_class("flat")
         self.close_btn.connect("clicked", lambda _b: self._close_loaded())
         self.inspect_hdr.add_suffix(self.close_btn)
-        grp_ins.add(self.inspect_hdr)
+        self.detail_group.add(self.inspect_hdr)
 
-        self.prop_fmt = Adw.ActionRow(title="Format &amp; Integrity", subtitle="", visible=False)
+        self.prop_fmt = Adw.ActionRow(title="Format &amp; Integrity", subtitle="")
         self.prop_fmt.add_css_class("property")
-        grp_ins.add(self.prop_fmt)
+        self.detail_group.add(self.prop_fmt)
 
-        self.prop_summary = Adw.ActionRow(title="Contents", subtitle="", visible=False)
-        self.prop_summary.add_css_class("property")
-        grp_ins.add(self.prop_summary)
-        page.add(grp_ins)
-
-        # === 3. ARCHIVE CONTENTS ===
-        self.entries_group = Adw.PreferencesGroup(title="Archive Contents", visible=False)
-        extract_all = Gtk.Button(label="Extract All…", valign=Gtk.Align.CENTER)
-        extract_all.connect("clicked", lambda _b: self._extract_all())
-        self.entries_group.set_header_suffix(extract_all)
-
-        self.filter_entry = Gtk.SearchEntry(placeholder_text="Filter archive files…", margin_bottom=8, visible=False)
+        self.filter_entry = Gtk.SearchEntry(placeholder_text="Filter backup files…", margin_top=10, margin_bottom=6, visible=False)
         self.filter_entry.connect("search-changed", self._on_filter_changed)
-        self.entries_group.add(self.filter_entry)
+        self.detail_group.add(self.filter_entry)
 
-        self.entries_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.entries_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, margin_top=8)
         self.entries_list.add_css_class("boxed-list")
-        self.entries_group.add(self.entries_list)
-        page.add(self.entries_group)
+        self.detail_group.add(self.entries_list)
+        page.add(self.detail_group)
 
         root.append(page)
         drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
@@ -130,6 +223,117 @@ class BackupsView:
         drop.connect("drop", self._on_drop)
         root.add_controller(drop)
         return root
+
+    def _open_vault_folder(self) -> None:
+        vdir = backups_vault_dir()
+        vdir.mkdir(parents=True, exist_ok=True)
+        open_path_in_os(vdir)
+
+    def refresh_vault(self) -> None:
+        vdir = backups_vault_dir()
+        files: list[Path] = []
+        if vdir.is_dir():
+            for p in vdir.iterdir():
+                if p.is_file() and p.suffix.lower() in (".kfw", ".zip", ".dat"):
+                    files.append(p)
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        self._vault_files = files
+
+        # Update hero summary
+        if files:
+            newest = files[0]
+            st = newest.stat()
+            self.hero_row.set_subtitle(
+                GLib.markup_escape_text(f"Last backup: {_fmt_timestamp(st.st_mtime)} · {fmt_size(st.st_size)}")
+            )
+        else:
+            self.hero_row.set_subtitle("No backups saved yet · Verified Ascon-Hash256 snapshots")
+
+        # Rebuild vault list
+        c = self.vault_list.get_first_child()
+        while c is not None:
+            n = c.get_next_sibling()
+            self.vault_list.remove(c)
+            c = n
+
+        if not files:
+            empty = Adw.ActionRow(
+                title="No Saved Backups",
+                subtitle="Click Back Up Now or drop a .kfw, .zip, or .dat file here",
+            )
+            empty.set_sensitive(False)
+            self.vault_list.append(empty)
+            return
+
+        lk = self.runtime.link
+        can_restore_online = (
+            lk.connected
+            and lk.link_mode == "rigwire"
+            and lk.fs_backend is not None
+            and not self._busy
+            and not self.runtime.security.hardened
+            and not self.runtime.security.policy.read_only
+        )
+        loaded_path = Path(self._loaded_backup["path"]) if self._loaded_backup else None
+
+        for p in files:
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            title, _scope, icon = _describe_vault_file(p)
+            sub = f"{_fmt_timestamp(st.st_mtime)} · {fmt_size(st.st_size)} · {p.suffix.lstrip('.').upper()}"
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(title),
+                subtitle=GLib.markup_escape_text(sub),
+                activatable=True,
+            )
+            row.add_prefix(Gtk.Image(icon_name=icon))
+            row.connect("activated", lambda _r, path=p: self.load_backup_file(path))
+
+            if loaded_path == p:
+                sel = Gtk.Image(icon_name="object-select-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Selected")
+                sel.add_css_class("accent")
+                row.add_suffix(sel)
+
+            if p.suffix.lower() in (".kfw", ".zip"):
+                rb = Gtk.Button(
+                    icon_name="document-revert-symbolic",
+                    valign=Gtk.Align.CENTER,
+                    tooltip_text="Restore to Radio",
+                    sensitive=can_restore_online,
+                )
+                rb.add_css_class("flat")
+                rb.connect("clicked", lambda _b, path=p: self._confirm_restore_path(path))
+                row.add_suffix(rb)
+
+            db = Gtk.Button(
+                icon_name="user-trash-symbolic",
+                valign=Gtk.Align.CENTER,
+                tooltip_text="Delete Backup",
+            )
+            db.add_css_class("flat")
+            db.connect("clicked", lambda _b, path=p: self._confirm_delete_vault_file(path))
+            row.add_suffix(db)
+            self.vault_list.append(row)
+
+    def _confirm_delete_vault_file(self, path: Path) -> None:
+        def _do() -> None:
+            try:
+                if self._loaded_backup and Path(self._loaded_backup["path"]) == path:
+                    self._close_loaded()
+                path.unlink(missing_ok=True)
+                self.refresh_vault()
+                self._on_toast(f"Deleted {path.name}")
+            except Exception as exc:
+                self._on_toast(f"Delete failed: {exc}")
+
+        self._on_confirm(
+            f"Delete {path.name}?",
+            "This backup file will be permanently removed from your local backups folder.",
+            "Delete",
+            _do,
+        )
 
     def _on_drop(self, _t: Any, value: Any, _x: float, _y: float) -> bool:
         self.widget.remove_css_class("drop-active")
@@ -144,19 +348,18 @@ class BackupsView:
 
     def _close_loaded(self) -> None:
         self._loaded_backup = None
+        self._diff_map.clear()
         self._filter_q = ""
         self.filter_entry.set_text("")
-        self.inspect_hdr.set_title("No Backup Open")
-        self.inspect_hdr.set_subtitle("Open or drop a .kfw, .zip, or .dat file")
-        for w in (self.restore_btn, self.close_btn, self.prop_fmt, self.prop_summary, self.entries_group):
-            w.set_visible(False)
+        self.detail_group.set_visible(False)
+        self.refresh_vault()
         self._sync_sensitivity()
 
     def _sync_sensitivity(self) -> None:
         lk = self.runtime.link
         online = lk.connected and lk.link_mode == "rigwire" and lk.fs_backend is not None and not self._busy
-        for r in self._online_rows:
-            r.set_sensitive(online)
+        self.backup_split.set_sensitive(online)
+        self.compare_btn.set_sensitive(online and self._loaded_backup is not None)
         hard = self.runtime.security.hardened
         ro = self.runtime.security.policy.read_only
         can_restore = bool(
@@ -170,10 +373,29 @@ class BackupsView:
         self.restore_btn.set_tooltip_text(
             "Disabled in Safe Mode"
             if hard
-            else ("Disabled in Read-Only mode" if ro else ("Connect a RigWire radio first" if not online else "Restore backup to radio"))
+            else ("Disabled in Read-Only mode" if ro else ("Connect a RigWire radio first" if not online else "Restore all files to radio"))
         )
+        if self._vault_files:
+            self.refresh_vault()
+
+    def create_vault_backup(self, *, calib_only: bool = False) -> None:
+        """1-click verified .kfw backup directly into the managed local backup vault."""
+        if self._busy:
+            self._on_toast("A backup or restore is already in progress")
+            return
+        lk = self.runtime.link
+        if not lk.connected or lk.fs_backend is None:
+            self._on_toast("Connect a RigWire radio first")
+            return
+        vdir = backups_vault_dir()
+        vdir.mkdir(parents=True, exist_ok=True)
+        tag = "calib" if calib_only else "kernfs"
+        slug = re.sub(r"[^a-z0-9._-]+", "_", lk.volume_name.lower()).strip("_") or "radio"
+        dest = vdir / f"{slug}_{tag}_{time.strftime('%Y%m%d_%H%M%S')}.kfw"
+        self._execute_backup(dest=dest, fmt="kfw", calib_only=calib_only, refresh_vault=True)
 
     def run_backup(self, *, fmt: str, calib_only: bool) -> None:
+        """Export a backup (.kfw, .zip, or raw .dat) to a user-chosen path."""
         if self._busy:
             self._on_toast("A backup or restore is already in progress")
             return
@@ -184,57 +406,63 @@ class BackupsView:
         tag = "calib" if calib_only else "kernfs"
         ext = "dat" if fmt == "raw" else fmt
         slug = re.sub(r"[^a-z0-9._-]+", "_", lk.volume_name.lower()).strip("_") or "radio"
-        dlg = Gtk.FileDialog(title=f"Save .{ext} Backup")
+        dlg = Gtk.FileDialog(title=f"Export .{ext} Backup")
         dlg.set_initial_name(f"{slug}_{tag}_{time.strftime('%Y%m%d_%H%M%S')}.{ext}")
-        be, vname = lk.fs_backend, lk.volume_name
 
         def _picked(d: Any, res: Any) -> None:
             try:
                 dest = d.save_finish(res).get_path()
             except GLib.Error:
                 return
-            if not dest:
-                return
-            self._busy = True
-            self._sync_sensitivity()
-            self._on_progress(True, 0.0, "Reading radio files…")
-
-            def _w() -> None:
-                try:
-                    if fmt == "raw":
-                        blob = be.read_bytes("/sys/calib.dat")
-                    elif fmt == "zip":
-                        blob = build_zip_backup_from_backend(
-                            be,
-                            volume_name=vname,
-                            calib_only=calib_only,
-                            progress_cb=lambda f, m: GLib.idle_add(self._on_progress, True, f, m),
-                        )
-                    else:
-                        blob = build_kfw_backup_from_backend(
-                            be,
-                            volume_name=vname,
-                            calib_only=calib_only,
-                            progress_cb=lambda f, m: GLib.idle_add(self._on_progress, True, f, m),
-                        )
-                    out_p = Path(dest)
-                    out_p.write_bytes(blob)
-                    GLib.idle_add(self._on_toast, f"Saved {out_p.name} ({fmt_size(len(blob))})")
-                    GLib.idle_add(self.load_backup_file, out_p)
-                except Exception as exc:
-                    GLib.idle_add(self._on_toast, f"Backup failed: {exc}")
-                finally:
-                    def _done() -> bool:
-                        self._busy = False
-                        self._on_progress(False, 0.0, "")
-                        self._sync_sensitivity()
-                        return False
-
-                    GLib.idle_add(_done)
-
-            threading.Thread(target=_w, daemon=True).start()
+            if dest:
+                self._execute_backup(dest=Path(dest), fmt=fmt, calib_only=calib_only, refresh_vault=False)
 
         dlg.save(self.win, None, _picked)
+
+    def _execute_backup(self, *, dest: Path, fmt: str, calib_only: bool, refresh_vault: bool) -> None:
+        lk = self.runtime.link
+        be, vname = lk.fs_backend, lk.volume_name
+        if be is None:
+            return
+        self._busy = True
+        self._sync_sensitivity()
+        self._on_progress(True, 0.0, "Reading radio files…")
+
+        def _w() -> None:
+            try:
+                if fmt == "raw":
+                    blob = be.read_bytes("/sys/calib.dat")
+                elif fmt == "zip":
+                    blob = build_zip_backup_from_backend(
+                        be,
+                        volume_name=vname,
+                        calib_only=calib_only,
+                        progress_cb=lambda f, m: GLib.idle_add(self._on_progress, True, f, m),
+                    )
+                else:
+                    blob = build_kfw_backup_from_backend(
+                        be,
+                        volume_name=vname,
+                        calib_only=calib_only,
+                        progress_cb=lambda f, m: GLib.idle_add(self._on_progress, True, f, m),
+                    )
+                dest.write_bytes(blob)
+                GLib.idle_add(self._on_toast, f"Saved {dest.name} ({fmt_size(len(blob))})")
+                if refresh_vault:
+                    GLib.idle_add(self.refresh_vault)
+                GLib.idle_add(self.load_backup_file, dest)
+            except Exception as exc:
+                GLib.idle_add(self._on_toast, f"Backup failed: {exc}")
+            finally:
+                def _done() -> bool:
+                    self._busy = False
+                    self._on_progress(False, 0.0, "")
+                    self._sync_sensitivity()
+                    return False
+
+                GLib.idle_add(_done)
+
+        threading.Thread(target=_w, daemon=True).start()
 
     def open_inspect_picker(self) -> None:
         dlg = Gtk.FileDialog(title="Open Backup (.kfw, .zip, or .dat)")
@@ -256,25 +484,83 @@ class BackupsView:
             self._on_toast(f"Could not read backup: {exc}")
             return
         self._loaded_backup = info
+        self._diff_map.clear()
         entries = info["entries"]
         total_b = sum(int(e["size"]) for e in entries)
         prot_n = sum(1 for e in entries if e.get("protected"))
         ts = f" · {info['timestamp']}" if info.get("timestamp") else ""
+        prot_s = f" · {prot_n} /sys shielded" if prot_n else ""
 
-        self.inspect_hdr.set_title(GLib.markup_escape_text(Path(info["path"]).name))
-        self.inspect_hdr.set_subtitle(GLib.markup_escape_text(str(Path(info["path"]).parent)))
+        p_loaded = Path(info["path"])
+        nice_title, _scope, icon_name = _describe_vault_file(p_loaded)
+        self.inspect_icon.set_from_icon_name(icon_name)
+        self.inspect_hdr.set_title(GLib.markup_escape_text(nice_title))
+        self.inspect_hdr.set_tooltip_text(p_loaded.name)
+        self.inspect_hdr.set_subtitle(GLib.markup_escape_text(f"{len(entries)} file(s) · {fmt_size(total_b)}{prot_s}"))
         self.prop_fmt.set_subtitle(GLib.markup_escape_text(f"{info['format']}{ts}"))
-        prot_s = f" · {prot_n} protected /sys" if prot_n else ""
-        self.prop_summary.set_subtitle(GLib.markup_escape_text(f"{len(entries)} file(s) · {fmt_size(total_b)}{prot_s}"))
 
-        self.prop_fmt.set_visible(True)
-        self.prop_summary.set_visible(True)
-        self.close_btn.set_visible(True)
         self.restore_btn.set_visible(info["format"] in ("KFW (Ascon-Hash256)", "ZIP Archive"))
         self.filter_entry.set_visible(len(entries) > 6)
-        self.entries_group.set_visible(bool(entries))
+        self.detail_group.set_visible(True)
         self._render_entries()
+        self.refresh_vault()
         self._sync_sensitivity()
+
+    def _compare_with_radio(self) -> None:
+        if self._busy or not self._loaded_backup:
+            return
+        lk = self.runtime.link
+        if not lk.connected or lk.fs_backend is None:
+            self._on_toast("Connect a RigWire radio first")
+            return
+        be = lk.fs_backend
+        entries = list(self._loaded_backup["entries"])
+        self._busy = True
+        self._sync_sensitivity()
+        self._on_progress(True, 0.0, "Comparing backup with radio…")
+
+        def _w() -> None:
+            diff: dict[str, str] = {}
+            mod = miss = same = 0
+            try:
+                total = max(1, len(entries))
+                for i, e in enumerate(entries):
+                    rpath = str(e["path"])
+                    if rpath.startswith("/part_") and rpath.endswith(".bin"):
+                        continue
+                    bdata = bytes(e["data"])
+                    GLib.idle_add(self._on_progress, True, (i + 1) / total, f"Checking {rpath}…")
+                    try:
+                        live = be.read_bytes(rpath)
+                        if live == bdata:
+                            diff[rpath] = "same"
+                            same += 1
+                        else:
+                            diff[rpath] = "modified"
+                            mod += 1
+                    except Exception:
+                        diff[rpath] = "missing"
+                        miss += 1
+
+                def _apply() -> bool:
+                    self._diff_map = diff
+                    self._render_entries()
+                    self._on_toast(f"Compare: {mod} modified, {miss} missing on radio, {same} identical")
+                    return False
+
+                GLib.idle_add(_apply)
+            except Exception as exc:
+                GLib.idle_add(self._on_toast, f"Compare failed: {exc}")
+            finally:
+                def _done() -> bool:
+                    self._busy = False
+                    self._on_progress(False, 0.0, "")
+                    self._sync_sensitivity()
+                    return False
+
+                GLib.idle_add(_done)
+
+        threading.Thread(target=_w, daemon=True).start()
 
     def _render_entries(self) -> None:
         c = self.entries_list.get_first_child()
@@ -284,6 +570,15 @@ class BackupsView:
             c = n
         if not self._loaded_backup:
             return
+        lk = self.runtime.link
+        can_write = (
+            lk.connected
+            and lk.link_mode == "rigwire"
+            and lk.fs_backend is not None
+            and not self._busy
+            and not self.runtime.security.hardened
+            and not self.runtime.security.policy.read_only
+        )
         q = self._filter_q
         for e in sorted(self._loaded_backup["entries"], key=lambda x: str(x["path"])):
             rpath = str(e["path"])
@@ -306,12 +601,40 @@ class BackupsView:
                         size=28,
                     )
                 )
-            if e.get("protected"):
+
+            dstate = self._diff_map.get(rpath)
+            if dstate == "modified":
+                pill = Gtk.Label(label="Modified", valign=Gtk.Align.CENTER)
+                pill.add_css_class("status-pill")
+                pill.add_css_class("dfu")
+                row.add_suffix(pill)
+            elif dstate == "missing":
+                pill = Gtk.Label(label="Missing", valign=Gtk.Align.CENTER)
+                pill.add_css_class("status-pill")
+                pill.add_css_class("warn")
+                row.add_suffix(pill)
+            elif dstate == "same":
+                pill = Gtk.Label(label="Same", valign=Gtk.Align.CENTER)
+                pill.add_css_class("status-pill")
+                row.add_suffix(pill)
+
+            is_prot = bool(e.get("protected"))
+            if is_prot:
                 lock = Gtk.Image(icon_name="security-high-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Protected /sys file (shielded on restore)")
                 lock.add_css_class("dim-label")
                 row.add_suffix(lock)
+            else:
+                rb = Gtk.Button(
+                    icon_name="document-revert-symbolic",
+                    valign=Gtk.Align.CENTER,
+                    tooltip_text=f"Restore {rpath} to Radio",
+                    sensitive=can_write,
+                )
+                rb.add_css_class("flat")
+                rb.connect("clicked", lambda _b, p=rpath, d=data: self._confirm_restore_single(p, d))
+                row.add_suffix(rb)
 
-            hex_b = Gtk.Button(icon_name="accessories-text-editor-symbolic", valign=Gtk.Align.CENTER, tooltip_text=f"Inspect Hex ({rpath})")
+            hex_b = Gtk.Button(icon_name="kern-hex-symbolic", valign=Gtk.Align.CENTER, tooltip_text=f"Inspect Hex ({rpath})")
             hex_b.add_css_class("flat")
             hex_b.connect("clicked", lambda _b, d=data, p=rpath: show_hex_viewer_dialog(self.win, d, p))
             row.add_suffix(hex_b)
@@ -322,6 +645,47 @@ class BackupsView:
             row.add_suffix(ex_b)
 
             self.entries_list.append(row)
+
+    def _confirm_restore_single(self, rpath: str, data: bytes) -> None:
+        if self._busy:
+            return
+        lk = self.runtime.link
+        if not lk.connected or lk.fs_backend is None:
+            self._on_toast("Connect a RigWire radio first")
+            return
+        be = lk.fs_backend
+
+        def _do() -> None:
+            self._busy = True
+            self._sync_sensitivity()
+            self._on_progress(True, 0.5, f"Restoring {rpath}…")
+
+            def _w() -> None:
+                try:
+                    be.write_bytes(rpath, data)
+                    GLib.idle_add(self._on_toast, f"Restored {rpath} ({fmt_size(len(data))})")
+                    if rpath in self._diff_map:
+                        self._diff_map[rpath] = "same"
+                        GLib.idle_add(self._render_entries)
+                except Exception as exc:
+                    GLib.idle_add(self._on_toast, f"Restore failed: {exc}")
+                finally:
+                    def _done() -> bool:
+                        self._busy = False
+                        self._on_progress(False, 0.0, "")
+                        self._sync_sensitivity()
+                        return False
+
+                    GLib.idle_add(_done)
+
+            threading.Thread(target=_w, daemon=True).start()
+
+        self._on_confirm(
+            f"Restore {rpath}?",
+            f"Overwrite {rpath} ({fmt_size(len(data))}) on the connected radio with the copy from this backup?",
+            "Restore File",
+            _do,
+        )
 
     def _extract_all(self) -> None:
         if not self._loaded_backup:
@@ -371,19 +735,22 @@ class BackupsView:
         dlg.save(self.win, None, _picked)
 
     def _confirm_restore_loaded(self) -> None:
-        if self._busy or not self._loaded_backup:
+        if self._loaded_backup:
+            self._confirm_restore_path(Path(self._loaded_backup["path"]))
+
+    def _confirm_restore_path(self, path: Path) -> None:
+        if self._busy:
             return
         lk = self.runtime.link
         if not lk.connected or lk.fs_backend is None:
             self._on_toast("Connect a RigWire radio first")
             return
-        src = str(self._loaded_backup["path"])
         be = lk.fs_backend
         self._on_confirm(
-            f"Restore {Path(src).name}?",
+            f"Restore {path.name}?",
             "User, preference and app files on the radio will be replaced. Factory calibration in /sys is shielded.",
             "Restore",
-            lambda: self._run_restore(src, be),
+            lambda: self._run_restore(str(path), be),
         )
 
     def _run_restore(self, src: str, be: Any) -> None:

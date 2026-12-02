@@ -253,10 +253,6 @@ textview.wire-console text {
     font-size: 12px;
 }
 
-.timeline-card {
-    padding: 8px 10px;
-}
-
 .palette-search {
     font-size: 15px;
     padding: 8px 12px;

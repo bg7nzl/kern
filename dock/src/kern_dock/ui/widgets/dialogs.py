@@ -29,18 +29,14 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
     dlg = Adw.PreferencesDialog(title="Preferences")
 
     # =========================================================================
-    # Page 1: Dock & Handset
+    # Page 1: Dock & Handset (Streamlined GNOME HIG: Appearance + Display)
     # =========================================================================
     p_disp = Adw.PreferencesPage(title="Dock & Handset", icon_name="preferences-system-symbolic")
-
-    grp_m = Adw.PreferencesGroup(title="Handset Model")
-    first_chk: Gtk.CheckButton | None = None
 
     def _make_swatch(mkey: str) -> Gtk.DrawingArea:
         spec = MODELS[mkey]
         pal = LCD_PALETTES.get(spec.palette, LCD_PALETTES["UV-K1"])
         lcd_rgb = tuple(c / 255.0 for c in pal["bg"])
-        # Pick the most visually iconic shell color (crimson armor on k5-99-red, safety orange body, etc.)
         shell_rgb = spec.armor_stops[0][1] if mkey in ("k5-99-red", "k1", "k5v3", "k10-pro") else spec.body_tone
         sw = Gtk.DrawingArea(valign=Gtk.Align.CENTER)
         sw.set_content_width(22)
@@ -48,7 +44,6 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
 
         def _draw(_a: Any, cr: Any, w: int, h: int) -> None:
             cr.save()
-            # Split pill: left half = chassis finish, right half = LCD backlight
             r = 4.0
             cr.new_sub_path()
             cr.arc(w - r, r, r, -1.5708, 0.0)
@@ -71,103 +66,142 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
         sw.set_draw_func(_draw)
         return sw
 
-    def _add_model_row(container: Any, mkey: str | None, mtitle: str, msub: str, badge: str | None = None) -> None:
-        nonlocal first_chk
-        row = Adw.ActionRow(
-            title=GLib.markup_escape_text(mtitle),
-            subtitle=GLib.markup_escape_text(msub),
-            activatable=True,
-        )
-        chk = Gtk.CheckButton(active=(runtime.forced_model == mkey))
-        if first_chk is None:
-            first_chk = chk
-        else:
-            chk.set_group(first_chk)
-        chk.connect("toggled", lambda b, k=mkey: runtime.set_model(k) if b.get_active() else None)
-        row.add_prefix(chk)
-        row.set_activatable_widget(chk)
-        if mkey is not None:
-            row.add_suffix(_make_swatch(mkey))
-        if badge:
-            tag = Gtk.Label(label=badge, valign=Gtk.Align.CENTER)
-            tag.add_css_class("cap-chip")
-            row.add_suffix(tag)
-        if isinstance(container, Adw.ExpanderRow):
-            container.add_row(row)
-        else:
-            container.add(row)
-
-    _add_model_row(grp_m, None, "Auto-detect", "Match connected radio")
-    for sec_title, sec_keys, badge in (
-        ("UV-K1 Series", ("k1", "k1-polymer", "k1-clear"), None),
-        ("UV-K5 / K6 / 5R", ("k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus"), None),
-        ("UV-K10 Series", ("k10-pro",), None),
-        ("Developer Views", ("k1-naked", "pcb-r51"), "Dev"),
-    ):
-        n = len(sec_keys)
-        unit = "view" if badge else "model"
-        exp = Adw.ExpanderRow(
-            title=GLib.markup_escape_text(sec_title),
-            subtitle=f"{n} {unit}{'s' if n != 1 else ''}",
-            expanded=(runtime.forced_model in sec_keys),
-        )
-        for mk in sec_keys:
-            _add_model_row(exp, mk, MODELS[mk].label, MODELS[mk].description, badge=badge)
-        grp_m.add(exp)
+    # --- Group 1: Appearance ---
+    grp_app = Adw.PreferencesGroup(title="Appearance")
 
     schemes = ["dark", "system", "light"]
     scheme_row = Adw.ComboRow(title="Window Theme", model=Gtk.StringList.new(["Dark", "Follow System", "Light"]))
     cur_sc = str(runtime.config.get("ui.color_scheme", "dark"))
     scheme_row.set_selected(schemes.index(cur_sc) if cur_sc in schemes else 0)
     scheme_row.connect("notify::selected", lambda r, _p: (runtime.config.set("ui.color_scheme", schemes[r.get_selected()]), on_scheme(schemes[r.get_selected()])))
-    grp_m.add(scheme_row)
-    p_disp.add(grp_m)
+    grp_app.add(scheme_row)
 
-    grp_lcd = Adw.PreferencesGroup(title="ST7565 LCD Optics")
+    model_row = Adw.ActionRow(title="Handset Model", activatable=True)
+    model_swatch_box = Gtk.Box(valign=Gtk.Align.CENTER)
+    model_row.add_suffix(model_swatch_box)
+    model_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+
+    def _sync_model_summary() -> None:
+        child = model_swatch_box.get_first_child()
+        while child is not None:
+            model_swatch_box.remove(child)
+            child = model_swatch_box.get_first_child()
+        active_key = runtime.active_model
+        if runtime.forced_model is None:
+            model_row.set_subtitle(GLib.markup_escape_text(f"Auto-detect ({MODELS[active_key].label})"))
+        else:
+            model_row.set_subtitle(GLib.markup_escape_text(MODELS[runtime.forced_model].label))
+        model_swatch_box.append(_make_swatch(active_key))
+
+    def _push_model_subpage() -> None:
+        sub_page = Adw.PreferencesPage()
+        first_chk: Gtk.CheckButton | None = None
+
+        def _add_choice(grp: Adw.PreferencesGroup, mkey: str | None, mtitle: str, msub: str) -> None:
+            nonlocal first_chk
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(mtitle),
+                subtitle=GLib.markup_escape_text(msub),
+                activatable=True,
+            )
+            chk = Gtk.CheckButton(active=(runtime.forced_model == mkey))
+            if first_chk is None:
+                first_chk = chk
+            else:
+                chk.set_group(first_chk)
+            chk.connect("toggled", lambda b, k=mkey: (runtime.set_model(k), _sync_model_summary()) if b.get_active() else None)
+            row.add_prefix(chk)
+            row.set_activatable_widget(chk)
+            if mkey is not None:
+                row.add_suffix(_make_swatch(mkey))
+            grp.add(row)
+
+        g_auto = Adw.PreferencesGroup()
+        _add_choice(g_auto, None, "Auto-detect", "Match the connected radio automatically")
+        sub_page.add(g_auto)
+
+        for sec_title, sec_keys in (
+            ("UV-K1 Series", ("k1", "k1-polymer", "k1-clear")),
+            ("UV-K5 / K6 / 5R", ("k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus")),
+            ("UV-K10 Series", ("k10-pro",)),
+            ("Developer & PCB Views", ("k1-naked", "pcb-r51", "pcb-k1")),
+        ):
+            g = Adw.PreferencesGroup(title=GLib.markup_escape_text(sec_title))
+            for mk in sec_keys:
+                _add_choice(g, mk, MODELS[mk].label, MODELS[mk].description)
+            sub_page.add(g)
+
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        tv.set_content(sub_page)
+        dlg.push_subpage(Adw.NavigationPage.new(tv, "Handset Model"))
+
+    _sync_model_summary()
+    model_row.connect("activated", lambda _r: _push_model_subpage())
+    grp_app.add(model_row)
+    p_disp.add(grp_app)
+
+    # --- Group 2: Display (ST7565 LCD) ---
+    grp_lcd = Adw.PreferencesGroup(title="Display")
     pnames = ["auto"] + list(LCD_PALETTES.keys())
     plabels = ["Match Model"] + list(LCD_PALETTES.keys())
     pal_row = Adw.ComboRow(title="LCD Palette", model=Gtk.StringList.new(plabels))
     cur_pal = "auto" if not runtime.user_picked_palette else runtime.lcd_st.palette
     pal_row.set_selected(pnames.index(cur_pal) if cur_pal in pnames else 0)
-    pal_row.connect("notify::selected", lambda r, _p: runtime.set_palette(pnames[r.get_selected()]))
+    pal_row.connect("notify::selected", lambda r, _p: (runtime.set_palette(pnames[r.get_selected()]), _sync_model_summary()))
     grp_lcd.add(pal_row)
 
     follow_sw = Adw.SwitchRow(
         title="Follow Device Display",
-        subtitle="Mirror live backlight brightness, contrast &amp; inversion over RigWire",
+        subtitle="Mirror backlight, contrast &amp; inversion from radio",
         active=runtime.follow_device_display,
     )
     grp_lcd.add(follow_sw)
 
+    # Manual overrides only appear when Follow Device Display is off (zero disabled-row clutter)
     manual_rows: list[Gtk.Widget] = []
     for title, lo, hi, attr in (("Backlight", 0, 10, "backlight"), ("Contrast", 0, 15, "contrast")):
         row = Adw.SpinRow.new_with_range(lo, hi, 1)
         row.set_title(title)
         row.set_value(int(runtime._manual_lcd.get(attr, getattr(runtime.lcd_st, attr))))
-        row.set_sensitive(not runtime.follow_device_display)
+        row.set_visible(not runtime.follow_device_display)
         row.connect("notify::value", lambda s, _p, a=attr: runtime.set_lcd_setting(a, int(s.get_value())))
         grp_lcd.add(row)
         manual_rows.append(row)
+
+    inv_sw = Adw.SwitchRow(
+        title="Invert LCD",
+        subtitle="Swap foreground and background pixels",
+        active=bool(runtime._manual_lcd.get("invert_lcd", runtime.lcd_st.invert_lcd)),
+        visible=not runtime.follow_device_display,
+    )
+    inv_sw.connect("notify::active", lambda w, _p: runtime.set_lcd_setting("invert_lcd", w.get_active()))
+    grp_lcd.add(inv_sw)
+    manual_rows.append(inv_sw)
+
+    opt_exp = Adw.ExpanderRow(title="Optical Effects")
+
+    def _sync_opt_sub() -> None:
+        st = runtime.lcd_st
+        parts = [lbl for on, lbl in ((st.ghosting, "Ghosting"), (st.pixel_grid, "Pixel grid"), (st.backlight_glow, "Glow")) if on]
+        opt_exp.set_subtitle(" · ".join(parts) if parts else "Off")
 
     for title, sub, attr in (
         ("STN Ghosting", "Liquid-crystal rise &amp; decay", "ghosting"),
         ("Pixel Grid", "128×64 dot dividers", "pixel_grid"),
         ("Backlight Glow", "Soft bezel light spill", "backlight_glow"),
-        ("Invert LCD", "Swap pixel polarity", "invert_lcd"),
     ):
-        val = runtime._manual_lcd.get(attr, getattr(runtime.lcd_st, attr)) if attr == "invert_lcd" else getattr(runtime.lcd_st, attr)
-        sw = Adw.SwitchRow(title=title, subtitle=sub, active=bool(val))
-        if attr == "invert_lcd":
-            sw.set_sensitive(not runtime.follow_device_display)
-            manual_rows.append(sw)
-        sw.connect("notify::active", lambda w, _p, a=attr: runtime.set_lcd_setting(a, w.get_active()))
-        grp_lcd.add(sw)
+        sw = Adw.SwitchRow(title=title, subtitle=sub, active=bool(getattr(runtime.lcd_st, attr)))
+        sw.connect("notify::active", lambda w, _p, a=attr: (runtime.set_lcd_setting(a, w.get_active()), _sync_opt_sub()))
+        opt_exp.add_row(sw)
+    _sync_opt_sub()
+    grp_lcd.add(opt_exp)
 
     def _on_follow_toggled(w: Any, _p: Any) -> None:
         on = bool(w.get_active())
         runtime.set_follow_device_display(on)
         for r in manual_rows:
-            r.set_sensitive(not on)
+            r.set_visible(not on)
 
     follow_sw.connect("notify::active", _on_follow_toggled)
     p_disp.add(grp_lcd)

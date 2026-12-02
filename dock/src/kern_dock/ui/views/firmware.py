@@ -111,7 +111,7 @@ class FirmwareView:
         self.img_row.add_prefix(self.img_icon)
 
         self.hex_btn = Gtk.Button(
-            icon_name="accessories-text-editor-symbolic",
+            icon_name="kern-hex-symbolic",
             valign=Gtk.Align.CENTER,
             tooltip_text="Inspect Firmware Hex",
             visible=False,

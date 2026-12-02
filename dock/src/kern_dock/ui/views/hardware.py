@@ -9,8 +9,9 @@ from typing import Any, Callable
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from ...device.hardware import (
     SWD_TARGETS,
@@ -72,17 +73,34 @@ class HardwareView:
         # === 1. SWD DEBUG PROBE ===
         self.grp_swd = Adw.PreferencesGroup(
             title="SWD Debug Probe",
-            description="Direct Cortex-M0+ control &amp; flashing via CMSIS-DAP, ST-Link, or J-Link (works when radio is off)",
+            description="Cortex-M0+ debug &amp; flash via CMSIS-DAP, ST-Link, or J-Link",
         )
         rescan_swd = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Rescan SWD Probes")
         rescan_swd.add_css_class("flat")
         rescan_swd.connect("clicked", lambda _b: self.refresh_devices())
         self.grp_swd.set_header_suffix(rescan_swd)
 
+        # Probe status sits at the top of the group where engineers check first
+        self.swd_status_row = Adw.ActionRow(title="No SWD Probe Detected")
+        self.swd_status_icon = Gtk.Image(icon_name="network-wired-symbolic")
+        self.swd_status_row.add_prefix(self.swd_status_icon)
+        self.grp_swd.add(self.swd_status_row)
+
         self.swd_target_row = Adw.ComboRow(title="Target MCU")
         self._target_keys = list(SWD_TARGETS.keys())
         self.swd_target_row.set_model(Gtk.StringList.new([SWD_TARGETS[k]["label"] for k in self._target_keys]))
+        self.swd_target_row.connect("notify::selected", lambda _r, _p: self._sync_swd_pinout())
         self.grp_swd.add(self.swd_target_row)
+
+        self.swd_pinout_row = Adw.ActionRow(
+            title="SWD Pinout",
+            subtitle="PA13 SWDIO · PA14 SWCLK · GND · 3V3",
+        )
+        copy_ocd = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Copy OpenOCD command")
+        copy_ocd.add_css_class("flat")
+        copy_ocd.connect("clicked", lambda _b: self._copy_openocd_cmd())
+        self.swd_pinout_row.add_suffix(copy_ocd)
+        self.grp_swd.add(self.swd_pinout_row)
 
         self.swd_ctrl_row = Adw.ActionRow(title="Target Control", subtitle="Probe, reset, halt, or resume CPU")
         swd_btns = wrap_actions()
@@ -133,8 +151,8 @@ class HardwareView:
 
         # === 2. CONNECTED USB POWER & PORTS ===
         self.grp_power = Adw.PreferencesGroup(
-            title="Connected Power &amp; USB",
-            description="USB power policy, interface reset &amp; hub VBUS control",
+            title="Power &amp; USB",
+            description="USB power policy, interface reset &amp; hub VBUS",
         )
         self.uhub_row = Adw.ActionRow(title="USB Hub VBUS Power", subtitle="Requires uhubctl", visible=False)
         ub = wrap_actions()
@@ -148,8 +166,8 @@ class HardwareView:
 
         # === 3. RAW UART / PHYSICAL PINS & MODULES (NO RIGWIRE) ===
         grp_raw = Adw.PreferencesGroup(
-            title="Raw Serial &amp; Physical Pins",
-            description="Direct UART, DTR/RTS reset/boot lines &amp; raw module bytes without RigWire",
+            title="Raw Serial &amp; Pins",
+            description="Direct UART, DTR/RTS lines &amp; bootloader probe",
         )
         self.uart_port_row = Adw.ComboRow(title="Serial Port")
         self.uart_port_row.set_model(Gtk.StringList.new(["None"]))
@@ -235,32 +253,39 @@ class HardwareView:
         self._probes = discover_swd_probes()
         self._usb_devs = discover_usb_power_devices()
 
-        # Rebuild SWD probe rows
+        # Update top SWD Probe status row (and list any extra probes if multiple attached)
         for w in self._probe_rows:
             self.grp_swd.remove(w)
         self._probe_rows.clear()
 
         if not self._probes:
-            row = Adw.ActionRow(
-                title="No SWD Probe Detected",
-                subtitle="Connect CMSIS-DAP, ST-Link, or J-Link" + (" · openocd ready" if tools["openocd"] else " · install openocd"),
+            self.swd_status_row.set_title("No SWD Probe Detected")
+            self.swd_status_row.set_subtitle(
+                "Connect CMSIS-DAP, ST-Link, or J-Link" + (" · openocd ready" if tools["openocd"] else " · install openocd")
             )
-            row.add_prefix(Gtk.Image(icon_name="network-wired-symbolic"))
-            row.set_sensitive(False)
-            self.grp_swd.add(row)
-            self._probe_rows.append(row)
+            self.swd_status_icon.set_from_icon_name("network-wired-symbolic")
+            self.swd_status_icon.remove_css_class("success")
+            self.swd_status_row.set_sensitive(False)
         else:
-            for p in self._probes:
+            p0 = self._probes[0]
+            sub0 = f"{p0.vid}:{p0.pid} · {p0.driver}" + (f" · S/N {p0.serial}" if p0.serial else "")
+            self.swd_status_row.set_title(GLib.markup_escape_text(p0.name))
+            self.swd_status_row.set_subtitle(GLib.markup_escape_text(sub0))
+            self.swd_status_icon.set_from_icon_name("object-select-symbolic")
+            self.swd_status_icon.add_css_class("success")
+            self.swd_status_row.set_sensitive(True)
+            for p in self._probes[1:]:
                 sub = f"{p.vid}:{p.pid} · {p.driver}" + (f" · S/N {p.serial}" if p.serial else "")
                 row = Adw.ActionRow(title=GLib.markup_escape_text(p.name), subtitle=GLib.markup_escape_text(sub))
                 row.add_prefix(Gtk.Image(icon_name="object-select-symbolic"))
                 self.grp_swd.add(row)
                 self._probe_rows.append(row)
 
+        self._sync_swd_pinout()
         can_swd = bool(self._probes and tools["openocd"] and not self._swd_busy)
         for b in self._swd_action_btns:
             b.set_sensitive(can_swd)
-        self.swd_target_row.set_sensitive(bool(self._probes and not self._swd_busy))
+        self.swd_target_row.set_sensitive(not self._swd_busy)
 
         # Rebuild USB Power rows
         self.uhub_row.set_visible(bool(tools["uhubctl"]))
@@ -313,6 +338,24 @@ class HardwareView:
         if 0 <= idx < len(self._target_keys):
             return self._target_keys[idx]
         return "py32f071"
+
+    def _sync_swd_pinout(self) -> None:
+        tkey = self._selected_target()
+        pinout = (
+            "PA13 SWDIO · PA14 SWCLK · GND · 3V3"
+            if "py32" in tkey.lower()
+            else "SWDIO · SWCLK · NRST · GND · 3V3"
+        )
+        self.swd_pinout_row.set_subtitle(pinout)
+
+    def _copy_openocd_cmd(self) -> None:
+        tkey = self._selected_target()
+        info = SWD_TARGETS.get(tkey, {})
+        iface = self._probes[0].driver if self._probes else "cmsis-dap"
+        target_cfg = info.get("openocd_target", "target/swj-dp.tcl")
+        cmd = f"openocd -f interface/{iface}.cfg -c 'transport select swd' -f {target_cfg}"
+        Gdk.Display.get_default().get_clipboard().set(cmd)
+        self._on_toast("Copied OpenOCD command")
 
     def _run_swd(self, action: str, fw_path: Path | None = None) -> None:
         if not self._probes or self._swd_busy:

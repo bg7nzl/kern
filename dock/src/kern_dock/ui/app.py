@@ -93,6 +93,7 @@ class KernDockApp(Adw.Application):
             on_toggle_keyboard=lambda: self.keyboard.toggle_chip(),
             on_record=lambda: self.capture_view.toggle_record(),
             on_snapshot=lambda: self.capture_view.save_screenshot(),
+            on_open_hardware=lambda: self._open_tab("hardware"),
         )
         self.keyboard = KeyboardBridge(self.win, self.runtime, self.stage, on_toast=self._toast)
 
@@ -156,14 +157,14 @@ class KernDockApp(Adw.Application):
 
         # --- Register Core Declarative Pages ---
         for spec in (
-            PageSpec("overview", "Home", "go-home-symbolic", "Workspace", lambda: self.overview_view.widget, order=10, subtitle="Device status, identity, security & tools"),
-            PageSpec("hardware", "Hardware", "preferences-other-symbolic", "Workspace", lambda: self.hardware_view.widget, order=20, subtitle="SWD probe, USB power & raw serial control (works offline)"),
-            PageSpec("files", "Files", "folder-symbolic", "Workspace", lambda: self.files_view.widget, order=30, subtitle="KernFS browser, colored hex viewer & WebDAV"),
-            PageSpec("firmware", "Flasher", "application-x-firmware-symbolic", "Workspace", lambda: self.firmware_view.widget, order=40, subtitle="Bootloader, GitHub releases & .kfw/.bin flasher"),
-            PageSpec("apps", "Apps", "application-x-executable-symbolic", "Workspace", lambda: self.apps_view.widget, order=45, subtitle="Install, inspect manifests, build & manage radio apps"),
-            PageSpec("backups", "Backups", "drive-harddisk-symbolic", "Workspace", lambda: self.backups_view.widget, order=48, subtitle=".kfw / .zip / calibration snapshots & hex viewer"),
-            PageSpec("terminal", "Terminal", "utilities-terminal-symbolic", "Tools", lambda: self.terminal_view.widget, order=50, subtitle="Embedded VTE shell & RigWire console"),
-            PageSpec("capture", "Capture", "camera-photo-symbolic", "Tools", lambda: self.capture_view.widget, order=60, subtitle="PNG snapshots & GIF timeline editor"),
+            PageSpec("overview", "Home", "go-home-symbolic", "Workspace", lambda: self.overview_view.widget, order=10, subtitle="Device status, identity & security"),
+            PageSpec("hardware", "Hardware", "preferences-other-symbolic", "Workspace", lambda: self.hardware_view.widget, order=20, subtitle="SWD probe, USB power & raw UART"),
+            PageSpec("files", "Files", "folder-symbolic", "Workspace", lambda: self.files_view.widget, order=30, subtitle="KernFS browser, hex viewer & WebDAV"),
+            PageSpec("firmware", "Flasher", "application-x-firmware-symbolic", "Workspace", lambda: self.firmware_view.widget, order=40, subtitle="Firmware & bootloader flashing"),
+            PageSpec("apps", "Apps", "application-x-executable-symbolic", "Workspace", lambda: self.apps_view.widget, order=45, subtitle="Install & build .krx packages"),
+            PageSpec("backups", "Backups", "drive-harddisk-symbolic", "Workspace", lambda: self.backups_view.widget, order=48, subtitle="Snapshots & calibration backups"),
+            PageSpec("terminal", "Terminal", "utilities-terminal-symbolic", "Tools", lambda: self.terminal_view.widget, order=50, subtitle="Shell & RigWire console"),
+            PageSpec("capture", "Capture", "camera-photo-symbolic", "Tools", lambda: self.capture_view.widget, order=60, subtitle="Snapshots & GIF recorder"),
         ):
             self.runtime.pages.register(spec)
 

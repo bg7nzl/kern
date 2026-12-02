@@ -204,7 +204,7 @@ class TestRenderingAndCapture(unittest.TestCase):
     def test_all_distinct_handsets_and_lcd_benchmark(self) -> None:
         self.assertEqual(
             set(MODELS.keys()),
-            {"k1", "k1-polymer", "k1-clear", "k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus", "k10-pro", "k1-naked", "pcb-r51"},
+            {"k1", "k1-polymer", "k1-clear", "k5v3", "k5-orange", "k5-black", "k5-99", "k5-99-red", "uv5r-plus", "k10-pro", "k1-naked", "pcb-r51", "pcb-k1"},
         )
         fb1 = make_demo_framebuffer("433.500", "145.500", "VFO")
         fb2 = make_demo_framebuffer("433.525", "145.500", "UP")
