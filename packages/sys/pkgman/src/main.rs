@@ -129,7 +129,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             }
             let k = ev.key;
             if k == key::EXIT {
-                if st.view == 1 {
+                if st.view == 1 && st.direct_detail == 0 {
                     st.view = 0;
                     set_title(api, nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter));
                     return 1;
@@ -277,6 +277,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 let idx = (arg & 0xFFFF) as u16;
                 st.sel = idx;
                 st.top = idx.saturating_sub((WINDOW_ROWS - 1) as u16);
+                st.direct_detail = 1;
                 scan_window(api, st);
                 if st.total > 0 {
                     open_detail(api, st);

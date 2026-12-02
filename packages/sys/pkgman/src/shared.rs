@@ -39,7 +39,7 @@ pub struct State {
     pub view: u8,          // 0=List, 1=Detail
     pub detail_scroll: u8, // 0=Hero+Actions, 1=Permissions, 2=Binary Details
     pub btn: u8,           // 0=Launch, 1=Remove
-    pub _pad: u8,
+    pub direct_detail: u8, // 1 if launched directly into detail from Home Hold
 }
 
 #[inline(always)]
