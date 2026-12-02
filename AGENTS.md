@@ -138,12 +138,12 @@ Always use the `./kern` CLI for project tasks:
 
 ---
 
-## 6. Architecture Specifications & Next-Gen Execution Blueprint
+## 6. Architecture Specifications & Active Execution Plan
 
-New agents continuing architectural work in `kern` **must** read [`docs/kern-nextgen-execution-blueprint.md`](docs/kern-nextgen-execution-blueprint.md) first, alongside its companion specifications:
+New agents continuing architectural work in `kern` **must** read [`docs/active/execution-plan.md`](docs/active/execution-plan.md) first (and NEVER execute from superseded historical docs in `docs/ref/`):
 
-- **[`docs/kern-nextgen-execution-blueprint.md`](docs/kern-nextgen-execution-blueprint.md)** — **Primary Agent Handoff & Execution Roadmap**: Verified post-ABI-v5 baseline, module-by-module diagnosis of remaining resident ROM in `src/firmware`, and ordered atomic execution phases (**Phase A → Phase E**: storage/calib flattening, `P1 v2` `ExtentStreamer` + `.ramfunc` veneer + single-crate `settings.krx`, single-owner `RadioCoordinator<Rf>` + `ChannelRecord` unification + table-driven `kernel::wire` + `DMA1` audio, `UvK10ProBoard` ZST, and `.kfw` v1.0 / `LMS-Ascon` security + Next-Gen `.krx` suite).
-- **[`docs/firmware-architecture-overhaul-plan.md`](docs/firmware-architecture-overhaul-plan.md)** — Master end-to-end architectural overhaul plan and Flash/SRAM scorecard.
-- **[`docs/kern-nextgen-architecture-and-silicon.md`](docs/kern-nextgen-architecture-and-silicon.md)** — `PY32F071xB` silicon acceleration (`DIV`, `DMA1`, `ADC1 JSQR`, `LPTIM1` STOP wake), memory map, and microkernel boundary design.
-- **[`docs/silicon-dma-audio-and-k10pro.md`](docs/silicon-dma-audio-and-k10pro.md)** — Bidirectional `TIM6`/`TIM7` + `DMA1` `ADC1`/`DAC1` audio streaming and `Quansheng UV-K10 Pro` (`Si4732` SSB, RGB PWM backlight, `PHY6235SC` BLE RigWire, `BL1551B` GNSS mux) hardware map.
-- **[`docs/kern-open-standards.md`](docs/kern-open-standards.md)** & **[`docs/kfw-spec.md`](docs/kfw-spec.md)** — Normative `RigWire v2`, `KRX` ABI v5, `KernFS v2.1`, FourCC record tables, and `.kfw` v1.0 specifications.
+- **[`docs/active/execution-plan.md`](docs/active/execution-plan.md)** — **Primary Agent Handoff & Active Execution Roadmap**: Verified-against-`HEAD` baseline (already-done items excluded), measured Flash breakdown, and ordered remaining execution phases (**Phase 1 → Phase 6**).
+- **[`docs/active/kern-platform-and-modules-plan.md`](docs/active/kern-platform-and-modules-plan.md)** — Canonical v6 Platform, Open Ecosystem, ABI v6 & System Modules Specification.
+- **[`docs/active/silicon-dma-audio-and-k10pro.md`](docs/active/silicon-dma-audio-and-k10pro.md)** — `PY32F071xB` `TIM6`/`TIM7` + `DMA1` `ADC1`/`DAC1` audio streaming and `Quansheng UV-K10 Pro` hardware map.
+- **[`docs/active/kern-open-standards.md`](docs/active/kern-open-standards.md)**, **[`docs/active/kfw-spec.md`](docs/active/kfw-spec.md)**, **[`docs/active/rigwire.md`](docs/active/rigwire.md)**, **[`docs/active/security.md`](docs/active/security.md)** — Normative `RigWire v2`, `KRX`, `KernFS v2.1`, `ORTF`, `.kfw`, and security specifications.
+- **`docs/ref/`** — Read-only historical plans, silicon notes, and competitive audits (`firmware-architecture-overhaul-plan.md`, `kern-nextgen-execution-blueprint.md`, `flash_audit_measured_plan.md`, etc. — preserved per `§5.1`, superseded for execution).
