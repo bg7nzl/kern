@@ -393,10 +393,9 @@ fn init_subsystems() -> (&'static mut SystemHardware<'static>, u32) {
             core::ptr::addr_of_mut!((*p).audio),
             bsp::BspAudioPa,
         );
-        kernel::service::radio::Radio::init_zeroed_with(
-            core::ptr::addr_of_mut!((*p).radio),
-            |c| Bk4829::init_zeroed(c, bsp::RadioBus),
-        );
+        kernel::service::radio::Radio::init_zeroed_with(core::ptr::addr_of_mut!((*p).radio), |c| {
+            Bk4829::init_zeroed(c, bsp::RadioBus)
+        });
         core::ptr::write(core::ptr::addr_of_mut!((*p).filesystem), filesystem);
         #[cfg(feature = "usb")]
         (*p).usb.init_zeroed();

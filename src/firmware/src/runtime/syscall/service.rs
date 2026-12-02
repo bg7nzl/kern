@@ -648,6 +648,12 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
             post_shortcut(crate::apps::Shortcut::LaunchPendingPkg);
             0
         }
+        proc_ctl::WAIT_MASK => {
+            let pid = Pid(active_caller_pid());
+            usize::from(!super::super::background::BgManager::set_wait_mask(
+                pid, target, a1 as u16,
+            ))
+        }
         _ => 1,
     }
 }
@@ -676,7 +682,7 @@ pub unsafe fn op_proc_exec(a0: usize, a1: usize, a2: usize) -> usize {
     }
 }
 
-pub unsafe fn op_ipc(a0: usize, a1: usize, _a2: usize) -> usize {
+pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::ipc;
     match a0 as u8 {
         ipc::SEND => {
@@ -689,6 +695,10 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, _a2: usize) -> usize {
                 m.sender_pid
             };
             if ipc_channel_mut().send_from(m, sender_pid) {
+                super::super::background::BgManager::notify_pid(
+                    m.target_pid,
+                    ::abi::sub::wake::IPC,
+                );
                 post_sys_event(m.target_pid, (m.msg_type & 0xFF) as u8, m.seq);
                 0
             } else {
@@ -700,6 +710,42 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, _a2: usize) -> usize {
                 return 1;
             };
             usize::from(!ipc_channel_mut().poll_into(active_caller_pid(), out))
+        }
+        ipc::CALL => {
+            let Some(req) = (unsafe { ptr_ref(a1 as *const KrxIpcMessage) }) else {
+                return 1;
+            };
+            let Some(resp) = (unsafe { ptr_ref_mut(a2 as *mut KrxIpcMessage) }) else {
+                return 1;
+            };
+            // Guard against nested Zone A self-reentrancy and low stack before inline service dispatch.
+            if super::super::background::BgManager::active_bg_slot().is_some()
+                || kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256
+            {
+                return 1;
+            }
+            let Some(slot_idx) =
+                super::super::background::BgManager::find_slot_by_pid(req.target_pid)
+            else {
+                return 1;
+            };
+            let caller = active_caller_pid();
+            if !ipc_channel_mut().send_from(req, caller) {
+                return 1;
+            }
+            let ev = kernel::proc::abi::KrxEvent {
+                kind: kernel::proc::abi::KRX_EV_TICK,
+                key: 0,
+                flags: ::abi::sub::wake::IPC,
+                reserved: 0,
+                payload: ::abi::sub::wake::IPC as u32,
+            };
+            let _ = super::super::background::BgManager::invoke_slot_op(
+                slot_idx,
+                kernel::proc::abi::KRX_OP_EVENT,
+                &raw const ev as *const (),
+            );
+            usize::from(!ipc_channel_mut().poll_into(caller, resp))
         }
         _ => 1,
     }

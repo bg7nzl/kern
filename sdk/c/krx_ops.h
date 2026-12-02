@@ -84,6 +84,7 @@
 #define SUB_PROC_CTL_SVC_REG       6u
 #define SUB_PROC_CTL_SVC_RES       7u
 #define SUB_PROC_CTL_SVC_REL       8u
+#define SUB_PROC_CTL_WAIT_MASK     9u
 
 /* proc_exec */
 #define SUB_PROC_EXEC_LEAF         0u
@@ -95,6 +96,15 @@
 /* ipc */
 #define SUB_IPC_SEND               0u
 #define SUB_IPC_RECV               1u
+#define SUB_IPC_CALL               2u
+
+/* wake */
+#define SUB_WAKE_TICK              1u
+#define SUB_WAKE_IPC               2u
+#define SUB_WAKE_USB_EP            4u
+#define SUB_WAKE_SERIAL_PROTO      8u
+#define SUB_WAKE_RF_RX             16u
+#define SUB_WAKE_AUD_DMA           32u
 
 /* fs_read */
 #define SUB_FS_READ_FILE_AT        0u
@@ -466,5 +476,6 @@
 #define KRX_SCOPE_DRAWER           2u
 #define KRX_SCOPE_SYSTEM_PAGE      4u
 #define KRX_SCOPE_SYSTEM_ACTION    8u
+#define KRX_SCOPE_HOOK             16u
 
 #endif /* KRX_OPS_H */

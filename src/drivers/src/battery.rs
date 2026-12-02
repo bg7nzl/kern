@@ -229,6 +229,12 @@ impl BatteryDriver {
         ((cur as u32 * weight + sample as u32 + round) >> shift) as u16
     }
 
+    /// Signed 4-tap EMA with ±20.0 °C single-sample EMI glitch clamp for die temperature.
+    fn ema_temp(cur: i16, sample: i16) -> i16 {
+        let clamped = sample.clamp(cur.saturating_sub(200), cur.saturating_add(200)) as i32;
+        ((cur as i32 * 3 + clamped + 2) >> 2).clamp(-400, 1250) as i16
+    }
+
     fn eval_hysteresis(&self, active: bool, pct: u8, limit_and_pct: u32) -> bool {
         let limit_mv = limit_and_pct as u16;
         let enter_pct = (limit_and_pct >> 16) as u8;
@@ -302,7 +308,7 @@ impl BatteryDriver {
         self.display_pct = self.calculate_percentage(raw_mv);
     }
 
-    /// Sample ADC with live responsive EMA filtering matching DeltaFW.
+    /// Sample ADC with live responsive EMA filtering for VBAT, VDDA (`VREFINT`), and die temperature.
     pub fn sample(
         &mut self,
         raw_adc: u16,
@@ -313,10 +319,21 @@ impl BatteryDriver {
     ) -> BatteryState {
         let first_sample = self.last_raw_adc == 0;
         self.last_raw_adc = raw_adc;
-        self.last_vdda = vdda_mv;
-        self.last_temp = mcu_temp_deci_c;
+        if (1800..=3600).contains(&vdda_mv) {
+            if first_sample || self.last_vdda == 0 {
+                self.last_vdda = vdda_mv;
+            } else {
+                self.last_vdda = Self::ema_u16(self.last_vdda, vdda_mv, 2);
+            }
+        }
+        let temp_clamped = mcu_temp_deci_c.clamp(-400, 1250);
+        if first_sample {
+            self.last_temp = temp_clamped;
+        } else {
+            self.last_temp = Self::ema_temp(self.last_temp, temp_clamped);
+        }
 
-        let raw_mv = self.adc_to_mv(raw_adc, vdda_mv);
+        let raw_mv = self.adc_to_mv(raw_adc, self.last_vdda);
 
         // Symmetric 8-tap EMA smoothing: filters sound beeps, screen dimming, and inrush noise
         if raw_mv > 0 {
@@ -359,10 +376,23 @@ impl BatteryDriver {
                             1 => step_sag,
                             _ => (((step_sag as u32) * 171) >> 8) as u16,
                         };
-                        if r_est >= 100 && r_est <= 500 {
+                        // Support aged and cold-weather (< 5 °C) Li-ion packs up to 900 mΩ.
+                        if r_est >= 100 && r_est <= 900 {
                             self.internal_res_m_ohm =
                                 Self::ema_u16(self.internal_res_m_ohm, r_est, 3);
                         }
+                    }
+                    // Allow slow downward IR-compensated OCV tracking during long TX so a dying
+                    // pack still triggers low/critical protection instead of freezing forever.
+                    let i_est_ma: u32 = match periph.tx_power_level {
+                        0 => 500,
+                        1 => 1000,
+                        _ => 1500,
+                    };
+                    let r_mohm = self.internal_res_m_ohm.max(100) as u32;
+                    let ir_comp_mv = raw_mv.saturating_add(((i_est_ma * r_mohm) / 1000) as u16);
+                    if ir_comp_mv < self.pre_tx_ocv {
+                        self.pre_tx_ocv = Self::ema_u16(self.pre_tx_ocv, ir_comp_mv, 4);
                     }
                 }
                 self.tx_recovery_ticks = 125;
@@ -592,5 +622,42 @@ mod tests {
         );
         // During TX, percentage remains stable at resting OCV!
         assert_eq!(s_tx.percentage, s_rest.percentage);
+        // Verify EMI-immune temperature & VDDA EMA filtering + long-TX IR-compensated downward OCV tracking.
+        let mut bat2 = BatteryDriver::new();
+        let rx = PeripheralState::default();
+        let adc_7600 = 2227u16;
+        bat2.sample(adc_7600, 3300, 350, &rx, PowerProfile::Balanced);
+        assert_eq!(bat2.last_temp, 350);
+        assert_eq!(bat2.last_vdda, 3300);
+
+        // Single RF-EMI spike (+60 °C glitch, 2700 mV VDDA dip) is clamped & smoothed without false trip.
+        bat2.sample(adc_7600, 2700, 950, &rx, PowerProfile::Balanced);
+        assert!(
+            bat2.last_temp <= 410,
+            "EMI temp spike must be clamped+smoothed, got {}",
+            bat2.last_temp
+        );
+        assert!(
+            bat2.last_vdda >= 3100,
+            "single VDDA glitch must not falsely trigger <2850 mV abort, got {}",
+            bat2.last_vdda
+        );
+
+        // Sustained TX with sagging battery tracks OCV gently downward when IR-compensated V < pre_tx_ocv.
+        let tx = PeripheralState {
+            tx_active: true,
+            tx_power_level: 2,
+            ..Default::default()
+        };
+        bat2.sample(adc_7600, 3300, 400, &tx, PowerProfile::Balanced);
+        let start_ocv = bat2.ocv_mv;
+        let adc_sag_low = ((6600u32 * 2227) / 7600) as u16;
+        for _ in 0..8 {
+            bat2.sample(adc_sag_low, 3300, 400, &tx, PowerProfile::Balanced);
+        }
+        assert!(
+            bat2.ocv_mv < start_ocv,
+            "long TX on dying pack must pull OCV downward"
+        );
     }
 }

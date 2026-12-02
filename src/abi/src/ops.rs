@@ -370,6 +370,7 @@ abi_sub! {
         SVC_REG    = 6,
         SVC_RES    = 7,
         SVC_REL    = 8,
+        WAIT_MASK  = 9,
     }
     proc_exec {
         LEAF        = 0,
@@ -381,6 +382,15 @@ abi_sub! {
     ipc {
         SEND       = 0,
         RECV       = 1,
+        CALL       = 2,
+    }
+    wake {
+        TICK         = 1,
+        IPC          = 2,
+        USB_EP       = 4,
+        SERIAL_PROTO = 8,
+        RF_RX        = 16,
+        AUD_DMA      = 32,
     }
     fs_read {
         FILE_AT    = 0,

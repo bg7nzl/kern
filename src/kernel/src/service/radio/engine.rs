@@ -72,6 +72,7 @@ pub struct Radio<R> {
     pub tot_warned: bool,
     pub tot_lead_s: u8,
     pub thermal_folded: bool,
+    pub thermal_lockout: bool,
     ste_muted: bool,
     ste: RxSteController,
 
@@ -129,6 +130,7 @@ impl<R> Radio<R> {
             tot_warned: false,
             tot_lead_s: 10,
             thermal_folded: false,
+            thermal_lockout: false,
             ste_muted: false,
             ste: RxSteController::new(),
             tot_limit_s: 60,
@@ -272,6 +274,9 @@ impl<R> Radio<R> {
 
     /// Pure TX safety gatekeeper shared between UI previews and actual key-up.
     pub fn check_tx(&self, slot: VfoSlot, actor: Actor, req_tier: u8, env: &RadioEnv) -> TxRefusal {
+        if self.thermal_lockout && env.mcu_temp_deci_c > 800 {
+            return TxRefusal::ThermalCutoff;
+        }
         let ch = self.slot(slot);
         let carrier_here = self.carrier_open && self.listening_vfo == slot;
         let tone_here = ch.effective_rx_subaudible() != SubaudibleTone::None
@@ -1007,6 +1012,13 @@ impl<R: RadioService> Radio<R> {
         }
 
         // 1. 1750 Hz tone burst countdown
+        // 1. Update 5.0 °C thermal cooldown hysteresis latch (enters >= 85.0 °C, clears <= 80.0 °C).
+        if env.mcu_temp_deci_c >= 850 {
+            self.thermal_lockout = true;
+        } else if env.mcu_temp_deci_c <= 800 {
+            self.thermal_lockout = false;
+        }
+
         if self.tone_burst_rem_ms > 0 {
             if self.tone_burst_rem_ms <= 10 {
                 self.stop_1750hz();
@@ -1139,6 +1151,7 @@ impl<R: RadioService> Radio<R> {
                 }
                 ThermalAction::AbortTx => {
                     self.thermal_folded = true;
+                    self.thermal_lockout = true;
                     self.stop_tx_now();
                     return Some(RadioEvent::TotExpired);
                 }
@@ -1396,6 +1409,21 @@ mod tests {
             }
         }
         assert!(aborted && !r.is_tx() && !r.chip().tx_on);
+        assert!(r.thermal_lockout);
+
+        // Verify 5.0 °C thermal cooldown hysteresis: 83.0 °C stays locked, 79.5 °C unlocks.
+        let mut warm = env;
+        warm.mcu_temp_deci_c = 830;
+        let _ = r.tick_10ms(&warm);
+        assert!(r.thermal_lockout);
+        assert_eq!(
+            r.request_tx_start(Actor::INPUT, tier::EXCL, TxPayload::Voice, &warm),
+            TxRefusal::ThermalCutoff
+        );
+        let mut cool = env;
+        cool.mcu_temp_deci_c = 795;
+        let _ = r.tick_10ms(&cool);
+        assert!(!r.thermal_lockout);
 
         // 4. FSK TX respects TxGate (battery critical blocks FSK too!).
         let mut crit = env;

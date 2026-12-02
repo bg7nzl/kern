@@ -255,14 +255,9 @@ fn load_krx_into_slot(
             let slot_bytes = pay_sz
                 .max((exec.got_offset as usize).saturating_add(16))
                 .saturating_add(exec.min_heap_bytes as usize);
-            let Ok((idx, off)) = BgManager::alloc_slot(
-                pid,
-                summary.exec_type,
-                prio,
-                required_caps,
-                slot_bytes,
-                100,
-            ) else {
+            let Ok((idx, off)) =
+                BgManager::alloc_slot(pid, summary.exec_type, prio, required_caps, slot_bytes, 100)
+            else {
                 return Err(KrxLaunchError::InsufficientRam);
             };
             bg_slot_idx = idx;

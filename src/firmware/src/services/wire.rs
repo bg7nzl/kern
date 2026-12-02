@@ -100,7 +100,7 @@ const TABLES_REPLY_WIRE: TablesReplyWire = TablesReplyWire {
 };
 
 #[inline(always)]
-const fn as_raw_bytes<T>(val: &'static T) -> &'static [u8] {
+const fn as_raw_bytes<T>(val: &T) -> &[u8] {
     unsafe { core::slice::from_raw_parts(val as *const T as *const u8, core::mem::size_of::<T>()) }
 }
 
@@ -192,12 +192,9 @@ fn handle_core_service(
             let mtu = req_mtu.clamp(32, max_mtu);
             let tp = hw.wire.transport_profile;
             hw.wire.session.begin_session(epoch, mtu);
-            c.wr_u8(0);
-            c.wr_u16(mtu);
-            c.wr_u32(1);
-            c.wr_u16(tp);
-            c.wr_u32(1);
-            c.wr_u32(2);
+            #[repr(C, packed)]
+            struct HelloReply(u8, u16, u32, u16, u32, u32);
+            c.put(as_raw_bytes(&HelloReply(0, mtu, 1, tp, 1, 2)));
         }
         OP_CORE_AUTH => {
             let inp = c.inp;
@@ -492,23 +489,46 @@ fn on_handle_get(
             };
             let disp = &crate::master_config_ref().display;
             let pwr = crate::services::power();
-            c.wr_u32(now);
-            c.wr_u32(py32_hal::rcc::sysclk_hz());
-            c.wr_u16(pwr.battery_voltage_mv());
-            c.put(&[
-                pwr.battery_percentage(),
-                hw.orchestrator.active_app_id() as u8,
-                hw.orchestrator.is_keypad_locked() as u8,
-                bsp::pins::FLASHLIGHT.is_high() as u8,
-                status_led,
-            ]);
-            c.wr_u16(bk_gpio);
-            c.put(&[
-                crate::system::is_headless() as u8,
-                drivers::backlight::BACKLIGHT_DUTY.load(core::sync::atomic::Ordering::Relaxed),
-                disp.contrast,
-                disp.inverted,
-            ]);
+            #[repr(C, packed)]
+            struct MetricsReply {
+                now: u32,
+                sysclk: u32,
+                batt_mv: u16,
+                batt_pct: u8,
+                app_id: u8,
+                locked: u8,
+                torch: u8,
+                led: u8,
+                bk_gpio: u16,
+                headless: u8,
+                duty: u8,
+                contrast: u8,
+                inverted: u8,
+                rgb_r: u8,
+                rgb_g: u8,
+                rgb_b: u8,
+            }
+            let [rgb_r, rgb_g, rgb_b] = drivers::backlight::current_rgb_bytes();
+            let r = MetricsReply {
+                now,
+                sysclk: py32_hal::rcc::sysclk_hz(),
+                batt_mv: pwr.battery_voltage_mv(),
+                batt_pct: pwr.battery_percentage(),
+                app_id: hw.orchestrator.active_app_id() as u8,
+                locked: hw.orchestrator.is_keypad_locked() as u8,
+                torch: bsp::pins::FLASHLIGHT.is_high() as u8,
+                led: status_led,
+                bk_gpio,
+                headless: crate::system::is_headless() as u8,
+                duty: drivers::backlight::BACKLIGHT_DUTY
+                    .load(core::sync::atomic::Ordering::Relaxed),
+                contrast: disp.contrast,
+                inverted: disp.inverted,
+                rgb_r,
+                rgb_g,
+                rgb_b,
+            };
+            c.put(as_raw_bytes(&r));
         }
         (DOMAIN_SYSTEM, FACET_SYS_CALIBRATION) => {
             let calib = crate::calibration_mut();
@@ -570,14 +590,16 @@ fn on_handle_get(
         }
         (DOMAIN_STORAGE, _) => {
             let s = hw.filesystem.stats();
-            c.put_u16s(&[
+            #[repr(C, packed)]
+            struct StorageReply(u16, u16, u16, u16, u32, u16);
+            c.put(as_raw_bytes(&StorageReply(
                 s.active_files,
                 s.used_sectors,
                 s.free_sectors,
                 s.deleted_sectors,
-            ]);
-            c.wr_u32(s.wear_cycles);
-            c.wr_u16(s.total_sectors);
+                s.wear_cycles,
+                s.total_sectors,
+            )));
         }
         _ => return Err(Status::Unsupported),
     }

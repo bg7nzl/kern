@@ -3,9 +3,9 @@
 
 use kernel::proc::ProcessTable;
 
-/// Compile-time PCB table ceiling (`16 × 32 B = 512 B` in `.uninit`);
-/// runtime active limit is user-configurable via `Settings → Apps → Tweaks` (`max_procs`).
-pub const MAX_PROCESSES: usize = 16;
+/// Compile-time PCB table ceiling (`8 × 32 B = 256 B` in `.uninit` — 2× max concurrent
+/// processes: 1 resident Home + 1 foreground Zone B + 2 Zone A daemons + 4 spare slots).
+pub const MAX_PROCESSES: usize = 8;
 
 #[unsafe(link_section = ".uninit")]
 pub static mut PROC_TABLE: core::mem::MaybeUninit<ProcessTable<MAX_PROCESSES>> =

@@ -33,7 +33,10 @@ pub struct BgSlot {
     pub arena_off: u16,
     pub arena_len: u16,
     pub period_ms: u16,
-    pub _pad: u16,
+    /// Bitmask of `abi::sub::wake::*` sources that wake this slot (`0 B` SRAM growth over `_pad`).
+    pub wake_mask: u8,
+    /// Latched wake bits awaiting next dispatch (`0 B` SRAM growth over `_pad`).
+    pub wake_pending: u8,
     pub entry_point: usize,
     pub got_base: u32,
     pub caps: CapabilitySet,
@@ -53,7 +56,8 @@ impl BgSlot {
             arena_off: 0,
             arena_len: 0,
             period_ms: 0,
-            _pad: 0,
+            wake_mask: 0,
+            wake_pending: 0,
             entry_point: 0,
             got_base: 0,
             caps: CapabilitySet::NONE,
@@ -66,12 +70,25 @@ impl BgSlot {
         (self.arena_off as usize) + (self.arena_len as usize)
     }
 
+    /// Returns the non-zero wake reason bitmask (`abi::sub::wake::*`) if this slot is due to run.
+    #[inline(always)]
+    pub const fn due_reason(&self, now_ms: u32) -> u8 {
+        if !self.active || self.entry_point == 0 {
+            return 0;
+        }
+        let mut reason = self.wake_pending & self.wake_mask;
+        if (self.wake_mask & ::abi::sub::wake::TICK) != 0
+            && self.period_ms > 0
+            && now_ms.wrapping_sub(self.last_tick_ms) >= self.period_ms as u32
+        {
+            reason |= ::abi::sub::wake::TICK;
+        }
+        reason
+    }
+
     #[inline(always)]
     pub const fn is_due(&self, now_ms: u32) -> bool {
-        self.active
-            && self.entry_point != 0
-            && (self.period_ms == 0
-                || now_ms.wrapping_sub(self.last_tick_ms) >= self.period_ms as u32)
+        self.due_reason(now_ms) != 0
     }
 }
 
@@ -155,6 +172,12 @@ impl BgManager {
                 slot.arena_off = base_off as u16;
                 slot.arena_len = aligned_len as u16;
                 slot.period_ms = period_ms;
+                slot.wake_mask = if period_ms > 0 {
+                    ::abi::sub::wake::TICK | ::abi::sub::wake::IPC
+                } else {
+                    ::abi::sub::wake::IPC
+                };
+                slot.wake_pending = 0;
                 slot.entry_point = 0;
                 slot.got_base = 0;
                 slot.caps = caps;
@@ -163,6 +186,45 @@ impl BgManager {
             }
         }
         Err(BgError::SlotsFull)
+    }
+
+    /// Update a resident Zone A slot's event wake bitmask and timer period (`period_ms = 0` = pure event-driven, 0% idle CPU).
+    pub fn set_wait_mask(pid: Pid, wake_mask: u8, period_ms: u16) -> bool {
+        if pid.0 == 0 {
+            return false;
+        }
+        for slot in slots_mut().iter_mut() {
+            if slot.active && slot.pid == pid {
+                slot.wake_mask = wake_mask;
+                slot.period_ms = period_ms;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Latch a wake event bit (`abi::sub::wake::*`) on the Zone A slot owned by `pid`.
+    pub fn notify_pid(pid: u8, wake_bit: u8) -> bool {
+        if pid == 0 || wake_bit == 0 {
+            return false;
+        }
+        for slot in slots_mut().iter_mut() {
+            if slot.active && slot.pid.0 == pid {
+                slot.wake_pending |= wake_bit;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Locate the Zone A slot index owned by `pid` (if active and ready).
+    pub fn find_slot_by_pid(pid: u8) -> Option<usize> {
+        if pid == 0 {
+            return None;
+        }
+        slots_ref()
+            .iter()
+            .position(|s| s.active && s.pid.0 == pid && s.entry_point != 0)
     }
 
     /// Bind the relocated Thumb-1 entry point and GOT base for an allocated Zone A slot.
@@ -248,21 +310,25 @@ impl BgManager {
 
     /// Cooperative OS tick hook called from the orchestrator when background tasks are loaded.
     pub fn tick_system(now_ms: u32) {
-        let tick_ev = kernel::proc::abi::KrxEvent {
-            kind: kernel::proc::abi::KRX_EV_TICK,
-            key: 0,
-            flags: 0,
-            reserved: 0,
-            payload: 0,
-        };
         for idx in Self::prio_order() {
-            let pid = {
+            let (pid, reason) = {
                 let s = &mut slots_mut()[idx];
-                if !s.is_due(now_ms) {
+                let r = s.due_reason(now_ms);
+                if r == 0 {
                     continue;
                 }
-                s.last_tick_ms = now_ms;
-                s.pid
+                s.wake_pending &= !r;
+                if (r & ::abi::sub::wake::TICK) != 0 {
+                    s.last_tick_ms = now_ms;
+                }
+                (s.pid, r)
+            };
+            let tick_ev = kernel::proc::abi::KrxEvent {
+                kind: kernel::proc::abi::KRX_EV_TICK,
+                key: 0,
+                flags: reason,
+                reserved: 0,
+                payload: reason as u32,
             };
             let low_stack = kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256;
             let res = if low_stack {
@@ -373,5 +439,44 @@ mod tests {
         assert!(BgManager::stop_pid(Pid(10)));
         assert_eq!(BgManager::zone_a_used_bytes(), 0);
         assert_eq!(BgManager::active_count(), 0);
+    }
+
+    #[test]
+    fn event_driven_wait_mask_sleeps_at_zero_cpu_until_notified() {
+        use ::abi::sub::wake;
+        BgManager::reset();
+        let (idx, _) = BgManager::alloc_slot(
+            Pid(20),
+            KrxExecType::Service,
+            Priority::Radio,
+            CapabilitySet::NONE,
+            128,
+            0,
+        )
+        .unwrap();
+        assert!(BgManager::activate(idx, 0x2000_1A01, 0x2000_1B00));
+        assert!(BgManager::set_wait_mask(
+            Pid(20),
+            wake::IPC | wake::USB_EP,
+            0
+        ));
+
+        // Pure event-driven service consumes 0 CPU across arbitrary timer ticks.
+        assert_eq!(BgManager::tick_due(100, |_| {}), 0);
+        assert_eq!(BgManager::tick_due(5_000, |_| {}), 0);
+
+        // Unmasked wake bit keeps slot asleep.
+        assert!(BgManager::notify_pid(20, wake::RF_RX));
+        assert_eq!(BgManager::tick_due(5_010, |_| {}), 0);
+
+        // Masked wake bit (IPC) wakes immediately on next pass.
+        assert!(BgManager::notify_pid(20, wake::IPC));
+        let mut woke = 0u8;
+        assert_eq!(
+            BgManager::tick_due(5_010, |s| woke = s.due_reason(5_010)),
+            1
+        );
+        assert_ne!(woke & wake::IPC, 0);
+        BgManager::reset();
     }
 }

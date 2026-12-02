@@ -137,6 +137,8 @@ pub struct UsbDriver<B: UsbBus> {
     cdc: CdcEngine,
 
     product_name: [u8; 32],
+    serial_id: [u8; 14],
+    mac_addr: [u8; 6],
 
     #[cfg(feature = "usb_msc")]
     msc: MscEngine,
@@ -191,6 +193,8 @@ impl<B: UsbBus> UsbDriver<B> {
             } else {
                 *b"Quansheng UV-K1                 "
             },
+            serial_id: [0; 14],
+            mac_addr: [0; 6],
             is_connected: false,
             was_connected: false,
             consecutive_sof: 0,
@@ -287,6 +291,13 @@ impl<B: UsbBus> UsbDriver<B> {
 
         self.bus.ensure_48mhz();
         self.bus.enable_usbd();
+
+        // Pre-compute immutable MCU UID serial & MAC once in thread mode so EP0 ISR
+        // never runs 64-bit MurmurHash3 / ___muldi3 on the USB interrupt stack.
+        let mut crock = [0u8; 15];
+        self.bus
+            .fill_device_identity(&mut self.mac_addr, &mut crock);
+        self.serial_id.copy_from_slice(&crock[..14]);
 
         self.wr(0x0E, 0);
         self.reset_bus_state();
@@ -685,43 +696,56 @@ impl<B: UsbBus> UsbDriver<B> {
 
     #[inline(never)]
     fn ep0_start_telemetry_transfer(&mut self, max_len: u16) {
-        let mut buf = [0u8; 31];
-        let prefix = b"Supply: ";
-        let mut pos = prefix.len();
-        buf[..pos].copy_from_slice(prefix);
-
-        let cv = (((self.battery_voltage_mv as u32 * 52429) >> 19) as u16).min(9999);
-        let whole = cv / 100;
-        let frac = cv % 100;
-        if whole >= 10 {
-            buf[pos] = b'0' + (whole / 10) as u8;
+        let mut uninit = core::mem::MaybeUninit::<[u8; 31]>::uninit();
+        let buf = unsafe { &mut *uninit.as_mut_ptr() };
+        let mut pos = 0usize;
+        for &b in b"Supply: " {
+            buf[pos] = b;
             pos += 1;
         }
-        buf[pos] = b'0' + (whole % 10) as u8;
+
+        // Multiply-shift decimal split (zero __aeabi_uidivmod / memcpy calls on USB IRQ stack).
+        let cv = (((self.battery_voltage_mv as u32 * 52429) >> 19) as u32).min(9999);
+        let whole = (cv * 5243) >> 19; // exact cv / 100 for 0..=9999
+        let frac = cv - whole * 100;
+        let w_tens = (whole * 205) >> 11; // exact whole / 10 for 0..=99
+        let w_ones = whole - w_tens * 10;
+        let f_tens = (frac * 205) >> 11;
+        let f_ones = frac - f_tens * 10;
+        if w_tens > 0 {
+            buf[pos] = b'0' + w_tens as u8;
+            pos += 1;
+        }
+        buf[pos] = b'0' + w_ones as u8;
         buf[pos + 1] = b'.';
-        buf[pos + 2] = b'0' + (frac / 10) as u8;
-        buf[pos + 3] = b'0' + (frac % 10) as u8;
+        buf[pos + 2] = b'0' + f_tens as u8;
+        buf[pos + 3] = b'0' + f_ones as u8;
         pos += 4;
 
         if self.is_charging {
-            let sfx = b"v [CHG]";
-            buf[pos..pos + sfx.len()].copy_from_slice(sfx);
-            pos += sfx.len();
+            for &b in b"v [CHG]" {
+                buf[pos] = b;
+                pos += 1;
+            }
         } else {
-            buf[pos..pos + 3].copy_from_slice(b"v (");
+            buf[pos] = b'v';
+            buf[pos + 1] = b' ';
+            buf[pos + 2] = b'(';
             pos += 3;
-            let pct = self.battery_pct.min(100);
+            let pct = self.battery_pct.min(100) as u32;
             if pct >= 100 {
                 buf[pos] = b'1';
                 buf[pos + 1] = b'0';
                 buf[pos + 2] = b'0';
                 pos += 3;
             } else {
-                if pct >= 10 {
-                    buf[pos] = b'0' + (pct / 10);
+                let p_tens = (pct * 205) >> 11;
+                let p_ones = pct - p_tens * 10;
+                if p_tens > 0 {
+                    buf[pos] = b'0' + p_tens as u8;
                     pos += 1;
                 }
-                buf[pos] = b'0' + (pct % 10);
+                buf[pos] = b'0' + p_ones as u8;
                 pos += 1;
             }
             buf[pos] = b'%';
@@ -733,17 +757,16 @@ impl<B: UsbBus> UsbDriver<B> {
 
     #[inline(never)]
     fn ep0_start_identity_transfer(&mut self, is_mac: bool, max_len: u16) {
-        let mut mac = [0u8; 6];
-        let mut crock = [0u8; 15];
-        self.bus.fill_device_identity(&mut mac, &mut crock);
         if !is_mac {
-            self.ep0_start_string_transfer(&crock[..14], max_len);
+            let serial = self.serial_id;
+            self.ep0_start_string_transfer(&serial, max_len);
             return;
         }
         let mut uninit = core::mem::MaybeUninit::<[u8; 22]>::uninit();
         let buf = unsafe { &mut *uninit.as_mut_ptr() };
         buf[..5].copy_from_slice(b"MAC: ");
         let mac_dst = unsafe { &mut *(buf.as_mut_ptr().add(5) as *mut [u8; 17]) };
+        let mac = self.mac_addr;
         let _ = utils::format::format_mac_address(&mac, mac_dst);
         self.ep0_start_string_transfer(buf, max_len);
     }
@@ -1081,11 +1104,16 @@ impl<B: UsbBus> UsbDriver<B> {
             let read = usb_critical(|| {
                 let n = self.cdc.pop_rx(_buf);
                 let out_ep = descriptors::CDC_EP_OUT & 0x07;
-                let mask = self.rd(0x09);
-                if (mask & (1 << out_ep)) == 0 && self.cdc.rx_free() >= 64 {
+                if self.cdc.rx_free() >= 64 {
                     let saved = self.rd(0x0E) & 0x07;
+                    let mask = self.rd(0x09);
+                    // Re-arm INTROUTE *before* clearing OUTPKTRDY (which releases hardware NAK)
+                    // while USB IRQ is masked in `usb_critical`, so a back-to-back Bulk OUT
+                    // packet can never land between `OUTCSR1=0` and `INTROUTE=1` and deadlock.
+                    if (mask & (1 << out_ep)) == 0 {
+                        self.wr(0x09, mask | (1 << out_ep));
+                    }
                     self.drain_cdc_out_ep(out_ep);
-                    self.wr(0x09, mask | (1 << out_ep));
                     self.wr(0x0E, saved);
                 }
                 n

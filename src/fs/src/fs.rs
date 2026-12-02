@@ -287,6 +287,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn program_page_buf(
         &mut self,
         phys: u16,
@@ -473,7 +474,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         inode: Option<&Inode>,
         extra_obsolete: &[u16],
     ) -> Result<(), FsError> {
-        let new_mp = self.alloc_page(false)?;
+        let new_mp = self.alloc_page_no_gc()?;
         let g = (((target_ino - 2) >> 2) as usize) & (MAX_META_GROUPS - 1);
         let slot = ((target_ino - 2) & 3) as usize;
         let old_mp = self.meta_pages[g];
@@ -577,6 +578,57 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         }
     }
 
+    /// Pure read-only path lookup: traverses directories without pulling commit/GC into read paths.
+    #[inline(never)]
+    fn resolve_path_ro(&mut self, path: &str) -> Result<(), FsError> {
+        let b = path.as_bytes();
+        let mut end = b.len();
+        if end == 0 || end > 31 || b[0] != b'/' {
+            return Err(FsError::InvalidPath);
+        }
+        for j in 1..end {
+            if b[j] == b'.' && b[j - 1] == b'.' {
+                return Err(FsError::InvalidPath);
+            }
+        }
+        while end > 1 && b[end - 1] == b'/' {
+            end -= 1;
+        }
+        if end <= 1 {
+            return Err(FsError::InvalidPath);
+        }
+        let mut parent = ROOT_INO;
+        let mut i = 1usize;
+        loop {
+            let start = i;
+            while i < end && b[i] != b'/' {
+                i += 1;
+            }
+            let seg = &b[start..i];
+            if seg.is_empty() || seg == b"." || seg.len() > MAX_NAME_LEN {
+                return Err(FsError::InvalidPath);
+            }
+            if !self.mounted {
+                if i == end {
+                    return Err(FsError::NotFound);
+                }
+                i += 1;
+                continue;
+            }
+            if !self.find_child_inode(parent, seg)? {
+                return Err(FsError::NotFound);
+            }
+            if i == end {
+                return Ok(());
+            }
+            i += 1;
+            if !self.cur_inode.is_dir() {
+                return Err(FsError::InvalidPath);
+            }
+            parent = self.cur_inode.ino;
+        }
+    }
+
     pub(crate) fn lookup_inode(&mut self, path: &str) -> Result<(), FsError> {
         let hash = CrcEngine::crc32(path.as_bytes());
         if self.mounted {
@@ -597,7 +649,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                 i += 1;
             }
         }
-        self.resolve_path(path, false)?;
+        self.resolve_path_ro(path)?;
         self.hot_cache_insert(hash, self.cur_inode.ino);
         Ok(())
     }
@@ -670,10 +722,29 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         Ok(p)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub(crate) fn resolve_data_page(&mut self, lpage_idx: u16) -> Result<u16, FsError> {
-        let inode = self.cur_inode;
-        self.resolve_inode_page(&inode, lpage_idx as usize)
+        let idx = lpage_idx as usize;
+        match self.cur_inode.depth {
+            DEPTH_DIRECT => Ok(if idx < MAX_L1_ROOTS {
+                self.cur_inode.l1_page(idx)
+            } else {
+                0
+            }),
+            DEPTH_SINGLE_INDIRECT => {
+                let s = idx >> 7;
+                if s >= MAX_L1_ROOTS {
+                    return Ok(0);
+                }
+                let l1 = self.cur_inode.l1_page(s);
+                if l1 == 0 {
+                    return Ok(0);
+                }
+                self.load_page(l1)?;
+                Ok(read_idx_u16(&self.page_buf, idx & 0x7F))
+            }
+            _ => Ok(0),
+        }
     }
 
     /// Return `(ino, depth, size)` and up to `MAX_L1_ROOTS` (`12`) L1 physical page IDs for the

@@ -70,6 +70,7 @@ impl<S: SerialPort> WireEngine<S> {
     ///
     /// Drains up to 8 × 64 B chunks (512 B) per call so a complete 290 B RigWire frame
     /// arriving over USB FS CDC or DMA UART decodes in a single main-loop tick.
+    #[inline(never)]
     pub fn poll(&mut self) -> Option<WireHeader> {
         for _ in 0..8usize {
             if self.rx_stage_pos >= self.rx_stage_len {

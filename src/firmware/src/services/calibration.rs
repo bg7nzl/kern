@@ -232,13 +232,20 @@ fn write_protected_sys_file<D: BlockDevice>(
     res
 }
 
+#[inline(never)]
+fn compute_sig_into(data: &[u8; 512], mcu_uid: &[u8; 12], out: &mut [u8; 32]) {
+    let sig = compute_device_signature(data, mcu_uid);
+    out.copy_from_slice(sig.as_bytes());
+}
+
 fn sign_and_save_sig<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     data: &[u8; 512],
     mcu_uid: &[u8; 12],
 ) {
-    let sig = compute_device_signature(data, mcu_uid);
-    let _ = write_protected_sys_file(vfs, CALIB_SIG_PATH, sig.as_bytes());
+    let mut sig_bytes = [0u8; 32];
+    compute_sig_into(data, mcu_uid, &mut sig_bytes);
+    let _ = write_protected_sys_file(vfs, CALIB_SIG_PATH, &sig_bytes);
 }
 
 #[inline(never)]
@@ -411,7 +418,6 @@ pub fn commit_calib_slice<D: BlockDevice>(
         return Err(());
     }
     let new_calib: &[u8; 512] = unsafe { &*(data.as_ptr() as *const [u8; 512]) };
-    let mcu_uid = bsp::uid::read_mcu_uid();
     let mut chunk = [0u8; 32];
 
     // Stream-backup existing valid calib to `/sys/calib.bak` using the 32 B scratch chunk
@@ -440,7 +446,11 @@ pub fn commit_calib_slice<D: BlockDevice>(
         return Err(());
     }
 
-    sign_and_save_sig(vfs, new_calib, &mcu_uid);
+    {
+        let mcu_uid = bsp::uid::read_mcu_uid();
+        compute_sig_into(new_calib, &mcu_uid, &mut chunk);
+    }
+    let _ = write_protected_sys_file(vfs, CALIB_SIG_PATH, &chunk);
     let freq_hz = calib::CALIB_BAND_LIMITS[(active.band_idx as usize).min(6)].1;
     let sql = active.squelch_lvl;
     let vox = active.vox_lvl;

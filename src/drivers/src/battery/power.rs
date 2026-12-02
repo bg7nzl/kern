@@ -185,12 +185,13 @@ impl SystemPower {
         mcu_temp_deci_c: i16,
         periph: &PeripheralState,
     ) -> BatteryState {
-        self.vdda_mv = vdda_mv;
-        self.mcu_temp_deci_c = mcu_temp_deci_c;
-
         let state =
             self.battery_driver
                 .sample(raw_adc, vdda_mv, mcu_temp_deci_c, periph, self.profile);
+
+        // Expose EMI-filtered VDDA and die temperature to TxGate, RigWire, and UI.
+        self.vdda_mv = self.battery_driver.last_vdda;
+        self.mcu_temp_deci_c = self.battery_driver.last_temp;
 
         self.apply_state(&state);
         state

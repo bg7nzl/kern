@@ -278,6 +278,22 @@ pub unsafe extern "C" fn invoke_krx_trampoline(
     );
 }
 
+#[inline(never)]
+fn show_fault_dialog(fault: &AppFault, app_name: &str) {
+    let mut msg_buf = [0u8; 96];
+    let msg = fault.format_message(app_name, &mut msg_buf);
+    #[cfg(not(test))]
+    crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Error);
+    crate::orchestrator::compositor::active_modal_mut().show_confirm(
+        crate::orchestrator::TAG_FAULT_CONFIRM,
+        fault.kind.dialog_title(),
+        msg,
+        "Retry",
+        "Close",
+    );
+    crate::orchestrator::sink_modal_keys();
+}
+
 /// Complete post-fault containment in normal Thread mode: quench RF, revoke all resources
 /// held by the faulted process, unload the slot, and open the firmware Exception Dialog.
 #[inline(never)]
@@ -299,11 +315,7 @@ pub fn finish_fault_cleanup() {
     } else {
         slot.pid
     };
-
-    // Format dialog text into a small stack buffer (MSP is already unwound to the host frame)
-    // so an active RigWire file transfer in `staging_buf()` is never clobbered.
-    let mut msg_buf = [0u8; 96];
-    let msg = fault.format_message(super::native_runner::active_native_app_name(), &mut msg_buf);
+    let app_name = super::native_runner::active_native_app_name();
 
     // Prefer the `.bss` load-time path snapshot (immune to stack overflow into `NATIVE_SLOT`),
     // falling back to `slot.pkg_path_str()` only when not snapshotted (e.g. unit tests).
@@ -318,6 +330,7 @@ pub fn finish_fault_cleanup() {
     clear_loaded_pkg();
 
     // 1. Hardware safety & slot teardown (shared with normal exit) + PCB/lease reap.
+    // Runs before formatting the 96 B dialog buffer so `reconcile()` never stacks under `msg_buf`.
     if let Some(pcb) = crate::orchestrator::proc_table_mut().find_mut(pid) {
         pcb.health.record_fault();
     }
@@ -327,16 +340,7 @@ pub fn finish_fault_cleanup() {
     crate::system_canvas().clear();
 
     // 2. Present firmware Exception Dialog ([Retry] / [Close]) with clear category title.
-    #[cfg(not(test))]
-    crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Error);
-    crate::orchestrator::compositor::active_modal_mut().show_confirm(
-        crate::orchestrator::TAG_FAULT_CONFIRM,
-        fault.kind.dialog_title(),
-        msg,
-        "Retry",
-        "Close",
-    );
-    crate::orchestrator::sink_modal_keys();
+    show_fault_dialog(&fault, app_name);
 }
 
 #[cfg(test)]

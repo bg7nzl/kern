@@ -10,18 +10,11 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         (free + obs) as usize > RESERVE_BLOCKS * DATA_PAGES_PER_BLOCK + 2
     }
 
+    /// Fast page allocation without triggering GC (used by metadata commits & live-page relocation).
     #[inline(never)]
-    pub(crate) fn alloc_page(&mut self, allow_gc: bool) -> Result<u16, FsError> {
+    pub(crate) fn alloc_page_no_gc(&mut self) -> Result<u16, FsError> {
         if self.low_power {
             return Err(FsError::LowPower);
-        }
-        if allow_gc
-            && !self.in_gc
-            && (self.page_counts().0 as usize) <= (RESERVE_BLOCKS + 1) * DATA_PAGES_PER_BLOCK
-        {
-            self.in_gc = true;
-            let _ = self.gc_reclaim_one(self.cur_alloc_block as usize);
-            self.in_gc = false;
         }
         for _attempt in 0..D::TOTAL_BLOCKS {
             let b = self.cur_alloc_block as usize;
@@ -46,15 +39,37 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                 self.cur_alloc_page = 1;
                 continue;
             }
+            return Err(FsError::CapacityFull);
+        }
+        Err(FsError::CapacityFull)
+    }
 
-            if !allow_gc || self.in_gc {
-                return Err(FsError::CapacityFull);
-            }
+    #[inline(never)]
+    pub(crate) fn alloc_page(&mut self, allow_gc: bool) -> Result<u16, FsError> {
+        if !allow_gc || self.in_gc {
+            return self.alloc_page_no_gc();
+        }
+        if self.low_power {
+            return Err(FsError::LowPower);
+        }
+        if (self.page_counts().0 as usize) <= (RESERVE_BLOCKS + 1) * DATA_PAGES_PER_BLOCK {
             self.in_gc = true;
-            let ok = self.gc_reclaim_one(b);
+            let _ = self.gc_reclaim_one(self.cur_alloc_block as usize);
             self.in_gc = false;
-            if !ok? {
-                return Err(FsError::CapacityFull);
+        }
+        for _attempt in 0..D::TOTAL_BLOCKS {
+            match self.alloc_page_no_gc() {
+                Ok(phys) => return Ok(phys),
+                Err(FsError::CapacityFull) => {
+                    let b = self.cur_alloc_block as usize;
+                    self.in_gc = true;
+                    let ok = self.gc_reclaim_one(b);
+                    self.in_gc = false;
+                    if !ok? {
+                        return Err(FsError::CapacityFull);
+                    }
+                }
+                Err(e) => return Err(e),
             }
         }
         Err(FsError::CapacityFull)
@@ -246,7 +261,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
             _ => return Ok(()),
         }
 
-        let new_p = self.alloc_page(false)?;
+        let new_p = self.alloc_page_no_gc()?;
         self.load_page(phys)?;
         self.program_page_buf(new_p, ino, page_idx, kind)?;
 

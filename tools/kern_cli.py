@@ -39,7 +39,9 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     (
         "Quality & Analysis",
         [
+            ("verify", "Run standardized modular verification suite (--all, --suite, --json)"),
             ("test", "Run native host unit tests across the workspace"),
+            ("stack", "Run Cortex-M0+ static worst-case & nested-IRQ stack analyzer"),
             ("fmt", "Format all Rust code in the workspace (alias: format)"),
             ("lint", "Run static architectural linter (tools/archlint.py)"),
             ("bloat", "Run ELF symbol, section, and rodata bloat analyzer"),
@@ -314,7 +316,13 @@ def main(argv: list[str] | None = None) -> int:
         pp_parts = [dock_src, str(TOOLS_DIR)] + ([cur_pp] if cur_pp else [])
         env = cli_ui.cargo_env({"PYTHONPATH": os.pathsep.join(pp_parts)})
         return subprocess.call([sys.executable, "-m", "kern_dock", *rest], cwd=str(REPO_ROOT), env=env)
+    if cmd == "verify":
+        return _run_py("verify/runner.py", rest)
+    if cmd == "stack":
+        return _run_py("stackcheck.py", rest)
     if cmd == "test":
+        if not rest or all(a in ("-v", "--verbose", "--json") for a in rest):
+            return _run_py("verify/runner.py", ["--suite", "unit", *rest])
         target = _host_rust_target()
         return _run_exec(["cargo", "test", "--target", target, "--workspace", *rest])
     if cmd == "abi":

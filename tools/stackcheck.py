@@ -151,18 +151,12 @@ def deepest_path(funcs, root):
     return dfs(root)
 
 
-def main():
-    verbose = "-v" in sys.argv
-    args = [a for a in sys.argv[1:] if not a.startswith("-")]
-    elf = args[0] if args else find_latest_elf()
-    if not elf or not os.path.exists(elf):
-        sys.exit("error: no firmware ELF found (run `./kern build` first)")
-
+def analyze_elf(elf):
+    """Return structured worst-case stack & nested-IRQ metrics for an ELF image."""
     syms = parse_symbols(elf)
     stack_top, sram_end, stack_room = parse_sram_room(elf, syms)
     funcs = parse_functions(elf)
 
-    # Locate Reset / main and all non-default IRQ handlers
     entry = None
     for cand in ("main", "Reset"):
         if cand in syms and (syms[cand] & ~1) in funcs:
@@ -176,48 +170,77 @@ def main():
 
     irq_names = [
         "SysTick", "HardFault", "DMA1_Channel1", "DMA1_Channel2_3", "DMA1_Channel4_5_6_7",
-        "USART1", "USART2", "USART3_4", "USB", "TIM6", "TIM7", "EXTI4_15",
+        "USART1", "USART2", "USART3_4", "USB", "TIM6", "TIM7", "EXTI4_15", "PVD",
     ]
     irqs = []
+    irq_max = 0
+    deepest_irq = "none"
     for n in irq_names:
         if n in syms:
             a = syms[n] & ~1
             if a in funcs and "DefaultHandler" not in funcs[a]["name"]:
-                irqs.append((n, a))
+                d, _ = deepest_path(funcs, a)
+                total_irq = d + CM0_EXC_FRAME
+                irqs.append((n, d, total_irq))
+                if total_irq > irq_max:
+                    irq_max = total_irq
+                    deepest_irq = n
 
-    print(f"Kern Cortex-M0+ Static Stack Analysis: {elf}")
-    print(f"  SRAM statics end : 0x{sram_end:08X} ({sram_end - 0x2000_0000} B)")
-    print(f"  Stack ceiling    : 0x{stack_top:08X}")
-    print(f"  Available stack  : {stack_room} B\n")
-
-    main_depth = 0
-    if entry is not None:
-        main_depth, chain = deepest_path(funcs, entry)
-        print(f"  Thread/Main deepest direct chain : {main_depth:4d} B  ({len(chain)} frames)")
-        if verbose:
-            for a in chain:
-                f = funcs[a]
-                ind = " [indirect]" if f["indirect"] else ""
-                print(f"    {f['frame']:4d} B  {f['name']}{ind}")
-        else:
-            top_frames = sorted(((funcs[a]["frame"], funcs[a]["name"]) for a in chain), reverse=True)[:8]
-            print("  Largest frames on main chain:")
-            for sz, nm in top_frames:
-                print(f"    {sz:4d} B  {nm}")
-
-    irq_max = 0
-    if irqs:
-        print("\n  Active IRQ Handlers:")
-        for n, a in irqs:
-            d, _ = deepest_path(funcs, a)
-            irq_max = max(irq_max, d + CM0_EXC_FRAME)
-            print(f"    {n:20s}: {d:4d} B + {CM0_EXC_FRAME} B exc = {d + CM0_EXC_FRAME:4d} B")
-
+    main_depth, chain = deepest_path(funcs, entry) if entry is not None else (0, [])
+    top_main = sorted(((funcs[a]["frame"], funcs[a]["name"]) for a in chain), reverse=True)[:8]
     worst = main_depth + irq_max
     free = stack_room - worst
-    status = "OK" if free >= 128 else ("TIGHT" if free >= 0 else "OVERFLOW")
-    print(f"\n  Worst-case (main + deepest IRQ)  : {worst:4d} B / {stack_room} B  (free: {free:+d} B) [{status}]")
-    if free < 0:
+    return {
+        "elf": elf,
+        "sram_end": sram_end,
+        "sram_used": sram_end - 0x2000_0000,
+        "stack_top": stack_top,
+        "stack_room": stack_room,
+        "main_depth": main_depth,
+        "chain": [(funcs[a]["frame"], funcs[a]["name"], funcs[a]["indirect"]) for a in chain],
+        "top_main": top_main,
+        "irqs": irqs,
+        "irq_max": irq_max,
+        "deepest_irq": deepest_irq,
+        "worst": worst,
+        "free": free,
+    }
+
+
+def main():
+    verbose = "-v" in sys.argv
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    elf = args[0] if args else find_latest_elf()
+    if not elf or not os.path.exists(elf):
+        sys.exit("error: no firmware ELF found (run `./kern build` first)")
+
+    st = analyze_elf(elf)
+    print(f"Kern Cortex-M0+ Static Stack Analysis: {elf}")
+    print(f"  SRAM statics end : 0x{st['sram_end']:08X} ({st['sram_used']} B)")
+    print(f"  Stack ceiling    : 0x{st['stack_top']:08X}")
+    print(f"  Available stack  : {st['stack_room']} B\n")
+
+    print(f"  Thread/Main deepest direct chain : {st['main_depth']:4d} B  ({len(st['chain'])} frames)")
+    if verbose:
+        for sz, nm, ind_flag in st["chain"]:
+            ind = " [indirect]" if ind_flag else ""
+            print(f"    {sz:4d} B  {nm}{ind}")
+    else:
+        print("  Largest frames on main chain:")
+        for sz, nm in st["top_main"]:
+            print(f"    {sz:4d} B  {nm}")
+
+    if st["irqs"]:
+        print("\n  Active IRQ Handlers:")
+        for n, d, tot in st["irqs"]:
+            print(f"    {n:20s}: {d:4d} B + {CM0_EXC_FRAME} B exc = {tot:4d} B")
+
+    status = "OK" if st["free"] >= 128 else ("TIGHT" if st["free"] >= 0 else "OVERFLOW")
+    print(
+        f"\n  Worst-case (main + deepest IRQ)  : {st['worst']:4d} B / {st['stack_room']} B  "
+        f"(free: {st['free']:+d} B) [{status}]"
+    )
+    if st["free"] < 0:
         sys.exit(1)
 
 
