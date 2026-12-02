@@ -60,14 +60,15 @@ fn dev_apply(api: &KrxApiTable, st: &mut SharedState, is_model_pick: bool, arg: 
         return;
     }
     if is_model_pick {
-        if arg == 2 {
+        let is_k10 = st.dev_model_idx == 3;
+        if arg == if is_k10 { 1 } else { 2 } {
             dev_prompt(api, st, MODAL_TEXT_MODEL);
             return;
         }
-        let m = arg.min(1);
+        let m = if is_k10 { 3 } else { arg.min(1) };
         set_byte(cfg, 1, m);
         st.dev_model_idx = m;
-        copy_trimmed(&mut st.str_fields[4], if m == 0 { b"UV-K1" } else { b"UV-K5 V3" });
+        copy_trimmed(&mut st.str_fields[4], nth_packed_slice(b"UV-K1\0UV-K5 V3\0\0UV-K10 Pro\0", m));
     } else {
         let n = (st.modal_res as usize).min(16);
         let txt = unsafe { &*(st.fmt_buf.as_ptr() as *const [u8; 16]) };
@@ -114,15 +115,13 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SharedState) };
     match cmd as u8 {
         CMD_DEV_MODEL_SHEET => {
-            let tlen = copy_bytes(&mut st.sheet_title, 0, b"Model");
-            let olen = copy_bytes(&mut st.sheet_buf, 0, b"UV-K1\0UV-K5 V3\0Custom...\0");
-            api.show_sheet(
-                MODAL_MODEL_PICK,
-                subslice(&st.sheet_title, 0, tlen),
-                subslice(&st.sheet_buf, 0, olen),
-                st.dev_model_idx.min(2),
-                true,
-            );
+            let (opts, cur): (&[u8], u8) = if st.dev_model_idx == 3 {
+                (b"UV-K10 Pro\0Custom...\0", 0)
+            } else {
+                (b"UV-K1\0UV-K5 V3\0Custom...\0", st.dev_model_idx.min(2))
+            };
+            let olen = copy_bytes(&mut st.sheet_buf, 0, opts);
+            api.show_sheet(MODAL_MODEL_PICK, b"Model", subslice(&st.sheet_buf, 0, olen), cur, true);
             0
         }
         CMD_DEV_TEXT_PROMPT => {

@@ -72,6 +72,7 @@ pub(crate) fn launch_krx_shortcut_arg(path: &str, action_id: u32) -> bool {
         crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Error);
         return false;
     }
+    sink_modal_keys();
     true
 }
 
@@ -561,6 +562,7 @@ impl Orchestrator {
         if self.active_app_id == APP_ID_LAUNCHER {
             return;
         }
+        sink_modal_keys();
         self.lock_mgr.reset_input_tracking();
         while let Some(prev) = self.nav_stack.pop() {
             let is_valid = if prev < crate::AppRegistry::count() {

@@ -60,6 +60,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         let msrc: &[u8] = match st.dev_model_idx {
             0 => b"UV-K1",
             1 => b"UV-K5 V3",
+            3 => b"UV-K10 Pro",
             _ => subslice(cfg, 28, 40),
         };
         copy_trimmed(&mut st.str_fields[4], msrc);

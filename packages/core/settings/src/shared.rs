@@ -415,7 +415,7 @@ impl SharedState {
 
     #[inline(always)]
     pub fn is_k1(&self) -> bool {
-        if self.dev_model_idx == 0 {
+        if self.dev_model_idx == 0 || self.dev_model_idx == 3 {
             true
         } else if self.dev_model_idx == 1 {
             false

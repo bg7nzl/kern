@@ -632,7 +632,12 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
                 return 2;
             }
             let plen = target as usize;
-            if plen == 0 || plen > 31 {
+            if plen == 0 {
+                crate::orchestrator::sink_modal_keys();
+                post_shortcut(crate::apps::Shortcut::CloseApp);
+                return 0;
+            }
+            if plen > 31 {
                 return 1;
             }
             let Some(path) = (unsafe { parse_str(a1 as *const u8, plen) }) else {
@@ -641,6 +646,7 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
             if !path.starts_with("/apps/") {
                 return 1;
             }
+            crate::orchestrator::sink_modal_keys();
             unsafe { (*core::ptr::addr_of_mut!(PENDING_LAUNCH)).set(path) };
             post_shortcut(crate::apps::Shortcut::LaunchPendingPkg);
             0
@@ -689,6 +695,13 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
     match a0 as u8 {
         ipc::HANDOFF_PUT => {
             let n = a2.min(192);
+            if n == 0 {
+                unsafe {
+                    IPC_HANDOFF_LEN = 0;
+                    IPC_HANDOFF_KIND = 0;
+                }
+                return 0;
+            }
             let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
                 return 1;
             };
@@ -706,6 +719,10 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
             let cur_kind = unsafe { IPC_HANDOFF_KIND };
             if cur_len == 0 || (want_kind != 0 && cur_kind != want_kind) {
                 return 0;
+            }
+            if a1 == 0 {
+                // Orthogonal non-destructive length peek when dst_ptr == 0.
+                return cur_len;
             }
             let n = cur_len.min(a2);
             let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
@@ -865,5 +882,94 @@ mod tests {
             Some(0)
         );
         crate::runtime::native_runner::init_native_slot();
+    }
+
+    #[test]
+    fn ipc_handoff_fuzz_roundtrip_peek_clear_and_kind_isolation() {
+        let mut src = [0u8; 256];
+        let mut dst = [0u8; 256];
+        for (i, b) in src.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(73).wrapping_add(19);
+        }
+
+        // Fuzz lengths across 0..=255 (verifying 192 B clamp, peek, wrong-kind preservation, atomic take)
+        for &len in &[0usize, 1, 6, 37, 128, 191, 192, 220, 255] {
+            let kind = ((len & 0x7F) as u8).max(1);
+            let put_rc = unsafe {
+                op_ipc(
+                    (sub::ipc::HANDOFF_PUT as usize) | ((kind as usize) << 8),
+                    src.as_ptr() as usize,
+                    len,
+                )
+            };
+            assert_eq!(put_rc, 0);
+            let expected = len.min(192);
+            // Wrong kind must NOT consume or return data
+            assert_eq!(
+                unsafe {
+                    op_ipc(
+                        (sub::ipc::HANDOFF_TAKE as usize) | (((kind ^ 0xFF) as usize) << 8),
+                        dst.as_mut_ptr() as usize,
+                        dst.len(),
+                    )
+                },
+                0
+            );
+            // Null dst performs non-destructive peek
+            assert_eq!(
+                unsafe {
+                    op_ipc(
+                        (sub::ipc::HANDOFF_TAKE as usize) | ((kind as usize) << 8),
+                        0,
+                        0,
+                    )
+                },
+                expected
+            );
+            // Matching take atomically copies and clears mailbox
+            dst.fill(0);
+            let got = unsafe {
+                op_ipc(
+                    (sub::ipc::HANDOFF_TAKE as usize) | ((kind as usize) << 8),
+                    dst.as_mut_ptr() as usize,
+                    dst.len(),
+                )
+            };
+            assert_eq!(got, expected);
+            assert_eq!(&dst[..expected], &src[..expected]);
+            // Second take must observe empty mailbox
+            assert_eq!(
+                unsafe {
+                    op_ipc(
+                        (sub::ipc::HANDOFF_TAKE as usize) | ((kind as usize) << 8),
+                        dst.as_mut_ptr() as usize,
+                        dst.len(),
+                    )
+                },
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn sunk_modal_keys_absorb_held_and_released_exit_without_leaking() {
+        use kernel::event::{Event, KeyCode, KeyState};
+        crate::orchestrator::clear_sunk_keys();
+        crate::orchestrator::sink_modal_keys();
+        // Trailing Held and Released on Exit/Menu must be absorbed
+        assert!(crate::orchestrator::filter_sunk_keys(&Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        }));
+        assert!(crate::orchestrator::filter_sunk_keys(&Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Released,
+        }));
+        // Subsequent fresh Pressed on Exit must pass through cleanly
+        assert!(!crate::orchestrator::filter_sunk_keys(&Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Pressed,
+        }));
+        crate::orchestrator::clear_sunk_keys();
     }
 }

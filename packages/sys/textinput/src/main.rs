@@ -127,7 +127,8 @@ fn finish_session(api: &KrxApiTable, st: &mut TextState, confirmed: bool) -> u32
     if confirmed {
         api.show_toast(b"Saved Text", 900);
     }
-    0
+    let _ = api.launch_pkg(b"");
+    1
 }
 
 fn handle_digit(api: &KrxApiTable, st: &mut TextState, d: u8) {
@@ -190,13 +191,23 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
         KRX_EV_TICK => {
             st.blink_ticks = st.blink_ticks.wrapping_add(1);
             let mut redraw = (st.blink_ticks & 3) == 0;
+            let dt = (ev.payload as u16).max(16);
             if st.tap_key != 0 {
-                let dt = (ev.payload as u16).max(16);
                 if st.tap_ms > dt {
                     st.tap_ms -= dt;
                 } else {
                     commit_tap(st);
                     redraw = true;
+                }
+            }
+            if st.exit_pressed != 0 {
+                st.exit_hold_ms = st.exit_hold_ms.saturating_add(dt);
+                let hd = api.prop_get(prop::HOLD_DELAY).min(3) as usize;
+                let thresh = ((unsafe { *prop::options::HOLD_DELAY_CS.get_unchecked(hd) } as u16) * 10).max(400);
+                if st.exit_hold_ms >= thresh {
+                    st.exit_pressed = 0;
+                    st.exit_hold_ms = 0;
+                    return finish_session(api, st, false);
                 }
             }
             u32::from(redraw)
@@ -210,6 +221,8 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
             1
         }
         KRX_EV_MODAL => {
+            st.exit_pressed = 0;
+            st.exit_hold_ms = 0;
             if ev.flags != MODAL_RESULT_SHEET_SELECTED {
                 return 1;
             }
@@ -238,8 +251,12 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
             if ev.payload == key::STATE_HELD {
                 match ev.key {
                     key::EXIT => {
-                        st.exit_pressed = 0;
-                        return finish_session(api, st, false);
+                        if st.exit_pressed != 0 && st.exit_hold_ms >= 350 {
+                            st.exit_pressed = 0;
+                            st.exit_hold_ms = 0;
+                            return finish_session(api, st, false);
+                        }
+                        return 1;
                     }
                     key::SIDE1 if !digits_only => {
                         commit_tap(st);
@@ -290,8 +307,11 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
 
             if k == key::EXIT {
                 st.exit_pressed = 1;
+                st.exit_hold_ms = 0;
                 return 1;
             }
+            st.exit_pressed = 0;
+            st.exit_hold_ms = 0;
 
             if let Some(d) = key_to_digit(k) {
                 handle_digit(api, st, d);

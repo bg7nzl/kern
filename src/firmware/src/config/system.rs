@@ -34,15 +34,19 @@ impl SystemConfig {
     pub const DEFAULT: Self = Self::new();
 
     pub const fn new() -> Self {
+        #[cfg(feature = "target_k10pro")]
+        let (model, custom_model) = (3u8, *b"UV-K10 Pro  ");
+        #[cfg(not(feature = "target_k10pro"))]
+        let (model, custom_model) = (0u8, *b"UV-K1       ");
         Self {
             version: 5,
-            model: 0,
+            model,
             uart_baud: 0, // 115200 default
             cpu_clock: 3, // 48 MHz default
             radio_id: 1,
             owner: *b"N0CALL      ",
             tag: *b"00000000",
-            custom_model: *b"UV-K1       ",
+            custom_model,
             lang_active: 0,
             _lang_pad: [0; 3],
             lang_path: [0; 32],
@@ -63,27 +67,46 @@ impl SystemConfig {
     }
 
     pub const fn is_k1(&self) -> bool {
-        if self.model == 0 {
+        #[cfg(feature = "target_k10pro")]
+        {
+            // UV-K10 Pro uses K1-style left/right navigation (nav_layout == 0); skip K1/K5v3 branches.
             true
-        } else if self.model == 1 {
-            false
-        } else {
-            let bytes = &self.custom_model;
-            (bytes[0] == b'U'
-                && bytes[1] == b'V'
-                && bytes[2] == b'-'
-                && bytes[3] == b'K'
-                && bytes[4] == b'1')
-                || (bytes[0] == b'K' && bytes[1] == b'1')
-                || (bytes[0] == b'k' && bytes[1] == b'1')
+        }
+        #[cfg(not(feature = "target_k10pro"))]
+        {
+            if self.model == 0 || self.model == 3 {
+                true
+            } else if self.model == 1 {
+                false
+            } else {
+                let bytes = &self.custom_model;
+                (bytes[0] == b'U'
+                    && bytes[1] == b'V'
+                    && bytes[2] == b'-'
+                    && bytes[3] == b'K'
+                    && bytes[4] == b'1')
+                    || (bytes[0] == b'K' && bytes[1] == b'1')
+                    || (bytes[0] == b'k' && bytes[1] == b'1')
+            }
         }
     }
 
     pub fn model_str(&self) -> &str {
-        match self.model {
-            0 => "UV-K1",
-            1 => "UV-K5 V3",
-            _ => self.custom_model_str(),
+        #[cfg(feature = "target_k10pro")]
+        {
+            match self.model {
+                3 => "UV-K10 Pro",
+                _ => self.custom_model_str(),
+            }
+        }
+        #[cfg(not(feature = "target_k10pro"))]
+        {
+            match self.model {
+                0 => "UV-K1",
+                1 => "UV-K5 V3",
+                3 => "UV-K10 Pro",
+                _ => self.custom_model_str(),
+            }
         }
     }
 

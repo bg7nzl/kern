@@ -25,6 +25,7 @@ pub const MAX_TEXT: usize = 128;
 pub struct TextState {
     pub buf: [u8; MAX_TEXT],
     pub tap_ms: u16,
+    pub exit_hold_ms: u16,
     pub len: u8,
     pub max_len: u8,
     pub cursor: u8,
@@ -54,6 +55,7 @@ impl TextState {
         Self {
             buf: [0; MAX_TEXT],
             tap_ms: 0,
+            exit_hold_ms: 0,
             len: 0,
             max_len: 120,
             cursor: 0,

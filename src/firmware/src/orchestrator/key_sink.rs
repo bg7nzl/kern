@@ -45,7 +45,7 @@ pub fn clear_sunk_keys() {
     }
 }
 
-pub(super) fn filter_sunk_keys(event: &Event) -> bool {
+pub(crate) fn filter_sunk_keys(event: &Event) -> bool {
     if let Event::Key { code, state } = *event {
         let bit = key_to_bit(code);
         if (unsafe { SUNK_KEYS } & bit) != 0 {
