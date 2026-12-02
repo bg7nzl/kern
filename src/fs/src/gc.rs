@@ -341,8 +341,10 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
             let chunk = (data.len() - pos).min(PAGE_SIZE - in_page);
 
             let new_p = self.alloc_page(true)?;
-            let old_p = self.resolve_data_page(lpage)?;
-            self.load_page_or_zero(old_p)?;
+            if in_page != 0 || chunk < PAGE_SIZE {
+                let old_p = self.resolve_data_page(lpage)?;
+                self.load_page_or_zero(old_p)?;
+            }
             self.invalidate_cache();
             unsafe {
                 core::ptr::copy_nonoverlapping(

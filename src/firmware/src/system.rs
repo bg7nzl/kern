@@ -363,9 +363,13 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         let _ = rendered;
 
         // USB IRQ (IRQ 31) wakes `wfi()` immediately on SOF/EP traffic; only skip `wfi()`
-        // when EP0/CDC work is actively pending so idle-connected docks don't busy-spin at 48 MHz.
+        // when EP0/CDC work or buffered UART DMA RX bytes are actively pending.
         #[cfg(feature = "usb")]
         if hw.usb.has_pending_transfer() {
+            continue;
+        }
+        #[cfg(feature = "uart")]
+        if py32_hal::uart::is_readable() {
             continue;
         }
 

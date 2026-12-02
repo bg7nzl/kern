@@ -46,7 +46,11 @@ static CRC32_NIBBLE: [u32; 16] = make_crc32_nibble_lut();
 pub struct CrcEngine;
 
 impl CrcEngine {
-    /// Calculate CRC-16 CCITT-FALSE (0x1021) using a 16-entry nibble LUT (4x faster on M0+).
+    /// Calculate CRC-16 CCITT-FALSE (0x1021) using a 16-entry nibble LUT in 0-wait-state SRAM.
+    #[cfg_attr(
+        all(target_arch = "arm", not(test)),
+        unsafe(link_section = ".data.ramfunc")
+    )]
     pub fn crc16_ccitt(data: &[u8]) -> u16 {
         let mut crc: u16 = 0xFFFF;
         for &byte in data {
