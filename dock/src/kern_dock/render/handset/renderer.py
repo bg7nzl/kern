@@ -39,7 +39,7 @@ class HandsetRenderer:
         self._chassis_surf: Any = None
         self._body_bx: float = 30.0
         self._lcd_rect: tuple[int, int, int, int] = (0, 0, 100, 60)
-        self._torch_anchor: tuple[float, float, bool] = (180.0, 60.0, False)
+        self._torch_anchor: tuple[float, float, bool] | None = (180.0, 60.0, False)
         # (cx, top_y, width, height, style, accent_rgb)
         self._knob_anchor: tuple[float, float, float, float, str, tuple[float, float, float] | None] | None = None
         self._led_anchor: tuple[float, float, float, float, bool] = (96.0, 50.0, 22.0, 10.5, True)
@@ -70,6 +70,7 @@ class HandsetRenderer:
         self.probe_zones.clear()
         self._key_specs.clear()
         self._side_specs.clear()
+        self._torch_anchor = None
         self._knob_anchor = None
 
         if spec.chassis == "k5v3":
@@ -108,51 +109,79 @@ class HandsetRenderer:
         self, back_cr: Any, cr: Any, W: int, H: int, lcd_st: LcdSettings, spec: HandsetSpec, *, metallic_armor: bool
     ) -> None:
         """
-        Studio-grade Quansheng UV-K1(8) matched directly to official CAD front render (`UV-K1（8）前视图.png`):
-          • Sleek 328×540 silhouette with bold protruding matte-black rubberized side-grip bumpers
-          • High-contrast brushed champagne-gunmetal 4-lug cast-alloy armor plate + 4 machined silver hex bolts
-          • Tall fluted black rotary volume knob with bright royal-blue vertical center index bar
-          • Bold glossy jet-black LCD lens (192×148) framing the 156×114 (1.368:1) ST7565 viewport
-          • Stepped "UHF/VHF Transceiver" bar + recessed dual-pip mic/vent slot + 4×4 flush keypad
+        Studio-grade Quansheng UV-K1(8) faithfully matched to official orthographic CAD (`UV-K1（8）前视图.png`):
+          • Smooth die-cast satin warm-titanium 4-lug armor plate with continuous S-curve waist transitions,
+            refined calm satin flat front face, and soft 3D-shaded sloped outer screw cheeks
+          • Sculpted ergonomic matte-black rubber side bumpers curving gently along both flanks
+          • Sleek flush-contoured PTT (subtle blue outer edge) & low-profile SK1/SK2
+          • Rectangular glossy-black QUANSHENG plaque with diagonal reflection
+          • Pillowed metallic bezel around 194×144 glossy black LCD lens + 166×118 (1.40:1) ST7565 viewport
+          • Stepped `"UHF/VHF Transceiver"` bar + dual-pip mic vent + full-width 4×4 keypad aligned with lower bolts
         """
         import cairo
 
-        bx, by, bw, bh = 28.0, 62.0, W - 52.0, H - 76.0  # bw=276, bh=464
+        bx, by, bw, bh = 26.0, 62.0, W - 52.0, H - 74.0  # bw=276, bh=466
         self._body_bx = bx
 
+        # Slim flush-contoured side keys matching real front-view CAD silhouette
         self._side_specs = [
-            ("ptt",   bx - 13.0, by + 54.0, 17.0, 108.0, True, 0),
-            ("side1", bx - 10.0, by + 174.0, 14.0, 32.0, False, 2),
-            ("side2", bx - 10.0, by + 214.0, 14.0, 32.0, False, 1),
+            ("ptt",   bx - 5.0, by + 56.0, 8.0, 108.0, True, 0),
+            ("side1", bx - 4.0, by + 186.0, 7.0, 32.0, False, 0),
+            ("side2", bx - 4.0, by + 228.0, 7.0, 32.0, False, 0),
         ]
         for kn, sx, sy, sw, sh, _, _ in self._side_specs:
-            self.hitboxes[kn] = (sx - 4.0, sy, sw + 6.0, sh)
+            self.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
-        # Back shadow + matte-black rubberized side-grip bumpers protruding left & right
-        round_rect(back_cr, bx + 4.0, by + 10.0, bw, bh, 16.0)
+        # Soft drop shadow
+        round_rect(back_cr, bx + 3.0, by + 10.0, bw, bh, 12.0)
         back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.44)
         back_cr.fill()
-        draw_k1_side_shroud(back_cr, bx, by, bh, self._side_specs)
 
-        round_rect(back_cr, bx + bw - 6.0, by + 52.0, 13.5, bh - 122.0, 6.0)
-        pat_rc = cairo.LinearGradient(bx + bw - 6.0, 0, bx + bw + 7.5, 0)
-        pat_rc.add_color_stop_rgb(0.0, 0.04, 0.045, 0.055)
-        pat_rc.add_color_stop_rgb(0.55, 0.16, 0.17, 0.19)
-        pat_rc.add_color_stop_rgb(1.0, 0.05, 0.055, 0.065)
-        back_cr.set_source(pat_rc)
-        back_cr.fill()
+        # Sculpted ergonomic matte-black textured rubber side bumpers (left & right flanks)
+        grip_top, grip_bot = by + 40.0, by + bh - 114.0
+        for is_right in (False, True):
+            back_cr.new_path()
+            if not is_right:
+                back_cr.move_to(bx + 26.0, grip_top)
+                back_cr.line_to(bx + 4.0, grip_top)
+                back_cr.curve_to(bx - 3.0, grip_top + 14.0, bx - 3.5, grip_top + 60.0, bx - 2.5, grip_top + 140.0)
+                back_cr.curve_to(bx - 1.5, grip_bot - 45.0, bx + 1.0, grip_bot - 12.0, bx + 5.0, grip_bot)
+                back_cr.line_to(bx + 26.0, grip_bot)
+                back_cr.close_path()
+                pat_g = cairo.LinearGradient(bx - 3.5, 0, bx + 24.0, 0)
+                pat_g.add_color_stop_rgb(0.00, 0.05, 0.055, 0.062)
+                pat_g.add_color_stop_rgb(0.32, 0.165, 0.17, 0.185)
+                pat_g.add_color_stop_rgb(0.70, 0.11, 0.115, 0.125)
+                pat_g.add_color_stop_rgb(1.00, 0.04, 0.045, 0.052)
+            else:
+                back_cr.move_to(bx + bw - 26.0, grip_top)
+                back_cr.line_to(bx + bw - 4.0, grip_top)
+                back_cr.curve_to(bx + bw + 3.0, grip_top + 14.0, bx + bw + 3.5, grip_top + 60.0, bx + bw + 2.5, grip_top + 140.0)
+                back_cr.curve_to(bx + bw + 1.5, grip_bot - 45.0, bx + bw - 1.0, grip_bot - 12.0, bx + bw - 5.0, grip_bot)
+                back_cr.line_to(bx + bw - 26.0, grip_bot)
+                back_cr.close_path()
+                pat_g = cairo.LinearGradient(bx + bw - 24.0, 0, bx + bw + 3.5, 0)
+                pat_g.add_color_stop_rgb(0.00, 0.04, 0.045, 0.052)
+                pat_g.add_color_stop_rgb(0.30, 0.11, 0.115, 0.125)
+                pat_g.add_color_stop_rgb(0.68, 0.165, 0.17, 0.185)
+                pat_g.add_color_stop_rgb(1.00, 0.05, 0.055, 0.062)
+            back_cr.set_source(pat_g)
+            back_cr.fill_preserve()
+            back_cr.set_source_rgba(1.0, 1.0, 1.0, 0.07)
+            back_cr.set_line_width(0.8)
+            back_cr.stroke()
 
-        # Top hardware: stubby A1 rubber antenna + recessed flashlight deck + tall fluted blue-stripe knob
-        ax = bx + 50.0
+        # Top hardware: stubby ribbed A1 rubber antenna + dark crown deck + tall fluted blue-stripe knob
+        ax = bx + 48.0
         pat_ant = cairo.LinearGradient(ax - 24, 0, ax + 24, 0)
         pat_ant.add_color_stop_rgb(0.00, 0.06, 0.065, 0.075)
         pat_ant.add_color_stop_rgb(0.28, 0.27, 0.28, 0.30)
         pat_ant.add_color_stop_rgb(0.58, 0.16, 0.17, 0.19)
         pat_ant.add_color_stop_rgb(1.00, 0.045, 0.05, 0.06)
         cr.set_source(pat_ant)
-        round_rect(cr, ax - 19.5, 2.0, 39.0, by + 4.0, 4.5)
+        round_rect(cr, ax - 19.0, 2.0, 38.0, by + 2.0, 4.5)
         cr.fill()
-        round_rect(cr, ax - 23.0, by - 20.0, 46.0, 24.0, 4.0)
+        round_rect(cr, ax - 23.0, by - 20.0, 46.0, 22.0, 3.5)
         cr.fill()
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
         cr.set_line_width(1.0)
@@ -165,9 +194,17 @@ class HandsetRenderer:
         cr.fill()
         draw_pango_text(cr, spec.antenna_label, ax, 17.0, font_desc="Adwaita Sans Bold 8.0", rgba=(0.74, 0.76, 0.80, 0.56), halign="center")
 
-        tx = bx + bw * 0.50
-        round_rect(cr, bx + 92.0, by - 12.0, bw - 186.0, 16.0, 3.5)
-        cr.set_source_rgb(0.09, 0.095, 0.11)
+        # Top crown bridge & compact dark flashlight bezel (`k1_cad_tight.png`)
+        round_rect(cr, bx + 12.0, by - 8.0, bw - 24.0, 14.0, 4.0)
+        cr.set_source_rgb(0.08, 0.085, 0.095)
+        cr.fill()
+        tx = bx + bw * 0.49
+        round_rect(cr, tx - 14.0, by - 14.0, 28.0, 14.0, 4.0)
+        pat_tb = cairo.LinearGradient(tx - 14.0, 0, tx + 14.0, 0)
+        pat_tb.add_color_stop_rgb(0.0, 0.07, 0.075, 0.085)
+        pat_tb.add_color_stop_rgb(0.45, 0.22, 0.23, 0.25)
+        pat_tb.add_color_stop_rgb(1.0, 0.06, 0.065, 0.075)
+        cr.set_source(pat_tb)
         cr.fill()
         self._torch_anchor = (tx, by - 2.0, False)
         self.hitboxes["_torch"] = (tx - 18.0, by - 16.0, 36.0, 20.0)
@@ -182,136 +219,173 @@ class HandsetRenderer:
             accent=spec.accent if metallic_armor else None,
         )
 
-        # Main black polymer exoskeleton (7-stop cylindrical lighting)
-        br, bg_t, bb = spec.body_tone
-        round_rect(cr, bx, by, bw, bh, 15.0)
-        pat_sh = cairo.LinearGradient(bx, by, bx + bw, by)
-        pat_sh.add_color_stop_rgb(0.00, clamp1(br * 1.4), clamp1(bg_t * 1.4), clamp1(bb * 1.4))
-        pat_sh.add_color_stop_rgb(0.05, clamp1(br * 2.5), clamp1(bg_t * 2.5), clamp1(bb * 2.5))
-        pat_sh.add_color_stop_rgb(0.14, br * 1.15, bg_t * 1.15, bb * 1.15)
-        pat_sh.add_color_stop_rgb(0.50, br * 0.90, bg_t * 0.90, bb * 0.90)
-        pat_sh.add_color_stop_rgb(0.86, br * 1.15, bg_t * 1.15, bb * 1.15)
-        pat_sh.add_color_stop_rgb(0.95, clamp1(br * 2.3), clamp1(bg_t * 2.3), clamp1(bb * 2.3))
-        pat_sh.add_color_stop_rgb(1.00, clamp1(br * 1.2), clamp1(bg_t * 1.2), clamp1(bb * 1.2))
-        cr.set_source(pat_sh)
-        cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
-        cr.set_line_width(1.0)
-        cr.stroke()
+        # Dark matte-black inner chassis & subtle bottom battery lip
+        round_rect(cr, bx + 2.0, by + 3.0, bw - 4.0, bh - 3.0, 9.0)
+        cr.set_source_rgb(0.075, 0.08, 0.09)
+        cr.fill()
 
-        self._led_anchor = (bx + 78.0, by - 7.5, 18.0, 8.5, True)
+        # Frosted trapezoid status LED tucked neatly above left side of QUANSHENG plaque
+        self._led_anchor = (bx + 60.0, by - 4.0, 22.0, 7.5, True)
 
-        fx_l, fx_r = bx + 20.0, bx + bw - 20.0
-        fy_t, fy_b = by + 4.0, by + bh - 8.0
-
-        for side_x in (bx + 3.5, bx + bw - 13.0):
-            round_rect(cr, side_x, by + 58.0, 9.5, bh - 144.0, 3.5)
-            cr.set_source_rgba(0.04, 0.045, 0.055, 0.92)
-            cr.fill_preserve()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.07)
-            cr.set_line_width(0.75)
-            cr.stroke()
+        # --- Smooth Die-Cast Satin Warm-Titanium 4-Lug Armor Plate (`k1_cad_tight.png`) ---
+        fx_l, fx_r = bx + 27.0, bx + bw - 27.0
+        fy_t, fy_b = by + 2.0, by + bh - 8.0
+        top_lug_y = fy_t + 36.0
+        top_step_y = fy_t + 54.0
+        bot_step_y = fy_b - 116.0
+        bot_lug_y = fy_b - 96.0
 
         def _k1_armor_path() -> None:
             cr.new_sub_path()
-            cr.move_to(bx + 16.0, fy_t)
-            cr.line_to(bx + bw - 16.0, fy_t)
-            cr.curve_to(bx + bw - 4.0, fy_t, bx + bw - 1.5, fy_t + 8.0, bx + bw - 1.5, fy_t + 20.0)
-            cr.curve_to(bx + bw - 1.5, fy_t + 32.0, bx + bw - 6.0, fy_t + 39.0, bx + bw - 13.0, fy_t + 42.0)
-            cr.line_to(fx_r, fy_t + 51.0)
-            cr.line_to(fx_r, fy_b - 70.0)
-            cr.line_to(bx + bw - 8.0, fy_b - 61.0)
-            cr.curve_to(bx + bw - 1.5, fy_b - 57.0, bx + bw - 1.5, fy_b - 48.0, bx + bw - 1.5, fy_b - 37.0)
-            cr.curve_to(bx + bw - 1.5, fy_b - 24.0, bx + bw - 7.0, fy_b - 18.0, fx_r, fy_b - 14.0)
-            cr.line_to(fx_r - 9.0, fy_b)
-            cr.line_to(fx_l + 9.0, fy_b)
-            cr.line_to(fx_l, fy_b - 14.0)
-            cr.curve_to(bx + 7.0, fy_b - 18.0, bx + 1.5, fy_b - 24.0, bx + 1.5, fy_b - 37.0)
-            cr.curve_to(bx + 1.5, fy_b - 48.0, bx + 1.5, fy_b - 57.0, bx + 8.0, fy_b - 61.0)
-            cr.line_to(fx_l, fy_b - 70.0)
-            cr.line_to(fx_l, fy_t + 51.0)
-            cr.line_to(bx + 13.0, fy_t + 42.0)
-            cr.curve_to(bx + 6.0, fy_t + 39.0, bx + 1.5, fy_t + 32.0, bx + 1.5, fy_t + 20.0)
-            cr.curve_to(bx + 1.5, fy_t + 8.0, bx + 4.0, fy_t, bx + 16.0, fy_t)
+            # Slightly arched top crown with smooth machined corner curves
+            cr.move_to(bx + 10.0, fy_t + 1.5)
+            cr.curve_to(bx + bw * 0.22, fy_t, bx + bw * 0.78, fy_t, bx + bw - 10.0, fy_t + 1.5)
+            cr.curve_to(bx + bw - 2.5, fy_t + 2.5, bx + bw, fy_t + 5.5, bx + bw, fy_t + 12.0)
+            # Upper-right ear -> smooth S-curve bevel sweeping inward into right waist rail
+            cr.line_to(bx + bw, top_lug_y - 3.0)
+            cr.curve_to(bx + bw, top_lug_y + 5.0, fx_r + 14.0, top_lug_y + 8.0, fx_r + 5.0, top_step_y - 4.0)
+            cr.curve_to(fx_r + 1.0, top_step_y + 1.0, fx_r, top_step_y + 4.0, fx_r, top_step_y + 10.0)
+            # Right waist rail -> smooth S-curve flare outward into lower-right ear
+            cr.line_to(fx_r, bot_step_y - 8.0)
+            cr.curve_to(fx_r, bot_step_y + 2.0, fx_r + 6.0, bot_step_y + 8.0, bx + bw - 6.0, bot_lug_y - 4.0)
+            cr.curve_to(bx + bw - 1.0, bot_lug_y + 1.0, bx + bw, bot_lug_y + 5.0, bx + bw, bot_lug_y + 12.0)
+            # Straight lower-right ear down to softly rounded bottom corner & flat bottom edge
+            cr.line_to(bx + bw, fy_b - 8.0)
+            cr.curve_to(bx + bw, fy_b - 2.0, bx + bw - 3.0, fy_b, bx + bw - 9.0, fy_b)
+            cr.line_to(bx + 9.0, fy_b)
+            cr.curve_to(bx + 3.0, fy_b, bx, fy_b - 2.0, bx, fy_b - 8.0)
+            cr.line_to(bx, bot_lug_y + 12.0)
+            cr.curve_to(bx, bot_lug_y + 5.0, bx + 1.0, bot_lug_y + 1.0, bx + 6.0, bot_lug_y - 4.0)
+            cr.curve_to(fx_l - 6.0, bot_step_y + 8.0, fx_l, bot_step_y + 2.0, fx_l, bot_step_y - 8.0)
+            cr.line_to(fx_l, top_step_y + 10.0)
+            cr.curve_to(fx_l, top_step_y + 4.0, fx_l - 1.0, top_step_y + 1.0, fx_l - 5.0, top_step_y - 4.0)
+            cr.curve_to(fx_l - 14.0, top_lug_y + 8.0, bx, top_lug_y + 5.0, bx, top_lug_y - 3.0)
+            cr.line_to(bx, fy_t + 12.0)
+            cr.curve_to(bx, fy_t + 5.5, bx + 2.5, fy_t + 2.5, bx + 10.0, fy_t + 1.5)
             cr.close_path()
 
         cr.save()
         cr.translate(0.0, 2.5)
         _k1_armor_path()
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.54)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.56)
         cr.fill()
         cr.restore()
 
+        # Calm, refined bead-blasted warm satin titanium-pewter base (NOT a striped tube!)
         _k1_armor_path()
-        pat_m = cairo.LinearGradient(bx, fy_t, bx + bw, fy_t)
-        pat_m.add_color_stop_rgb(0.00, 0.30, 0.29, 0.27)
-        pat_m.add_color_stop_rgb(0.08, 0.56, 0.54, 0.49)
-        pat_m.add_color_stop_rgb(0.18, 0.70, 0.68, 0.62)
-        pat_m.add_color_stop_rgb(0.45, 0.50, 0.48, 0.44)
-        pat_m.add_color_stop_rgb(0.78, 0.38, 0.36, 0.33)
-        pat_m.add_color_stop_rgb(0.92, 0.54, 0.52, 0.47)
-        pat_m.add_color_stop_rgb(1.00, 0.26, 0.25, 0.23)
+        pat_m = cairo.LinearGradient(bx, fy_t, bx, fy_b)
+        pat_m.add_color_stop_rgb(0.00, 0.65, 0.63, 0.59)
+        pat_m.add_color_stop_rgb(0.14, 0.59, 0.57, 0.53)
+        pat_m.add_color_stop_rgb(0.48, 0.62, 0.60, 0.56)
+        pat_m.add_color_stop_rgb(0.84, 0.57, 0.55, 0.51)
+        pat_m.add_color_stop_rgb(1.00, 0.50, 0.48, 0.44)
         cr.set_source(pat_m)
         cr.fill_preserve()
 
         cr.save()
         cr.clip_preserve()
-        paint_brushed_metal_grain(cr, bx, fy_t, bw, fy_b - fy_t, vertical=False, alpha=0.030)
-        pat_top = cairo.LinearGradient(0, fy_t, 0, fy_t + 24.0)
-        pat_top.add_color_stop_rgba(0.0, 1.0, 0.99, 0.94, 0.26)
-        pat_top.add_color_stop_rgba(1.0, 1.0, 0.99, 0.94, 0.0)
+        paint_brushed_metal_grain(cr, bx, fy_t, bw, fy_b - fy_t, vertical=False, alpha=0.018)
+
+        # Soft 3D sloped outer screw cheeks (darker satin gunmetal-bronze outside fx_l / fx_r, zero harsh black lines!)
+        pat_l = cairo.LinearGradient(bx, 0, fx_l + 4.0, 0)
+        pat_l.add_color_stop_rgba(0.00, 0.08, 0.07, 0.06, 0.48)
+        pat_l.add_color_stop_rgba(0.55, 0.08, 0.07, 0.06, 0.30)
+        pat_l.add_color_stop_rgba(0.86, 0.08, 0.07, 0.06, 0.14)
+        pat_l.add_color_stop_rgba(0.94, 1.00, 0.99, 0.94, 0.24)
+        pat_l.add_color_stop_rgba(1.00, 1.00, 0.99, 0.94, 0.00)
+        cr.set_source(pat_l)
+        cr.rectangle(bx, fy_t, (fx_l - bx) + 4.0, fy_b - fy_t)
+        cr.fill()
+
+        pat_r = cairo.LinearGradient(fx_r - 4.0, 0, bx + bw, 0)
+        pat_r.add_color_stop_rgba(0.00, 1.00, 0.99, 0.94, 0.00)
+        pat_r.add_color_stop_rgba(0.06, 1.00, 0.99, 0.94, 0.24)
+        pat_r.add_color_stop_rgba(0.14, 0.08, 0.07, 0.06, 0.14)
+        pat_r.add_color_stop_rgba(0.45, 0.08, 0.07, 0.06, 0.30)
+        pat_r.add_color_stop_rgba(1.00, 0.08, 0.07, 0.06, 0.50)
+        cr.set_source(pat_r)
+        cr.rectangle(fx_r - 4.0, fy_t, (bx + bw - fx_r) + 4.0, fy_b - fy_t)
+        cr.fill()
+
+        # Subtle top brow specular sheen & bottom chin bevel shadow
+        pat_top = cairo.LinearGradient(0, fy_t, 0, fy_t + 14.0)
+        pat_top.add_color_stop_rgba(0.0, 1.0, 0.99, 0.95, 0.34)
+        pat_top.add_color_stop_rgba(1.0, 1.0, 0.99, 0.95, 0.0)
         cr.set_source(pat_top)
-        cr.rectangle(bx, fy_t, bw, 24.0)
+        cr.rectangle(bx, fy_t, bw, 14.0)
+        cr.fill()
+
+        pat_bot = cairo.LinearGradient(0, fy_b - 12.0, 0, fy_b)
+        pat_bot.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.0)
+        pat_bot.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.32)
+        cr.set_source(pat_bot)
+        cr.rectangle(bx, fy_b - 12.0, bw, 12.0)
         cr.fill()
         cr.restore()
 
-        cr.set_source_rgba(1.0, 0.99, 0.94, 0.34)
-        cr.set_line_width(1.05)
+        cr.set_source_rgba(1.0, 0.99, 0.95, 0.34)
+        cr.set_line_width(1.0)
         cr.stroke()
 
+        # 4 machined silver-champagne hex-socket bolts seated in circular countersinks
+        # (lower bolts aligned right beside the bottom-most keypad row, matching `k1_cad_tight.png`!)
         for bx_b, by_b in (
-            (bx + 17.0, fy_t + 21.0),
-            (bx + bw - 17.0, fy_t + 21.0),
-            (bx + 17.0, fy_b - 40.0),
-            (bx + bw - 17.0, fy_b - 40.0),
+            (bx + 14.0, fy_t + 20.0),
+            (bx + bw - 14.0, fy_t + 20.0),
+            (bx + 14.0, fy_b - 50.0),
+            (bx + bw - 14.0, fy_b - 50.0),
         ):
             cr.new_path()
-            cr.arc(bx_b, by_b, 8.6, 0, 2 * math.pi)
-            cr.set_source_rgba(0.06, 0.06, 0.07, 0.45)
+            cr.arc(bx_b, by_b, 8.8, 0, 2 * math.pi)
+            cr.set_source_rgba(0.06, 0.055, 0.05, 0.45)
             cr.fill()
-            draw_hex_torx_bolt(cr, bx_b, by_b, 5.4)
+            cr.new_path()
+            cr.arc(bx_b, by_b, 8.8, 0, 2 * math.pi)
+            cr.set_source_rgba(1.0, 0.99, 0.94, 0.22)
+            cr.set_line_width(0.8)
+            cr.stroke()
+            draw_hex_torx_bolt(cr, bx_b, by_b, 5.8)
 
-        np_x, np_y, np_w, np_h = bx + 42.0, fy_t + 7.0, bw - 84.0, 27.0
-        cr.new_sub_path()
-        cr.move_to(np_x + 6.0, np_y)
-        cr.line_to(np_x + np_w - 6.0, np_y)
-        cr.line_to(np_x + np_w, np_y + np_h - 4.0)
-        cr.curve_to(np_x + np_w, np_y + np_h, np_x + np_w - 2.0, np_y + np_h, np_x + np_w - 5.0, np_y + np_h)
-        cr.line_to(np_x + 5.0, np_y + np_h)
-        cr.curve_to(np_x + 2.0, np_y + np_h, np_x, np_y + np_h, np_x, np_y + np_h - 4.0)
-        cr.close_path()
-        cr.set_source_rgb(0.045, 0.05, 0.06)
+        # Rectangular glossy jet-black QUANSHENG plaque with diagonal glass sheen (`k1_cad_tight.png`)
+        np_x, np_y, np_w, np_h = fx_l + 12.0, fy_t + 7.0, (fx_r - fx_l) - 24.0, 26.0
+        round_rect(cr, np_x, np_y, np_w, np_h, 4.5)
+        cr.set_source_rgb(0.04, 0.045, 0.055)
         cr.fill_preserve()
+        cr.save()
+        cr.clip_preserve()
+        cr.new_sub_path()
+        cr.move_to(np_x, np_y)
+        cr.line_to(np_x + np_w * 0.56, np_y)
+        cr.line_to(np_x + np_w * 0.42, np_y + np_h)
+        cr.line_to(np_x, np_y + np_h)
+        cr.close_path()
+        gl = cairo.LinearGradient(np_x, np_y, np_x + np_w * 0.5, np_y + np_h)
+        gl.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.16)
+        gl.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.02)
+        cr.set_source(gl)
+        cr.fill()
+        cr.restore()
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.78)
         cr.set_line_width(1.0)
         cr.stroke()
-        draw_quansheng_logo(cr, np_x + np_w * 0.5, np_y + np_h * 0.53, scale=0.90)
+        draw_quansheng_logo(cr, np_x + np_w * 0.5, np_y + np_h * 0.53, scale=0.88)
 
-        # Bold glossy jet-black LCD lens (192×148) framing 156×114 (1.368:1) ST7565 viewport
-        lz_w, lz_h = 192, 148
+        # Pillowed metallic bezel around glossy jet-black LCD lens (`k1_cad_tight.png`: wide, balanced, clean!)
+        lz_w, lz_h = 192, 142
         lz_x = int(bx + (bw - lz_w) * 0.5)
         lz_y = int(fy_t + 44)
 
-        round_rect(cr, lz_x - 8.0, lz_y - 8.0, lz_w + 16.0, lz_h + 16.0, 14.0)
-        pat_ch = cairo.LinearGradient(lz_x, lz_y - 8.0, lz_x, lz_y + lz_h + 8.0)
-        pat_ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.58)
-        pat_ch.add_color_stop_rgba(0.45, 0.0, 0.0, 0.0, 0.14)
-        pat_ch.add_color_stop_rgba(0.86, 1.0, 0.99, 0.94, 0.28)
-        pat_ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.94, 0.44)
+        # Deep sculpted pillowed cast-alloy bezel surround
+        round_rect(cr, lz_x - 9.0, lz_y - 9.0, lz_w + 18.0, lz_h + 18.0, 15.0)
+        pat_ch = cairo.LinearGradient(lz_x, lz_y - 9.0, lz_x, lz_y + lz_h + 9.0)
+        pat_ch.add_color_stop_rgba(0.00, 0.04, 0.04, 0.04, 0.62)
+        pat_ch.add_color_stop_rgba(0.35, 0.04, 0.04, 0.04, 0.22)
+        pat_ch.add_color_stop_rgba(0.84, 1.00, 0.99, 0.94, 0.34)
+        pat_ch.add_color_stop_rgba(1.00, 1.00, 0.99, 0.94, 0.52)
         cr.set_source(pat_ch)
         cr.fill()
 
-        round_rect(cr, lz_x, lz_y, lz_w, lz_h, 9.0)
+        round_rect(cr, lz_x, lz_y, lz_w, lz_h, 9.5)
         pat_kl = cairo.LinearGradient(lz_x, lz_y, lz_x + lz_w * 0.6, lz_y + lz_h)
         pat_kl.add_color_stop_rgb(0.0, 0.085, 0.09, 0.105)
         pat_kl.add_color_stop_rgb(0.38, 0.032, 0.036, 0.044)
@@ -322,7 +396,8 @@ class HandsetRenderer:
         cr.set_line_width(0.95)
         cr.stroke()
 
-        pad_x, pad_top, pad_bot = 18, 15, 19
+        # Crisp balanced active ST7565 viewport inside glossy black lens (168×118 = 1.424:1, clean ~12px borders!)
+        pad_x, pad_top, pad_bot = 12, 11, 13
         act_x, act_y = lz_x + pad_x, lz_y + pad_top
         act_w, act_h = lz_w - pad_x * 2, lz_h - pad_top - pad_bot
         if lcd_st.backlight_glow and lcd_st.backlight > 0:
@@ -333,36 +408,38 @@ class HandsetRenderer:
             cr.stroke()
         self._lcd_rect = (act_x, act_y, act_w, act_h)
 
-        bar_y = lz_y + lz_h + 9.0
-        pat_bar = cairo.LinearGradient(fx_l, bar_y, fx_r, bar_y)
-        pat_bar.add_color_stop_rgb(0.0, 0.56, 0.54, 0.49)
-        pat_bar.add_color_stop_rgb(0.5, 0.48, 0.46, 0.42)
-        pat_bar.add_color_stop_rgb(1.0, 0.40, 0.38, 0.35)
+        # Stepped mid-bar ("UHF/VHF Transceiver") + dark horizontal shelf + dual-pip mic vent
+        bar_y = lz_y + lz_h + 10.0
+        pat_bar = cairo.LinearGradient(0, bar_y, 0, bar_y + 18.0)
+        pat_bar.add_color_stop_rgb(0.00, 0.72, 0.70, 0.65)
+        pat_bar.add_color_stop_rgb(0.25, 0.63, 0.61, 0.56)
+        pat_bar.add_color_stop_rgb(1.00, 0.56, 0.54, 0.50)
         cr.set_source(pat_bar)
-        cr.rectangle(fx_l + 4.0, bar_y, (fx_r - fx_l) - 8.0, 17.0)
+        cr.rectangle(fx_l + 2.0, bar_y, (fx_r - fx_l) - 4.0, 18.0)
         cr.fill()
         draw_pango_text(
-            cr, spec.tagline, fx_r - 10.0, bar_y + 8.5,
-            font_desc="Adwaita Sans Medium 8.0", rgba=(0.06, 0.06, 0.07, 0.88), halign="right", valign="center",
+            cr, spec.tagline, fx_r - 8.0, bar_y + 9.0,
+            font_desc="Adwaita Sans Medium 8.4", rgba=(0.06, 0.06, 0.07, 0.90), halign="right", valign="center",
         )
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
-        cr.rectangle(fx_l + 4.0, bar_y + 17.0, (fx_r - fx_l) - 8.0, 3.0)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.68)
+        cr.rectangle(fx_l + 2.0, bar_y + 18.0, (fx_r - fx_l) - 4.0, 3.2)
         cr.fill()
 
-        mic_x, mic_y, mic_w, mic_h = fx_r - 40.0, bar_y + 22.0, 26.0, 6.0
+        mic_x, mic_y, mic_w, mic_h = fx_r - 36.0, bar_y + 23.0, 26.0, 6.2
         round_rect(cr, mic_x, mic_y, mic_w, mic_h, 2.8)
         cr.set_source_rgb(0.025, 0.03, 0.036)
         cr.fill()
-        for px_m in (mic_x + 7.5, mic_x + 17.5):
-            round_rect(cr, px_m, mic_y + 1.5, 4.0, 3.0, 1.0)
-            cr.set_source_rgba(0.55, 0.54, 0.52, 0.65)
+        for px_m in (mic_x + 5.5, mic_x + 15.5):
+            round_rect(cr, px_m, mic_y + 1.4, 5.2, 3.4, 1.0)
+            cr.set_source_rgba(0.62, 0.60, 0.58, 0.76)
             cr.fill()
 
-        kp_x, kp_y, kp_w = fx_l + 6.0, bar_y + 32.0, (fx_r - fx_l) - 12.0
+        # Full-width 4×4 flush-milled K1 keypad aligned cleanly with lower bolts
+        kp_x, kp_y, kp_w = fx_l + 2.0, bar_y + 34.0, (fx_r - fx_l) - 4.0
         gap_c = 5.0
         gap_r = 9.5
         kw = (kp_w - gap_c * 3.0) / 4.0
-        kh_nav, kh_num = 35.0, 32.0
+        kh_nav, kh_num = 35.5, 32.5
 
         for r_i, row_keys in enumerate(K1_MATRIX):
             ky = kp_y + (0.0 if r_i == 0 else (kh_nav + gap_r + (r_i - 1) * (kh_num + gap_r)))
@@ -370,18 +447,18 @@ class HandsetRenderer:
             for c_i, (kn, pri, s1, s2) in enumerate(row_keys):
                 kx = kp_x + c_i * (kw + gap_c)
                 self.hitboxes[kn] = (kx, ky, kw, kh)
-                self._key_specs.append((kn, kx, ky, kw, kh, pri, s1, s2, 4.2, r_i == 0, kn == "5", "k1"))
+                self._key_specs.append((kn, kx, ky, kw, kh, pri, s1, s2, 4.8, r_i == 0, kn == "5", "k1"))
                 if r_i < 3:
                     sl_w = kw * 0.72
                     sl_x = kx + (kw - sl_w) * 0.5
-                    sl_y = ky + kh + 3.2
-                    round_rect(cr, sl_x, sl_y, sl_w, 4.0, 1.6)
+                    sl_y = ky + kh + 3.0
+                    round_rect(cr, sl_x, sl_y, sl_w, 4.2, 1.6)
                     cr.set_source_rgb(0.03, 0.035, 0.04)
                     cr.fill()
-                    cr.set_source_rgba(1.0, 0.99, 0.95, 0.18)
+                    cr.set_source_rgba(1.0, 0.99, 0.95, 0.22)
                     cr.set_line_width(0.65)
-                    cr.move_to(sl_x + 2, sl_y + 4.5)
-                    cr.line_to(sl_x + sl_w - 2, sl_y + 4.5)
+                    cr.move_to(sl_x + 2, sl_y + 4.7)
+                    cr.line_to(sl_x + sl_w - 2, sl_y + 4.7)
                     cr.stroke()
 
     # =========================================================================
@@ -1780,8 +1857,9 @@ class HandsetRenderer:
         cr.set_source_surface(self._chassis_surf, 0, 0)
         cr.paint()
 
-        tx, ty_base, is_compact = self._torch_anchor
-        draw_top_flashlight(cr, tx, ty_base, torch_on, compact=is_compact, bare_led=(spec.chassis in ("pcb-r51", "pcb-k1", "k10-pro")))
+        if self._torch_anchor is not None:
+            tx, ty_base, is_compact = self._torch_anchor
+            draw_top_flashlight(cr, tx, ty_base, torch_on, compact=is_compact, bare_led=(spec.chassis in ("pcb-r51", "pcb-k1")))
         lx_led, ly_led, lw_led, lh_led, rect_led = self._led_anchor
         if spec.chassis == "k10-pro":
             draw_k10_logo_led(cr, lx_led, ly_led, lw_led, led_state)

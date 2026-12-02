@@ -235,12 +235,12 @@ def build_k1_clear(
     bx, by, bw, bh = 28.0, 62.0, W - 52.0, H - 76.0  # bw=276, bh=464
     rend._body_bx = bx
     rend._side_specs = [
-        ("ptt", bx - 13.0, by + 54.0, 17.0, 108.0, True, 0),
-        ("side1", bx - 10.0, by + 174.0, 14.0, 32.0, False, 2),
-        ("side2", bx - 10.0, by + 214.0, 14.0, 32.0, False, 1),
+        ("ptt", bx - 5.5, by + 58.0, 8.5, 108.0, True, 0),
+        ("side1", bx - 4.5, by + 186.0, 7.5, 32.0, False, 0),
+        ("side2", bx - 4.5, by + 228.0, 7.5, 32.0, False, 0),
     ]
     for kn, sx, sy, sw, sh, _p, _d in rend._side_specs:
-        rend.hitboxes[kn] = (sx - 4.0, sy, sw + 6.0, sh)
+        rend.hitboxes[kn] = (sx - 5.0, sy, sw + 7.0, sh)
 
     round_rect(back_cr, bx + 4.0, by + 10.0, bw, bh, 16.0)
     back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.44)
@@ -275,8 +275,8 @@ def build_k1_clear(
         by - 42.0,
         58.0,
         46.0,
-        style="v-notch" if transparent else "k1-polymer",
-        accent=spec.accent if transparent else None,
+        style="v-notch",
+        accent=spec.accent,
     )
 
     tx = bx + bw * 0.50
@@ -338,26 +338,40 @@ def build_k1_clear(
             cr.fill()
         cr.restore()
     else:
-        fx_i, fy_i, fw_i, fh_i = bx + 12.0, by + 5.0, bw - 24.0, bh - 12.0
+        # Sculpted front fascia inset inside matte-black side rails: calm satin gunmetal (`02.jpg`) or safety-orange (`06.jpg`)
+        fx_i, fy_i, fw_i, fh_i = bx + 11.0, by + 4.0, bw - 22.0, bh - 10.0
         round_rect(cr, fx_i, fy_i, fw_i, fh_i, 12.0)
-        pat_f = cairo.LinearGradient(fx_i, fy_i, fx_i + fw_i, fy_i)
+        pat_f = cairo.LinearGradient(fx_i, fy_i, fx_i, fy_i + fh_i)
         if is_orange:
-            pat_f.add_color_stop_rgb(0.00, 0.72, 0.25, 0.03)
-            pat_f.add_color_stop_rgb(0.08, 0.99, 0.49, 0.14)
-            pat_f.add_color_stop_rgb(0.24, 0.96, 0.41, 0.07)
-            pat_f.add_color_stop_rgb(0.65, 0.90, 0.36, 0.05)
-            pat_f.add_color_stop_rgb(0.92, 0.97, 0.44, 0.09)
-            pat_f.add_color_stop_rgb(1.00, 0.64, 0.22, 0.02)
+            pat_f.add_color_stop_rgb(0.00, 0.99, 0.46, 0.11)
+            pat_f.add_color_stop_rgb(0.25, 0.95, 0.40, 0.06)
+            pat_f.add_color_stop_rgb(0.80, 0.91, 0.37, 0.05)
+            pat_f.add_color_stop_rgb(1.00, 0.80, 0.30, 0.04)
         else:
-            pat_f.add_color_stop_rgb(0.00, 0.24, 0.25, 0.28)
-            pat_f.add_color_stop_rgb(0.10, 0.43, 0.45, 0.49)
-            pat_f.add_color_stop_rgb(0.32, 0.36, 0.38, 0.42)
-            pat_f.add_color_stop_rgb(0.72, 0.31, 0.33, 0.36)
-            pat_f.add_color_stop_rgb(0.92, 0.40, 0.42, 0.46)
-            pat_f.add_color_stop_rgb(1.00, 0.22, 0.23, 0.26)
+            pat_f.add_color_stop_rgb(0.00, 0.44, 0.46, 0.50)
+            pat_f.add_color_stop_rgb(0.25, 0.38, 0.40, 0.44)
+            pat_f.add_color_stop_rgb(0.80, 0.34, 0.36, 0.40)
+            pat_f.add_color_stop_rgb(1.00, 0.28, 0.30, 0.34)
         cr.set_source(pat_f)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.24 if is_orange else 0.16)
+        cr.save()
+        cr.clip_preserve()
+        # Soft side bevel rolloff along left & right edges of the molded fascia
+        for sx0, sx1, rev in ((fx_i, fx_i + 14.0, False), (fx_i + fw_i - 14.0, fx_i + fw_i, True)):
+            pat_e = cairo.LinearGradient(sx0, 0, sx1, 0)
+            if not rev:
+                pat_e.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.28)
+                pat_e.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, 0.10)
+                pat_e.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0)
+            else:
+                pat_e.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.0)
+                pat_e.add_color_stop_rgba(0.45, 1.0, 1.0, 1.0, 0.10)
+                pat_e.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.30)
+            cr.set_source(pat_e)
+            cr.rectangle(sx0, fy_i, 14.0, fh_i)
+            cr.fill()
+        cr.restore()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.22 if is_orange else 0.16)
         cr.set_line_width(0.95)
         cr.stroke()
 
@@ -370,7 +384,7 @@ def build_k1_clear(
     cr.stroke()
     draw_quansheng_logo(cr, np_x + np_w * 0.5, np_y + np_h * 0.52, scale=0.88)
 
-    lz_w, lz_h = 192, 148
+    lz_w, lz_h = 192, 142
     lz_x = int(bx + (bw - lz_w) * 0.5)
     lz_y = int(by + 45)
     round_rect(cr, lz_x - 6.0, lz_y - 6.0, lz_w + 12.0, lz_h + 12.0, 12.0)
@@ -399,7 +413,7 @@ def build_k1_clear(
     cr.set_line_width(0.95)
     cr.stroke()
 
-    pad_x, pad_top, pad_bot = 18, 15, 19
+    pad_x, pad_top, pad_bot = 12, 11, 13
     act_x, act_y = lz_x + pad_x, lz_y + pad_top
     act_w, act_h = lz_w - pad_x * 2, lz_h - pad_top - pad_bot
     if lcd_st.backlight_glow and lcd_st.backlight > 0:
@@ -444,8 +458,8 @@ def build_k1_clear(
     cr.set_source_rgb(0.04, 0.05, 0.06)
     cr.fill()
 
-    kp_x, kp_y, kp_w = bx + 26.0, my + 32.0, bw - 52.0
-    gap_c, gap_r, kh_nav, kh_num = 5.0, 9.5, 35.0, 32.0
+    kp_x, kp_y, kp_w = bx + 24.0, my + 34.0, bw - 48.0
+    gap_c, gap_r, kh_nav, kh_num = 5.0, 9.5, 35.5, 32.5
     kw = (kp_w - gap_c * 3.0) / 4.0
     grid_h = kh_nav + 3 * kh_num + 3 * gap_r + 14.0
     if transparent:
@@ -1010,25 +1024,25 @@ def build_k10_pro(
 
     bx, by, bw, bh = 25.0, 82.0, W - 46.0, H - 96.0  # bw=270, bh=498
     rend._body_bx = bx
-    sk3_y = by + 314.0
+    sk3_y = by + 255.0
     rend._side_specs = [
         ("ptt", bx - 10.0, by + 68.0, 15.0, 108.0, True, 0),
-        ("side1", bx - 7.5, by + 186.0, 12.5, 29.0, False, 0),
+        ("side1", bx - 7.5, by + 185.0, 12.5, 29.0, False, 0),
         ("side2", bx - 7.5, by + 220.0, 12.5, 29.0, False, 0),
-        ("side3", bx - 6.0, sk3_y, 11.0, 34.0, False, 0),
+        ("side3", bx - 7.5, sk3_y, 12.5, 29.0, False, 0),
     ]
     for kn, sx, sy, sw, sh, _p, _d in rend._side_specs:
         rend.hitboxes[kn] = (sx - 4.0, sy, sw + 6.0, sh)
 
-    # --- Back layer: soft drop shadow, slim dark left flank shroud, SK3 recess & right port flap ---
+    # --- Back layer: soft drop shadow, unified left flank shroud (PTT/SK1/SK2/SK3-APRS) & right port flap ---
     round_rect(back_cr, bx + 4.0, by + 10.0, bw, bh, 18.0)
     back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.44)
     back_cr.fill()
 
-    # Slim sculpted matte-black left side channel hugging PTT / SK1 / SK2
+    # Slim sculpted matte-black left side channel hugging PTT / SK1 / SK2 / SK3 (APRS)
     sh_x = bx - 6.0
     sh_top = by + 56.0
-    sh_bot = by + 260.0
+    sh_bot = by + 294.0
     back_cr.new_path()
     back_cr.move_to(bx + 3.0, sh_top - 4.0)
     back_cr.curve_to(bx - 4.0, sh_top - 1.0, sh_x, sh_top + 6.0, sh_x, sh_top + 14.0)
@@ -1040,11 +1054,6 @@ def build_k10_pro(
     pat_sh.add_color_stop_rgb(0.45, 0.13, 0.14, 0.16)
     pat_sh.add_color_stop_rgb(1.0, 0.03, 0.035, 0.042)
     back_cr.set_source(pat_sh)
-    back_cr.fill()
-
-    # Dark recessed pocket for the interactive sky-cyan SK3 / APRS lower side button
-    round_rect(back_cr, bx - 6.5, sk3_y - 1.5, 10.0, 37.0, 4.0)
-    back_cr.set_source_rgba(0.02, 0.025, 0.035, 0.90)
     back_cr.fill()
 
     # Right flank: slim rubberized Kenwood + USB-C port flap cheek peeking along right edge
@@ -1222,9 +1231,16 @@ def build_k10_pro(
     _draw_shell_turret(cx_m, 44.0, 56.0, by - 16.0, by + 6.0, "steel")
     _draw_shell_turret(kx_r, 64.0, 88.0, by - 16.0, by + 6.0, "dark")
 
-    # Invisible top-center torch beam anchor
-    rend._torch_anchor = (cx_m, by - 2.0, True)
-    rend.hitboxes["_torch"] = (cx_m - 22.0, by - 46.0, 44.0, 38.0)
+    # UV-K10 Pro has NO top flashlight: center turret is the dedicated HF SMA antenna connector
+    rend._torch_anchor = None
+    rend.probe_zones.append(
+        (
+            "_hf_sma",
+            "HF SMA Antenna Connector",
+            "Dedicated shortwave / HF SMA antenna port (protective rubber cap)",
+            (cx_m - 22.0, by - 48.0, 44.0, 42.0),
+        )
+    )
 
     # --- Sculpted Outer Exoskeleton (Slate Navy / Electric Lime Green / Crystal Clear Polycarbonate) ---
     def _body_path() -> None:
