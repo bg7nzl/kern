@@ -128,7 +128,7 @@ pub fn draw_char_clipped(
 
     let glyph = unsafe { font.glyphs.get_unchecked(glyph_idx) };
     let adv = glyph.x_advance() as i16;
-    let off = glyph.bitmap_offset as usize;
+    let off = glyph.bitmap_offset();
     if off < font.bitmap.len() {
         crate::media::draw_bitmap_clipped_mode(
             canvas,

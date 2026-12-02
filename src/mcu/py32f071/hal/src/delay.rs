@@ -84,9 +84,7 @@ pub fn delay_ms(ms: u32) {
             let chunk = rem.min(50);
             delay_us(chunk * 1000);
             rem -= chunk;
-            unsafe {
-                pac::iwdg::IWDG_KR.write_volatile(pac::iwdg::KR_KEY_RELOAD);
-            }
+            crate::wdt::Watchdog::feed();
         }
         return;
     }
@@ -94,9 +92,7 @@ pub fn delay_ms(ms: u32) {
     let start = millis();
     while millis().wrapping_sub(start) < ms {
         cortex_m::asm::nop();
-        unsafe {
-            pac::iwdg::IWDG_KR.write_volatile(pac::iwdg::KR_KEY_RELOAD);
-        }
+        crate::wdt::Watchdog::feed();
     }
 }
 

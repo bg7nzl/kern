@@ -245,6 +245,7 @@ pub fn draw_status_bar_right_mode(canvas: &mut gfx::Canvas, inverted: bool, part
 }
 
 /// Renders a fully declarative, modular, auto-justified status bar.
+#[inline(never)]
 pub fn draw_status_bar_cfg(canvas: &mut gfx::Canvas, config: &kernel::app::StatusBarConfig<'_>) {
     let right_limit = draw_status_bar_right_mode(canvas, false, config.partial);
     if !config.partial {

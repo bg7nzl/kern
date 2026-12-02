@@ -52,7 +52,9 @@ impl Watchdog {
         }
     }
 
-    /// Feed / Kick the watchdog timer to prevent system reset
+    /// Feed / Kick the watchdog timer to prevent system reset.
+    /// Outlined so all ~15 callers share one 4-byte `bl` instead of duplicating `IWDG_KR`/`0xAAAA` pools.
+    #[inline(never)]
     pub fn feed() {
         unsafe {
             IWDG_KR.write_volatile(KR_KEY_RELOAD);
