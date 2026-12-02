@@ -52,7 +52,7 @@ def hit_test_handset(
         edge_dist = math.hypot(dx, dy)
 
         min_dim = min(rw, rh)
-        if kn == "_torch":
+        if kn in ("_torch", "_knob_vol"):
             reach = 10.0
         elif min_dim <= 28.0:
             reach = 13.0
@@ -701,9 +701,10 @@ class HandsetStage(Gtk.Box):
             self.area.set_cursor_from_name("pointer" if (probe is not None and probe[0] == "_swd") else None)
             self.area.queue_draw()
 
-    def _on_press(self, _g: Any, _n: int, x: float, y: float) -> None:
+    def _on_press(self, g: Any, _n: int, x: float, y: float) -> None:
         kn = self._hit_test(x, y)
         if kn == "_knob_vol":
+            g.set_state(Gtk.EventSequenceState.DENIED)
             return
         if kn == "_torch":
             self._run_quick("torch")

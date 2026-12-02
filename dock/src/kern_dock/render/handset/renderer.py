@@ -40,7 +40,8 @@ class HandsetRenderer:
         self._body_bx: float = 30.0
         self._lcd_rect: tuple[int, int, int, int] = (0, 0, 100, 60)
         self._torch_anchor: tuple[float, float, bool] = (180.0, 60.0, False)
-        self._knob_anchor: tuple[float, float, float, float] | None = None
+        # (cx, top_y, width, height, style, accent_rgb)
+        self._knob_anchor: tuple[float, float, float, float, str, tuple[float, float, float] | None] | None = None
         self._led_anchor: tuple[float, float, float, float, bool] = (96.0, 50.0, 22.0, 10.5, True)
         # (key_name, x, y, w, h, primary, sub1, sub2, radius, is_nav, homing, style)
         self._key_specs: list[tuple[str, float, float, float, float, str, str, str, float, bool, bool, str]] = []
@@ -106,96 +107,89 @@ class HandsetRenderer:
     def _build_k1(
         self, back_cr: Any, cr: Any, W: int, H: int, lcd_st: LcdSettings, spec: HandsetSpec, *, metallic_armor: bool
     ) -> None:
+        """
+        Studio-grade Quansheng UV-K1(8) matched directly to official CAD front render (`UV-K1（8）前视图.png`):
+          • Sleek 328×540 silhouette with bold protruding matte-black rubberized side-grip bumpers
+          • High-contrast brushed champagne-gunmetal 4-lug cast-alloy armor plate + 4 machined silver hex bolts
+          • Tall fluted black rotary volume knob with bright royal-blue vertical center index bar
+          • Bold glossy jet-black LCD lens (192×148) framing the 156×114 (1.368:1) ST7565 viewport
+          • Stepped "UHF/VHF Transceiver" bar + recessed dual-pip mic/vent slot + 4×4 flush keypad
+        """
         import cairo
 
-        bx, by, bw, bh = 32.0, 58.0, W - 48.0, H - 70.0
+        bx, by, bw, bh = 28.0, 62.0, W - 52.0, H - 76.0  # bw=276, bh=464
         self._body_bx = bx
 
         self._side_specs = [
-            ("ptt",   9.0, by + 56.0, 26.0, 114.0, True, 0),
-            ("side1", 12.0, by + 180.0, 23.0, 35.0, False, 2),
-            ("side2", 12.0, by + 223.0, 23.0, 35.0, False, 1),
+            ("ptt",   bx - 13.0, by + 54.0, 17.0, 108.0, True, 0),
+            ("side1", bx - 10.0, by + 174.0, 14.0, 32.0, False, 2),
+            ("side2", bx - 10.0, by + 214.0, 14.0, 32.0, False, 1),
         ]
         for kn, sx, sy, sw, sh, _, _ in self._side_specs:
-            self.hitboxes[kn] = (sx - 3.0, sy, sw, sh)
+            self.hitboxes[kn] = (sx - 4.0, sy, sw + 6.0, sh)
 
-        # Back shadow + sculpted left flank + right accessory-port cheek
-        round_rect(back_cr, bx + 3, by + 10, bw, bh, 17)
-        back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
+        # Back shadow + matte-black rubberized side-grip bumpers protruding left & right
+        round_rect(back_cr, bx + 4.0, by + 10.0, bw, bh, 16.0)
+        back_cr.set_source_rgba(0.0, 0.0, 0.0, 0.44)
         back_cr.fill()
         draw_k1_side_shroud(back_cr, bx, by, bh, self._side_specs)
-        round_rect(back_cr, bx + bw - 6.0, by + 48.0, 12.0, bh - 112.0, 5.5)
-        pat_rc = cairo.LinearGradient(bx + bw - 6.0, 0, bx + bw + 6.0, 0)
-        pat_rc.add_color_stop_rgb(0.0, 0.05, 0.055, 0.065)
-        pat_rc.add_color_stop_rgb(0.65, 0.16, 0.17, 0.19)
-        pat_rc.add_color_stop_rgb(1.0, 0.07, 0.075, 0.085)
+
+        round_rect(back_cr, bx + bw - 6.0, by + 52.0, 13.5, bh - 122.0, 6.0)
+        pat_rc = cairo.LinearGradient(bx + bw - 6.0, 0, bx + bw + 7.5, 0)
+        pat_rc.add_color_stop_rgb(0.0, 0.04, 0.045, 0.055)
+        pat_rc.add_color_stop_rgb(0.55, 0.16, 0.17, 0.19)
+        pat_rc.add_color_stop_rgb(1.0, 0.05, 0.055, 0.065)
         back_cr.set_source(pat_rc)
         back_cr.fill()
 
-        # Top hardware: stubby ribbed A1 rubber antenna + frosted LED + torch + rotary knob
-        ax = bx + 54.0
-        pat_ant = cairo.LinearGradient(ax - 26, 0, ax + 26, 0)
-        pat_ant.add_color_stop_rgb(0.0, 0.07, 0.08, 0.09)
-        pat_ant.add_color_stop_rgb(0.28, 0.28, 0.29, 0.31)
-        pat_ant.add_color_stop_rgb(0.55, 0.19, 0.20, 0.21)
-        pat_ant.add_color_stop_rgb(1.0, 0.05, 0.06, 0.07)
+        # Top hardware: stubby A1 rubber antenna + recessed flashlight deck + tall fluted blue-stripe knob
+        ax = bx + 50.0
+        pat_ant = cairo.LinearGradient(ax - 24, 0, ax + 24, 0)
+        pat_ant.add_color_stop_rgb(0.00, 0.06, 0.065, 0.075)
+        pat_ant.add_color_stop_rgb(0.28, 0.27, 0.28, 0.30)
+        pat_ant.add_color_stop_rgb(0.58, 0.16, 0.17, 0.19)
+        pat_ant.add_color_stop_rgb(1.00, 0.045, 0.05, 0.06)
         cr.set_source(pat_ant)
-        round_rect(cr, ax - 21, 2, 42, by + 4, 5)
+        round_rect(cr, ax - 19.5, 2.0, 39.0, by + 4.0, 4.5)
         cr.fill()
-        round_rect(cr, ax - 24, by - 20, 48, 24, 4)
+        round_rect(cr, ax - 23.0, by - 20.0, 46.0, 24.0, 4.0)
         cr.fill()
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.35)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.42)
         cr.set_line_width(1.0)
-        for ry in (by - 15, by - 9):
-            cr.move_to(ax - 23, ry)
-            cr.line_to(ax + 23, ry)
+        for ry in (by - 15.0, by - 9.0):
+            cr.move_to(ax - 22.0, ry)
+            cr.line_to(ax + 22.0, ry)
             cr.stroke()
-        round_rect(cr, ax - 10, 5, 20, 22, 4)
-        cr.set_source_rgba(0.04, 0.04, 0.05, 0.56)
+        round_rect(cr, ax - 9.0, 6.0, 18.0, 22.0, 3.8)
+        cr.set_source_rgba(0.03, 0.035, 0.045, 0.56)
         cr.fill()
-        draw_pango_text(cr, spec.antenna_label, ax, 16, font_desc="Adwaita Sans Bold 8.4", rgba=(0.72, 0.74, 0.77, 0.52), halign="center")
+        draw_pango_text(cr, spec.antenna_label, ax, 17.0, font_desc="Adwaita Sans Bold 8.0", rgba=(0.74, 0.76, 0.80, 0.56), halign="center")
 
-        tx = bx + bw * 0.51
-        self._torch_anchor = (tx, by, False)
-        self.hitboxes["_torch"] = (tx - 19, by - 16, 38, 20)
-
-        kx = bx + bw - 56.0
-        self.register_volume_knob(kx, by - 38.0, 60.0, 40.0)
-        pat_k = cairo.LinearGradient(kx - 31, 0, kx + 31, 0)
-        pat_k.add_color_stop_rgb(0.0, 0.06, 0.07, 0.08)
-        pat_k.add_color_stop_rgb(0.28, 0.29, 0.31, 0.34)
-        pat_k.add_color_stop_rgb(0.55, 0.17, 0.18, 0.20)
-        pat_k.add_color_stop_rgb(1.0, 0.05, 0.06, 0.07)
-        cr.set_source(pat_k)
-        round_rect(cr, kx - 30, by - 38, 60, 42, 7)
+        tx = bx + bw * 0.50
+        round_rect(cr, bx + 92.0, by - 12.0, bw - 186.0, 16.0, 3.5)
+        cr.set_source_rgb(0.09, 0.095, 0.11)
         cr.fill()
-        for dx in (-20, -11, 11, 20):
-            round_rect(cr, kx + dx - 2.8, by - 34, 5.6, 27, 2.5)
-            cr.set_source_rgba(0.02, 0.02, 0.03, 0.68)
-            cr.fill()
-        if metallic_armor:
-            ar, ag, ab = spec.accent
-            pat_bl = cairo.LinearGradient(kx - 4, by - 38, kx + 4, by - 38)
-            pat_bl.add_color_stop_rgb(0.0, ar * 0.68, ag * 0.74, ab * 0.94)
-            pat_bl.add_color_stop_rgb(0.5, min(1.0, ar * 1.4), min(1.0, ag * 1.15), min(1.0, ab * 1.0))
-            pat_bl.add_color_stop_rgb(1.0, ar * 0.52, ag * 0.62, ab * 0.86)
-            cr.set_source(pat_bl)
-            round_rect(cr, kx - 3.6, by - 38, 7.2, 36, 2.0)
-            cr.fill()
-        else:
-            # Base polymer UV-K1 has an all-black knob with a crisp white index mark
-            cr.set_source_rgba(0.86, 0.88, 0.92, 0.75)
-            round_rect(cr, kx - 1.5, by - 36, 3.0, 14, 1.2)
-            cr.fill()
+        self._torch_anchor = (tx, by - 2.0, False)
+        self.hitboxes["_torch"] = (tx - 18.0, by - 16.0, 36.0, 20.0)
 
-        # Main black polymer body (7-stop cylindrical lighting + subtle brow/chin bevels)
+        kx = bx + bw - 54.0
+        self.register_volume_knob(
+            kx,
+            by - 36.0,
+            58.0,
+            40.0,
+            style="k1-metal" if metallic_armor else "k1-polymer",
+            accent=spec.accent if metallic_armor else None,
+        )
+
+        # Main black polymer exoskeleton (7-stop cylindrical lighting)
         br, bg_t, bb = spec.body_tone
-        round_rect(cr, bx, by, bw, bh, 15)
+        round_rect(cr, bx, by, bw, bh, 15.0)
         pat_sh = cairo.LinearGradient(bx, by, bx + bw, by)
         pat_sh.add_color_stop_rgb(0.00, clamp1(br * 1.4), clamp1(bg_t * 1.4), clamp1(bb * 1.4))
         pat_sh.add_color_stop_rgb(0.05, clamp1(br * 2.5), clamp1(bg_t * 2.5), clamp1(bb * 2.5))
         pat_sh.add_color_stop_rgb(0.14, br * 1.15, bg_t * 1.15, bb * 1.15)
-        pat_sh.add_color_stop_rgb(0.50, br * 0.92, bg_t * 0.92, bb * 0.92)
+        pat_sh.add_color_stop_rgb(0.50, br * 0.90, bg_t * 0.90, bb * 0.90)
         pat_sh.add_color_stop_rgb(0.86, br * 1.15, bg_t * 1.15, bb * 1.15)
         pat_sh.add_color_stop_rgb(0.95, clamp1(br * 2.3), clamp1(bg_t * 2.3), clamp1(bb * 2.3))
         pat_sh.add_color_stop_rgb(1.00, clamp1(br * 1.2), clamp1(bg_t * 1.2), clamp1(bb * 1.2))
@@ -205,183 +199,170 @@ class HandsetRenderer:
         cr.set_line_width(1.0)
         cr.stroke()
 
-        # Frosted polycarbonate status LED tucked beside antenna base (`K1_VIEW_E_FRONT_BACK.png`)
-        self._led_anchor = (bx + 84.0, by - 8.5, 22.0, 10.0, True)
+        self._led_anchor = (bx + 78.0, by - 7.5, 18.0, 8.5, True)
 
         fx_l, fx_r = bx + 20.0, bx + bw - 20.0
-        fy_t, fy_b = by + 5.0, by + bh - 8.0
+        fy_t, fy_b = by + 4.0, by + bh - 8.0
 
-        if metallic_armor:
-            # Exposed black side polymer channel ribs
-            for side_x in (bx + 4.5, bx + bw - 13.5):
-                round_rect(cr, side_x, by + 62.0, 9.0, bh - 148.0, 3.0)
-                cr.set_source_rgba(0.035, 0.04, 0.048, 0.88)
-                cr.fill()
+        for side_x in (bx + 3.5, bx + bw - 13.0):
+            round_rect(cr, side_x, by + 58.0, 9.5, bh - 144.0, 3.5)
+            cr.set_source_rgba(0.04, 0.045, 0.055, 0.92)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.07)
+            cr.set_line_width(0.75)
+            cr.stroke()
 
-            # Authentic K1(8) 4-lug chamfered metallic armor plate (`K1_VIEW_E_FRONT_BACK.png`)
-            def _k1_armor_path() -> None:
-                cr.new_sub_path()
-                cr.move_to(bx + 18, fy_t)
-                cr.line_to(bx + bw - 18, fy_t)
-                cr.curve_to(bx + bw - 5, fy_t, bx + bw - 2, fy_t + 8, bx + bw - 2, fy_t + 22)
-                cr.curve_to(bx + bw - 2, fy_t + 34, bx + bw - 6, fy_t + 41, bx + bw - 13, fy_t + 44)
-                cr.line_to(fx_r, fy_t + 53)
-                cr.line_to(fx_r, fy_b - 72)
-                cr.line_to(bx + bw - 9, fy_b - 63)
-                cr.curve_to(bx + bw - 2, fy_b - 59, bx + bw - 2, fy_b - 50, bx + bw - 2, fy_b - 39)
-                cr.curve_to(bx + bw - 2, fy_b - 26, bx + bw - 7, fy_b - 20, fx_r, fy_b - 16)
-                cr.line_to(fx_r - 10, fy_b)
-                cr.line_to(fx_l + 10, fy_b)
-                cr.line_to(fx_l, fy_b - 16)
-                cr.curve_to(bx + 7, fy_b - 20, bx + 2, fy_b - 26, bx + 2, fy_b - 39)
-                cr.curve_to(bx + 2, fy_b - 50, bx + 2, fy_b - 59, bx + 9, fy_b - 63)
-                cr.line_to(fx_l, fy_b - 72)
-                cr.line_to(fx_l, fy_t + 53)
-                cr.line_to(bx + 13, fy_t + 44)
-                cr.curve_to(bx + 6, fy_t + 41, bx + 2, fy_t + 34, bx + 2, fy_t + 22)
-                cr.curve_to(bx + 2, fy_t + 8, bx + 5, fy_t, bx + 18, fy_t)
-                cr.close_path()
+        def _k1_armor_path() -> None:
+            cr.new_sub_path()
+            cr.move_to(bx + 16.0, fy_t)
+            cr.line_to(bx + bw - 16.0, fy_t)
+            cr.curve_to(bx + bw - 4.0, fy_t, bx + bw - 1.5, fy_t + 8.0, bx + bw - 1.5, fy_t + 20.0)
+            cr.curve_to(bx + bw - 1.5, fy_t + 32.0, bx + bw - 6.0, fy_t + 39.0, bx + bw - 13.0, fy_t + 42.0)
+            cr.line_to(fx_r, fy_t + 51.0)
+            cr.line_to(fx_r, fy_b - 70.0)
+            cr.line_to(bx + bw - 8.0, fy_b - 61.0)
+            cr.curve_to(bx + bw - 1.5, fy_b - 57.0, bx + bw - 1.5, fy_b - 48.0, bx + bw - 1.5, fy_b - 37.0)
+            cr.curve_to(bx + bw - 1.5, fy_b - 24.0, bx + bw - 7.0, fy_b - 18.0, fx_r, fy_b - 14.0)
+            cr.line_to(fx_r - 9.0, fy_b)
+            cr.line_to(fx_l + 9.0, fy_b)
+            cr.line_to(fx_l, fy_b - 14.0)
+            cr.curve_to(bx + 7.0, fy_b - 18.0, bx + 1.5, fy_b - 24.0, bx + 1.5, fy_b - 37.0)
+            cr.curve_to(bx + 1.5, fy_b - 48.0, bx + 1.5, fy_b - 57.0, bx + 8.0, fy_b - 61.0)
+            cr.line_to(fx_l, fy_b - 70.0)
+            cr.line_to(fx_l, fy_t + 51.0)
+            cr.line_to(bx + 13.0, fy_t + 42.0)
+            cr.curve_to(bx + 6.0, fy_t + 39.0, bx + 1.5, fy_t + 32.0, bx + 1.5, fy_t + 20.0)
+            cr.curve_to(bx + 1.5, fy_t + 8.0, bx + 4.0, fy_t, bx + 16.0, fy_t)
+            cr.close_path()
 
-            cr.save()
-            cr.translate(0, 2.0)
-            _k1_armor_path()
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.45)
+        cr.save()
+        cr.translate(0.0, 2.5)
+        _k1_armor_path()
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.54)
+        cr.fill()
+        cr.restore()
+
+        _k1_armor_path()
+        pat_m = cairo.LinearGradient(bx, fy_t, bx + bw, fy_t)
+        pat_m.add_color_stop_rgb(0.00, 0.30, 0.29, 0.27)
+        pat_m.add_color_stop_rgb(0.08, 0.56, 0.54, 0.49)
+        pat_m.add_color_stop_rgb(0.18, 0.70, 0.68, 0.62)
+        pat_m.add_color_stop_rgb(0.45, 0.50, 0.48, 0.44)
+        pat_m.add_color_stop_rgb(0.78, 0.38, 0.36, 0.33)
+        pat_m.add_color_stop_rgb(0.92, 0.54, 0.52, 0.47)
+        pat_m.add_color_stop_rgb(1.00, 0.26, 0.25, 0.23)
+        cr.set_source(pat_m)
+        cr.fill_preserve()
+
+        cr.save()
+        cr.clip_preserve()
+        paint_brushed_metal_grain(cr, bx, fy_t, bw, fy_b - fy_t, vertical=False, alpha=0.030)
+        pat_top = cairo.LinearGradient(0, fy_t, 0, fy_t + 24.0)
+        pat_top.add_color_stop_rgba(0.0, 1.0, 0.99, 0.94, 0.26)
+        pat_top.add_color_stop_rgba(1.0, 1.0, 0.99, 0.94, 0.0)
+        cr.set_source(pat_top)
+        cr.rectangle(bx, fy_t, bw, 24.0)
+        cr.fill()
+        cr.restore()
+
+        cr.set_source_rgba(1.0, 0.99, 0.94, 0.34)
+        cr.set_line_width(1.05)
+        cr.stroke()
+
+        for bx_b, by_b in (
+            (bx + 17.0, fy_t + 21.0),
+            (bx + bw - 17.0, fy_t + 21.0),
+            (bx + 17.0, fy_b - 40.0),
+            (bx + bw - 17.0, fy_b - 40.0),
+        ):
+            cr.new_path()
+            cr.arc(bx_b, by_b, 8.6, 0, 2 * math.pi)
+            cr.set_source_rgba(0.06, 0.06, 0.07, 0.45)
             cr.fill()
-            cr.restore()
+            draw_hex_torx_bolt(cr, bx_b, by_b, 5.4)
 
-            _k1_armor_path()
-            pat_m = cairo.LinearGradient(bx, fy_t, bx + bw, fy_b)
-            for stop, rgb in spec.armor_stops:
-                pat_m.add_color_stop_rgb(stop, *rgb)
-            cr.set_source(pat_m)
-            cr.fill_preserve()
-
-            cr.save()
-            cr.clip_preserve()
-            paint_brushed_metal_grain(cr, bx, fy_t, bw, fy_b - fy_t, vertical=False, alpha=0.026)
-            cr.restore()
-
-            cr.set_source_rgba(1.0, 0.98, 0.94, 0.28)
-            cr.set_line_width(1.1)
-            cr.stroke()
-
-            for bx_b, by_b in (
-                (bx + 18.0, fy_t + 22.0),
-                (bx + bw - 18.0, fy_t + 22.0),
-                (bx + 18.0, fy_b - 41.0),
-                (bx + bw - 18.0, fy_b - 41.0),
-            ):
-                draw_hex_torx_bolt(cr, bx_b, by_b, 5.6)
-        else:
-            # Base UV-K1 (Polymer): clean molded front polymer fascia with subtle recessed border grooves
-            round_rect(cr, bx + 10, fy_t + 2, bw - 20, fy_b - fy_t - 2, 12)
-            pat_p = cairo.LinearGradient(bx + 10, fy_t, bx + bw - 10, fy_b)
-            for stop, rgb in spec.armor_stops:
-                pat_p.add_color_stop_rgb(stop, *rgb)
-            cr.set_source(pat_p)
-            cr.fill_preserve()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.09)
-            cr.set_line_width(1.0)
-            cr.stroke()
-
-        # Trapezoidal glossy black QUANSHENG nameplate
-        np_x, np_y, np_w, np_h = bx + 44.0, fy_t + 7.0, bw - 88.0, 29.0
+        np_x, np_y, np_w, np_h = bx + 42.0, fy_t + 7.0, bw - 84.0, 27.0
         cr.new_sub_path()
-        cr.move_to(np_x + 7.0, np_y)
-        cr.line_to(np_x + np_w - 7.0, np_y)
+        cr.move_to(np_x + 6.0, np_y)
+        cr.line_to(np_x + np_w - 6.0, np_y)
         cr.line_to(np_x + np_w, np_y + np_h - 4.0)
         cr.curve_to(np_x + np_w, np_y + np_h, np_x + np_w - 2.0, np_y + np_h, np_x + np_w - 5.0, np_y + np_h)
         cr.line_to(np_x + 5.0, np_y + np_h)
         cr.curve_to(np_x + 2.0, np_y + np_h, np_x, np_y + np_h, np_x, np_y + np_h - 4.0)
         cr.close_path()
-        cr.set_source_rgb(0.05, 0.055, 0.065)
+        cr.set_source_rgb(0.045, 0.05, 0.06)
         cr.fill_preserve()
-        cr.save()
-        cr.clip_preserve()
-        cr.new_sub_path()
-        cr.move_to(np_x, np_y)
-        cr.line_to(np_x + np_w * 0.56, np_y)
-        cr.line_to(np_x + np_w * 0.42, np_y + np_h)
-        cr.line_to(np_x, np_y + np_h)
-        cr.close_path()
-        gl = cairo.LinearGradient(np_x, np_y, np_x + np_w * 0.5, np_y + np_h)
-        gl.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.18)
-        gl.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.03)
-        cr.set_source(gl)
-        cr.fill()
-        cr.restore()
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.78)
-        cr.set_line_width(1.1)
+        cr.set_line_width(1.0)
         cr.stroke()
-        draw_quansheng_logo(cr, np_x + np_w * 0.5, np_y + np_h * 0.53, scale=0.98)
+        draw_quansheng_logo(cr, np_x + np_w * 0.5, np_y + np_h * 0.53, scale=0.90)
 
-        # Wide 1.41:1 ST7565 LCD recessed deep inside broad chamfered cast-alloy bevel walls (`K1_VIEW_E_FRONT_BACK.png`)
-        lz_w = int((fx_r - fx_l) - 28)
-        lz_h = int(round(lz_w / 1.38))
-        lz_x = int(fx_l + ((fx_r - fx_l) - lz_w) * 0.5)
+        # Bold glossy jet-black LCD lens (192×148) framing 156×114 (1.368:1) ST7565 viewport
+        lz_w, lz_h = 192, 148
+        lz_x = int(bx + (bw - lz_w) * 0.5)
         lz_y = int(fy_t + 44)
 
-        # Broad 45-degree sloped metallic chamfer wall framing the screen
-        round_rect(cr, lz_x - 8, lz_y - 8, lz_w + 16, lz_h + 16, 13)
-        pat_ch = cairo.LinearGradient(lz_x, lz_y - 8, lz_x, lz_y + lz_h + 8)
-        pat_ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.56)
-        pat_ch.add_color_stop_rgba(0.48, 0.0, 0.0, 0.0, 0.14)
-        pat_ch.add_color_stop_rgba(0.88, 1.0, 0.99, 0.95, 0.24)
-        pat_ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.95, 0.38)
+        round_rect(cr, lz_x - 8.0, lz_y - 8.0, lz_w + 16.0, lz_h + 16.0, 14.0)
+        pat_ch = cairo.LinearGradient(lz_x, lz_y - 8.0, lz_x, lz_y + lz_h + 8.0)
+        pat_ch.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.58)
+        pat_ch.add_color_stop_rgba(0.45, 0.0, 0.0, 0.0, 0.14)
+        pat_ch.add_color_stop_rgba(0.86, 1.0, 0.99, 0.94, 0.28)
+        pat_ch.add_color_stop_rgba(1.0, 1.0, 0.99, 0.94, 0.44)
         cr.set_source(pat_ch)
         cr.fill()
 
-        round_rect(cr, lz_x, lz_y, lz_w, lz_h, 8)
+        round_rect(cr, lz_x, lz_y, lz_w, lz_h, 9.0)
         pat_kl = cairo.LinearGradient(lz_x, lz_y, lz_x + lz_w * 0.6, lz_y + lz_h)
-        pat_kl.add_color_stop_rgb(0.0, 0.09, 0.095, 0.11)
-        pat_kl.add_color_stop_rgb(0.4, 0.04, 0.045, 0.055)
-        pat_kl.add_color_stop_rgb(1.0, 0.025, 0.028, 0.035)
+        pat_kl.add_color_stop_rgb(0.0, 0.085, 0.09, 0.105)
+        pat_kl.add_color_stop_rgb(0.38, 0.032, 0.036, 0.044)
+        pat_kl.add_color_stop_rgb(1.0, 0.018, 0.020, 0.026)
         cr.set_source(pat_kl)
         cr.fill_preserve()
-        cr.set_source_rgba(1.0, 0.99, 0.96, 0.18)
+        cr.set_source_rgba(1.0, 0.99, 0.95, 0.18)
         cr.set_line_width(0.95)
         cr.stroke()
+
+        pad_x, pad_top, pad_bot = 18, 15, 19
+        act_x, act_y = lz_x + pad_x, lz_y + pad_top
+        act_w, act_h = lz_w - pad_x * 2, lz_h - pad_top - pad_bot
         if lcd_st.backlight_glow and lcd_st.backlight > 0:
             bg_c, _, _, _ = _lcd_colors_norm(lcd_st)
             cr.set_source_rgba(bg_c[0], bg_c[1], bg_c[2], 0.16)
-            round_rect(cr, lz_x + 4, lz_y + 4, lz_w - 8, lz_h - 8, 5)
-            cr.set_line_width(2.2)
+            round_rect(cr, act_x - 2.0, act_y - 2.0, act_w + 4.0, act_h + 4.0, 3.5)
+            cr.set_line_width(2.0)
             cr.stroke()
-        self._lcd_rect = (lz_x + 6, lz_y + 6, lz_w - 12, lz_h - 12)
+        self._lcd_rect = (act_x, act_y, act_w, act_h)
 
-        # Stepped mid-bar ("UHF/VHF Transceiver") + recessed pill mic slot (`K1_VIEW_E_FRONT_BACK.png`)
-        bar_y = lz_y + lz_h + 7.0
-        base_r, base_g, base_b = spec.armor_stops[1][1]
-        pat_bar = cairo.LinearGradient(fx_l, bar_y, fx_l, bar_y + 18.0)
-        pat_bar.add_color_stop_rgb(0.0, clamp1(base_r * 1.15), clamp1(base_g * 1.15), clamp1(base_b * 1.15))
-        pat_bar.add_color_stop_rgb(0.84, base_r, base_g, base_b)
-        pat_bar.add_color_stop_rgb(1.0, base_r * 0.55, base_g * 0.55, base_b * 0.55)
+        bar_y = lz_y + lz_h + 9.0
+        pat_bar = cairo.LinearGradient(fx_l, bar_y, fx_r, bar_y)
+        pat_bar.add_color_stop_rgb(0.0, 0.56, 0.54, 0.49)
+        pat_bar.add_color_stop_rgb(0.5, 0.48, 0.46, 0.42)
+        pat_bar.add_color_stop_rgb(1.0, 0.40, 0.38, 0.35)
         cr.set_source(pat_bar)
-        cr.rectangle(fx_l + 4, bar_y, (fx_r - fx_l) - 8, 18.0)
+        cr.rectangle(fx_l + 4.0, bar_y, (fx_r - fx_l) - 8.0, 17.0)
         cr.fill()
-        tag_rgba = (0.06, 0.06, 0.07, 0.86) if metallic_armor else (0.78, 0.80, 0.84, 0.78)
         draw_pango_text(
             cr, spec.tagline, fx_r - 10.0, bar_y + 8.5,
-            font_desc="Adwaita Sans Medium 8.2", rgba=tag_rgba, halign="right", valign="center",
+            font_desc="Adwaita Sans Medium 8.0", rgba=(0.06, 0.06, 0.07, 0.88), halign="right", valign="center",
         )
-        step_sh = cairo.LinearGradient(0, bar_y + 18.0, 0, bar_y + 26.0)
-        step_sh.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.42)
-        step_sh.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0)
-        cr.set_source(step_sh)
-        cr.rectangle(fx_l + 4, bar_y + 18.0, (fx_r - fx_l) - 8, 8.0)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
+        cr.rectangle(fx_l + 4.0, bar_y + 17.0, (fx_r - fx_l) - 8.0, 3.0)
         cr.fill()
 
-        mic_x, mic_y, mic_w, mic_h = fx_r - 39.0, bar_y + 21.0, 26.0, 5.8
+        mic_x, mic_y, mic_w, mic_h = fx_r - 40.0, bar_y + 22.0, 26.0, 6.0
         round_rect(cr, mic_x, mic_y, mic_w, mic_h, 2.8)
-        cr.set_source_rgb(0.03, 0.035, 0.042)
+        cr.set_source_rgb(0.025, 0.03, 0.036)
         cr.fill()
+        for px_m in (mic_x + 7.5, mic_x + 17.5):
+            round_rect(cr, px_m, mic_y + 1.5, 4.0, 3.0, 1.0)
+            cr.set_source_rgba(0.55, 0.54, 0.52, 0.65)
+            cr.fill()
 
-        # Redesigned compact K1 4×4 flush-grid keypad + 12 wide milled speaker slots (`K1_VIEW_E_FRONT_BACK.png`)
-        kp_x, kp_y, kp_w = fx_l + 6.0, bar_y + 30.0, (fx_r - fx_l) - 12.0
-        gap_c = 5.5
-        gap_r = 10.5
+        kp_x, kp_y, kp_w = fx_l + 6.0, bar_y + 32.0, (fx_r - fx_l) - 12.0
+        gap_c = 5.0
+        gap_r = 9.5
         kw = (kp_w - gap_c * 3.0) / 4.0
-        kh_nav, kh_num = 36.5, 33.5
+        kh_nav, kh_num = 35.0, 32.0
 
         for r_i, row_keys in enumerate(K1_MATRIX):
             ky = kp_y + (0.0 if r_i == 0 else (kh_nav + gap_r + (r_i - 1) * (kh_num + gap_r)))
@@ -389,18 +370,18 @@ class HandsetRenderer:
             for c_i, (kn, pri, s1, s2) in enumerate(row_keys):
                 kx = kp_x + c_i * (kw + gap_c)
                 self.hitboxes[kn] = (kx, ky, kw, kh)
-                self._key_specs.append((kn, kx, ky, kw, kh, pri, s1, s2, 4.0, r_i == 0, kn == "5", "k1"))
+                self._key_specs.append((kn, kx, ky, kw, kh, pri, s1, s2, 4.2, r_i == 0, kn == "5", "k1"))
                 if r_i < 3:
-                    sl_w = kw * 0.74
+                    sl_w = kw * 0.72
                     sl_x = kx + (kw - sl_w) * 0.5
-                    sl_y = ky + kh + 3.8
-                    round_rect(cr, sl_x, sl_y, sl_w, 4.4, 1.8)
+                    sl_y = ky + kh + 3.2
+                    round_rect(cr, sl_x, sl_y, sl_w, 4.0, 1.6)
                     cr.set_source_rgb(0.03, 0.035, 0.04)
                     cr.fill()
                     cr.set_source_rgba(1.0, 0.99, 0.95, 0.18)
                     cr.set_line_width(0.65)
-                    cr.move_to(sl_x + 2, sl_y + 4.9)
-                    cr.line_to(sl_x + sl_w - 2, sl_y + 4.9)
+                    cr.move_to(sl_x + 2, sl_y + 4.5)
+                    cr.line_to(sl_x + sl_w - 2, sl_y + 4.5)
                     cr.stroke()
 
     # =========================================================================
@@ -454,50 +435,7 @@ class HandsetRenderer:
         self.hitboxes["_torch"] = (tx - 18, by - 16, 36, 20)
 
         kx = bx + bw - 62.0
-        self.register_volume_knob(kx, by - 34.0, 62.0, 38.0)
-        # Sculpted fluted black barrel + beveled safety-orange V-notch cap (`05.png` studio detail)
-        pat_kb = cairo.LinearGradient(kx - 32, 0, kx + 32, 0)
-        pat_kb.add_color_stop_rgb(0.00, 0.05, 0.055, 0.065)
-        pat_kb.add_color_stop_rgb(0.28, 0.27, 0.285, 0.31)
-        pat_kb.add_color_stop_rgb(0.62, 0.14, 0.15, 0.17)
-        pat_kb.add_color_stop_rgb(1.00, 0.04, 0.045, 0.055)
-        cr.set_source(pat_kb)
-        round_rect(cr, kx - 31, by - 32, 62, 36, 6)
-        cr.fill_preserve()
-        cr.save()
-        cr.clip_preserve()
-        for dx_f in (-21.0, -13.0, -5.0, 5.0, 13.0, 21.0):
-            round_rect(cr, kx + dx_f - 1.8, by - 29.0, 3.6, 26.0, 1.4)
-            cr.set_source_rgba(0.015, 0.018, 0.024, 0.65)
-            cr.fill()
-        cr.restore()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.12)
-        cr.set_line_width(0.8)
-        cr.stroke()
-
-        ar, ag, ab = spec.accent
-        pat_o = cairo.LinearGradient(kx - 30, by - 44, kx + 30, by - 22)
-        pat_o.add_color_stop_rgb(0.00, ar * 0.78, ag * 0.60, ab * 0.42)
-        pat_o.add_color_stop_rgb(0.32, clamp1(ar * 1.08), clamp1(ag * 1.18), clamp1(ab * 1.45))
-        pat_o.add_color_stop_rgb(0.70, ar * 0.94, ag * 0.86, ab * 0.78)
-        pat_o.add_color_stop_rgb(1.00, ar * 0.66, ag * 0.46, ab * 0.24)
-        cr.set_source(pat_o)
-        round_rect(cr, kx - 30, by - 44, 60, 13.5, 5.2)
-        cr.fill_preserve()
-        cr.set_source_rgba(1.0, 0.96, 0.88, 0.30)
-        cr.set_line_width(0.75)
-        cr.stroke()
-        cr.set_source(pat_o)
-        cr.new_path()
-        cr.move_to(kx - 8.0, by - 33)
-        cr.line_to(kx + 8.0, by - 33)
-        cr.line_to(kx + 3.5, by - 16)
-        cr.line_to(kx - 3.5, by - 16)
-        cr.close_path()
-        cr.fill()
-        round_rect(cr, kx - 26.5, by - 28, 7.0, 12.0, 2.5)
-        round_rect(cr, kx + 19.5, by - 28, 7.0, 12.0, 2.5)
-        cr.fill()
+        self.register_volume_knob(kx, by - 44.0, 62.0, 48.0, style="v-notch", accent=spec.accent)
 
         br, bg_t, bb = spec.body_tone
         is_bright_body = max(br, bg_t, bb) > 0.40
@@ -772,13 +710,7 @@ class HandsetRenderer:
         back_cr.fill()
 
         kn_x, kn_w = bx + bw - 82.0, 52.0
-        round_rect(back_cr, kn_x, 16.0, kn_w, by - 8.0, 5.0)
-        pat_kn = cairo.LinearGradient(kn_x, 0, kn_x + kn_w, 0)
-        pat_kn.add_color_stop_rgb(0.0, 0.11, 0.115, 0.125)
-        pat_kn.add_color_stop_rgb(0.5, 0.23, 0.24, 0.26)
-        pat_kn.add_color_stop_rgb(1.0, 0.08, 0.085, 0.095)
-        back_cr.set_source(pat_kn)
-        back_cr.fill()
+        self.register_volume_knob(kn_x + kn_w * 0.5, 16.0, kn_w, by - 8.0, style="k1-naked", accent=None)
 
         # Left side shroud
         draw_k1_side_shroud(back_cr, bx, by, bh, self._side_specs)
@@ -974,16 +906,9 @@ class HandsetRenderer:
         back_cr.rectangle(led_cx + 1.4, by - 25.0, 2.8, 12.0)
         back_cr.fill()
 
-        # Bare brushed stainless cylindrical rotary encoder shaft (top right)
+        # Bare brushed stainless cylindrical rotary potentiometer shaft (top right, animated dynamically)
         sh_x = bx + bw - 32.0
-        round_rect(back_cr, sh_x - 9.0, 8.0, 18.0, by, 3.5)
-        pat_sh = cairo.LinearGradient(sh_x - 9.0, 0, sh_x + 9.0, 0)
-        pat_sh.add_color_stop_rgb(0.0, 0.38, 0.40, 0.44)
-        pat_sh.add_color_stop_rgb(0.34, 0.94, 0.96, 0.98)
-        pat_sh.add_color_stop_rgb(0.70, 0.60, 0.62, 0.66)
-        pat_sh.add_color_stop_rgb(1.0, 0.32, 0.34, 0.36)
-        back_cr.set_source(pat_sh)
-        back_cr.fill()
+        self.register_volume_knob(sh_x, 8.0, 22.0, by, style="bare-shaft", accent=None)
 
         # Right-edge exposed chrome Kenwood 3.5mm + 2.5mm audio jacks & steel USB-C shell
         for jy, jh, is_usb in ((by + 88.0, 20.0, False), (by + 120.0, 17.0, False), (by + 150.0, 24.0, True)):
@@ -1395,16 +1320,9 @@ class HandsetRenderer:
         back_cr.rectangle(led_cx + 1.4, by - 25.0, 2.6, 12.0)
         back_cr.fill()
 
-        # Brushed stainless rotary encoder shaft + brass mounting collar (top right)
+        # Brushed stainless rotary potentiometer shaft (animated dynamically) + brass mounting collar
         sh_x = bx + bw - 34.0
-        round_rect(back_cr, sh_x - 8.5, 6.0, 17.0, by - 4.0, 3.5)
-        pat_sh = cairo.LinearGradient(sh_x - 8.5, 0, sh_x + 8.5, 0)
-        pat_sh.add_color_stop_rgb(0.0, 0.40, 0.42, 0.46)
-        pat_sh.add_color_stop_rgb(0.34, 0.94, 0.96, 0.98)
-        pat_sh.add_color_stop_rgb(0.70, 0.62, 0.64, 0.68)
-        pat_sh.add_color_stop_rgb(1.0, 0.32, 0.34, 0.36)
-        back_cr.set_source(pat_sh)
-        back_cr.fill()
+        self.register_volume_knob(sh_x, 6.0, 21.0, by - 4.0, style="bare-shaft", accent=None)
         round_rect(back_cr, sh_x - 16.0, by - 11.0, 32.0, 12.0, 2.0)
         back_cr.set_source(pat_sma)
         back_cr.fill()
@@ -1657,8 +1575,17 @@ class HandsetRenderer:
             ]
         )
 
-    def register_volume_knob(self, cx: float, top_y: float, width: float, height: float) -> None:
-        self._knob_anchor = (cx, top_y, width, height)
+    def register_volume_knob(
+        self,
+        cx: float,
+        top_y: float,
+        width: float,
+        height: float,
+        *,
+        style: str = "v-notch",
+        accent: tuple[float, float, float] | None = None,
+    ) -> None:
+        self._knob_anchor = (cx, top_y, width, height, style, accent)
         self.hitboxes["_knob_vol"] = (cx - width * 0.5, top_y, width, height)
 
     # =========================================================================
@@ -1839,6 +1766,17 @@ class HandsetRenderer:
             cr.rectangle(bx - 7.5, sy - 1.0, 8.5, sh + 2.0)
             cr.fill()
 
+        if self._knob_anchor is not None:
+            self._paint_rotating_knob(
+                cr,
+                self._knob_anchor,
+                angle_deg=knob_angle_deg,
+                powered=knob_powered,
+                hover_t=clamp1(hover_anim.get("_knob_vol", 0.0)),
+                dragging=knob_dragging,
+                accent_fallback=accent,
+            )
+
         cr.set_source_surface(self._chassis_surf, 0, 0)
         cr.paint()
 
@@ -1861,104 +1799,219 @@ class HandsetRenderer:
                 self._paint_key(cr, kx, ky, kw, kh, pri, s1, s2, rad, is_nav, nub, kstyle, pt, ht, spec)
 
         if self._knob_anchor is not None:
-            self._paint_volume_knob_overlay(
-                cr,
-                self._knob_anchor,
-                angle_deg=knob_angle_deg,
-                powered=knob_powered,
-                volume_pct=knob_volume_pct,
-                hover_t=clamp1(hover_anim.get("_knob_vol", 0.0)),
-                dragging=knob_dragging,
-                strain=clamp1(knob_strain),
-                accent=accent,
-            )
+            ht_k = clamp1(hover_anim.get("_knob_vol", 0.0))
+            if ht_k > 0.02 or knob_dragging:
+                cx_k, top_k, kw_k, kh_k, _st_k, _ac_k = self._knob_anchor
+                a = 0.65 if knob_dragging else 0.36 * ht_k
+                round_rect(cr, cx_k - kw_k * 0.5 - 1.0, top_k - 1.0, kw_k + 2.0, kh_k + 1.0, 7.0)
+                cr.set_source_rgba(accent[0], accent[1], accent[2], a)
+                cr.set_line_width(1.35 if knob_dragging else 0.95)
+                cr.stroke()
 
     @staticmethod
-    def _paint_volume_knob_overlay(
+    def _paint_rotating_knob(
         cr: Any,
-        anchor: tuple[float, float, float, float],
+        anchor: tuple[float, float, float, float, str, tuple[float, float, float] | None],
         *,
         angle_deg: float,
         powered: bool,
-        volume_pct: int,
         hover_t: float,
         dragging: bool,
-        strain: float,
-        accent: tuple[float, float, float],
+        accent_fallback: tuple[float, float, float],
     ) -> None:
         """
-        Photorealistic cylindrical knurl rotation overlay for the 9mm R097/RV09 power/volume knob.
-        Clockwise rotation (0° -> 45° click ON -> 285° max) physically rolls 24 knurl stripes
-        (15° pitch) from RIGHT -> LEFT across the front face (~3 stripes before snapping ON).
-        (Text readout is rendered by the native Libadwaita `.osd` overlay, never custom Cairo boxes.)
+        Full dynamic 3D rotating knob renderer for all 10 handset models (painted behind the
+        chassis top lip so the body/turret seam overlaps naturally with zero static ghosting).
+        Increasing `angle_deg` (0° OFF -> 45° click ON = 3 stripes -> 285° max) physically rolls
+        the front cylindrical flutes, V-notch, accent stripe, or D-shaft flat from RIGHT -> LEFT.
         """
         import cairo
 
-        cx, top_y, kw, kh = anchor
+        cx, top_y, kw, kh, style, k_accent = anchor
+        hw = kw * 0.5
         r_cyl = kw * 0.48
         rad_rot = math.radians(angle_deg)
+        lift = 0.04 * hover_t + (0.04 if dragging else 0.0)
 
-        # Clip to the cylindrical turret barrel and redraw live rotating knurl stripes
-        cr.save()
-        round_rect(cr, cx - kw * 0.5 + 1.0, top_y + 1.5, kw - 2.0, kh - 4.0, 5.5)
-        cr.clip()
-
-        # Subtle cylindrical shading veil so the live rotating stripes replace the static baked flutes
-        pat_cyl = cairo.LinearGradient(cx - kw * 0.5, 0, cx + kw * 0.5, 0)
-        pat_cyl.add_color_stop_rgba(0.00, 0.05, 0.055, 0.065, 0.88)
-        pat_cyl.add_color_stop_rgba(0.28, 0.24, 0.255, 0.28, 0.82)
-        pat_cyl.add_color_stop_rgba(0.62, 0.13, 0.14, 0.16, 0.84)
-        pat_cyl.add_color_stop_rgba(1.00, 0.04, 0.045, 0.055, 0.88)
-        cr.set_source(pat_cyl)
-        cr.rectangle(cx - kw * 0.5, top_y + 6.5, kw, kh - 9.0)
-        cr.fill()
-
-        # 24 vertical knurl ribs (15° pitch): increasing `angle_deg` shifts front ribs RIGHT -> LEFT
-        for idx in range(24):
-            theta = math.radians(idx * 15.0) - rad_rot
-            # Wrap to [-pi, pi]
-            theta = (theta + math.pi) % (2.0 * math.pi) - math.pi
-            if abs(theta) > 1.48:
-                continue
-            sx = cx + math.sin(theta) * r_cyl
-            facing = max(0.0, math.cos(theta))
-            rib_w = max(1.2, 4.0 * facing)
-            # Recessed knurl flute
-            round_rect(cr, sx - rib_w * 0.5, top_y + 7.5, rib_w, kh - 12.5, 1.3)
-            cr.set_source_rgba(0.015, 0.018, 0.024, 0.68 * facing + 0.18)
-            cr.fill()
-            # Specular edge catchlight on left flank of rib
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.15 * facing)
+        if style == "bare-shaft":
+            # Brushed stainless D-shaft where the machined flat shadow band rotates RIGHT -> LEFT
+            sw = min(18.0, kw - 3.0)
+            shw = sw * 0.5
+            round_rect(cr, cx - shw, top_y, sw, kh, 3.5)
+            pat_sh = cairo.LinearGradient(cx - shw, 0, cx + shw, 0)
+            pat_sh.add_color_stop_rgb(0.0, 0.38 + lift, 0.40 + lift, 0.44 + lift)
+            pat_sh.add_color_stop_rgb(0.34, 0.94, 0.96, 0.98)
+            pat_sh.add_color_stop_rgb(0.70, 0.60, 0.62, 0.66)
+            pat_sh.add_color_stop_rgb(1.0, 0.32, 0.34, 0.36)
+            cr.set_source(pat_sh)
+            cr.fill_preserve()
+            cr.save()
+            cr.clip_preserve()
+            # Rotating D-cut flat & fine knurl splines
+            for idx in range(12):
+                th = (math.radians(idx * 30.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+                if abs(th) > 1.45:
+                    continue
+                sx = cx + math.sin(th) * (shw * 0.92)
+                facing = max(0.0, math.cos(th))
+                cr.set_source_rgba(0.18, 0.20, 0.24, 0.45 * facing)
+                cr.set_line_width(1.0)
+                cr.move_to(sx, top_y + 2.0)
+                cr.line_to(sx, top_y + kh - 6.0)
+                cr.stroke()
+            # Machined D-flat dark facet rolling RIGHT -> LEFT
+            flat_th = (math.radians(48.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+            if abs(flat_th) <= 1.38:
+                fx = cx + math.sin(flat_th) * (shw * 0.78)
+                fw = max(2.2, 6.2 * math.cos(flat_th))
+                cr.set_source_rgba(0.16, 0.18, 0.22, 0.58)
+                cr.rectangle(fx - fw * 0.5, top_y + 1.5, fw, kh * 0.62)
+                cr.fill()
+            cr.restore()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.22)
             cr.set_line_width(0.75)
-            cr.move_to(sx - rib_w * 0.5, top_y + 8.5)
-            cr.line_to(sx - rib_w * 0.5, top_y + kh - 6.0)
             cr.stroke()
+            return
 
-        # Machined index notch on the rotating turret (starts right-of-center at OFF, rolls RIGHT -> LEFT)
-        idx_theta = math.radians(52.0) - rad_rot * 0.55
-        if abs(idx_theta) <= 1.42:
-            ix = cx + math.sin(idx_theta) * r_cyl
-            ivis = max(0.30, math.cos(idx_theta))
-            nw = 4.6 * ivis
-            round_rect(cr, ix - nw * 0.5, top_y + 2.0, nw, 12.0, 1.4)
-            if not powered:
-                cr.set_source_rgba(0.90, 0.34, 0.28, 0.85)
+        # Standard dark fluted cylindrical knob barrel
+        barrel_top = top_y + (11.5 if style == "v-notch" else 0.0)
+        barrel_h = kh - (11.5 if style == "v-notch" else 0.0)
+        round_rect(cr, cx - hw, barrel_top, kw, barrel_h, 6.0)
+        pat_kb = cairo.LinearGradient(cx - hw, 0, cx + hw, 0)
+        pat_kb.add_color_stop_rgb(0.00, 0.05 + lift, 0.055 + lift, 0.065 + lift)
+        pat_kb.add_color_stop_rgb(0.28, 0.27 + lift, 0.285 + lift, 0.31 + lift)
+        pat_kb.add_color_stop_rgb(0.60, 0.14 + lift * 0.5, 0.15 + lift * 0.5, 0.17 + lift * 0.5)
+        pat_kb.add_color_stop_rgb(1.00, 0.04, 0.045, 0.055)
+        cr.set_source(pat_kb)
+        cr.fill_preserve()
+
+        cr.save()
+        cr.clip_preserve()
+        if style in ("k10-pro", "k10-clear"):
+            # Authentic UV-K10 Pro diagonal flutes (///) rolling RIGHT -> LEFT
+            for idx in range(24):
+                th = (math.radians(idx * 15.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+                if abs(th) > 1.50:
+                    continue
+                sx = cx + math.sin(th) * r_cyl
+                facing = max(0.0, math.cos(th))
+                cr.set_source_rgba(0.015, 0.018, 0.024, 0.78 * facing + 0.15)
+                cr.set_line_width(max(1.2, 3.2 * facing))
+                cr.move_to(sx + 5.5, barrel_top + 5.0)
+                cr.line_to(sx - 3.5, barrel_top + barrel_h - 1.0)
+                cr.stroke()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.14 * facing)
+                cr.set_line_width(0.8)
+                cr.move_to(sx + 7.2, barrel_top + 5.0)
+                cr.line_to(sx - 1.8, barrel_top + barrel_h - 1.0)
+                cr.stroke()
+            # Top flat cap (sky-blue anodized on k10-clear, dark gunmetal on others)
+            if style == "k10-clear":
+                pat_cap = cairo.LinearGradient(cx - hw, top_y, cx + hw, top_y)
+                pat_cap.add_color_stop_rgb(0.0, 0.08, 0.48, 0.80)
+                pat_cap.add_color_stop_rgb(0.42, 0.24, 0.78, 1.00)
+                pat_cap.add_color_stop_rgb(1.0, 0.06, 0.40, 0.70)
+                cr.set_source(pat_cap)
+                cr.rectangle(cx - hw, top_y, kw, 6.2)
+                cr.fill()
             else:
-                cr.set_source_rgba(
-                    min(1.0, accent[0] * 1.15 + 0.10),
-                    min(1.0, accent[1] * 1.15 + 0.10),
-                    min(1.0, accent[2] * 1.15 + 0.10),
-                    0.94,
-                )
-            cr.fill()
+                cr.set_source_rgba(0.32, 0.34, 0.38, 0.58)
+                cr.rectangle(cx - hw, top_y, kw, 4.8)
+                cr.fill()
+        else:
+            # 24 vertical knurl ribs (15° pitch): 45° click-ON travel = 3 ribs rolling RIGHT -> LEFT!
+            for idx in range(24):
+                th = (math.radians(idx * 15.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+                if abs(th) > 1.50:
+                    continue
+                sx = cx + math.sin(th) * r_cyl
+                facing = max(0.0, math.cos(th))
+                rib_w = max(1.3, 4.4 * facing)
+                round_rect(cr, sx - rib_w * 0.5, barrel_top + 3.0, rib_w, barrel_h - 7.0, 1.4)
+                cr.set_source_rgba(0.015, 0.018, 0.024, 0.72 * facing + 0.14)
+                cr.fill()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.14 * facing)
+                cr.set_line_width(0.75)
+                cr.move_to(sx - rib_w * 0.5, barrel_top + 3.5)
+                cr.line_to(sx - rib_w * 0.5, barrel_top + barrel_h - 4.5)
+                cr.stroke()
+
+        # Rotating primary index feature (rolls RIGHT -> LEFT around the cylinder!)
+        idx_th = (math.radians(52.0) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+        if style == "k1-metal":
+            ar, ag, ab = k_accent or accent_fallback
+            if abs(idx_th) <= 1.45:
+                ix = cx + math.sin(idx_th) * r_cyl
+                ivis = max(0.25, math.cos(idx_th))
+                sw = 7.4 * ivis
+                pat_bl = cairo.LinearGradient(ix - sw * 0.5, top_y, ix + sw * 0.5, top_y)
+                pat_bl.add_color_stop_rgb(0.0, ar * 0.68, ag * 0.74, ab * 0.94)
+                pat_bl.add_color_stop_rgb(0.5, clamp1(ar * 1.4), clamp1(ag * 1.15), clamp1(ab * 1.0))
+                pat_bl.add_color_stop_rgb(1.0, ar * 0.52, ag * 0.62, ab * 0.86)
+                cr.set_source(pat_bl)
+                round_rect(cr, ix - sw * 0.5, top_y, sw, kh - 4.0, 2.0)
+                cr.fill()
+        elif style in ("k1-polymer", "uv5r", "k1-naked", "k10-pro", "k10-clear"):
+            if abs(idx_th) <= 1.45:
+                ix = cx + math.sin(idx_th) * r_cyl
+                ivis = max(0.25, math.cos(idx_th))
+                nw = 3.6 * ivis
+                cr.set_source_rgba(0.92, 0.94, 0.98, 0.86 if powered else 0.50)
+                round_rect(cr, ix - nw * 0.5, top_y + 2.5, nw, 13.0, 1.2)
+                cr.fill()
         cr.restore()
 
-        # Subtle Adwaita-style focus/hover rim when interacting
-        if hover_t > 0.02 or dragging:
-            a = 0.65 if dragging else 0.36 * hover_t
-            round_rect(cr, cx - kw * 0.5 - 1.0, top_y - 1.0, kw + 2.0, kh + 1.0, 7.0)
-            cr.set_source_rgba(accent[0], accent[1], accent[2], a)
-            cr.set_line_width(1.35 if dragging else 0.95)
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+        cr.set_line_width(0.8)
+        cr.stroke()
+
+        # Colored top cap + rotating V-notch tongue & side tabs for K5 / K1-Clear / K5-Black / K5-99
+        if style == "v-notch" and k_accent is not None:
+            ar, ag, ab = k_accent
+            pat_o = cairo.LinearGradient(cx - hw, top_y, cx + hw, top_y + 22.0)
+            pat_o.add_color_stop_rgb(0.00, ar * 0.78, ag * 0.64, ab * 0.54)
+            pat_o.add_color_stop_rgb(0.32, clamp1(ar * 1.12), clamp1(ag * 1.18), clamp1(ab * 1.32))
+            pat_o.add_color_stop_rgb(0.70, ar * 0.94, ag * 0.88, ab * 0.82)
+            pat_o.add_color_stop_rgb(1.00, ar * 0.66, ag * 0.50, ab * 0.38)
+            cr.set_source(pat_o)
+            round_rect(cr, cx - hw + 1.0, top_y, kw - 2.0, 13.2, 5.0)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 0.97, 0.92, 0.30)
+            cr.set_line_width(0.75)
+            cr.stroke()
+
+            # Clip rotating V-notch tongue & 120° side lobes to the barrel width
+            cr.save()
+            round_rect(cr, cx - hw, top_y + 10.5, kw, kh - 12.5, 5.0)
+            cr.clip()
+            cr.set_source(pat_o)
+            # Primary V-notch tongue rotates smoothly RIGHT -> LEFT around cylinder
+            if abs(idx_th) <= 1.46:
+                vx = cx + math.sin(idx_th) * r_cyl
+                vvis = max(0.22, math.cos(idx_th))
+                cr.new_path()
+                cr.move_to(vx - 7.8 * vvis, top_y + 10.5)
+                cr.line_to(vx + 7.8 * vvis, top_y + 10.5)
+                cr.line_to(vx + 3.4 * vvis, top_y + 27.5)
+                cr.line_to(vx - 3.4 * vvis, top_y + 27.5)
+                cr.close_path()
+                cr.fill()
+            # Symmetric secondary molded side lobes at ±120° around the knob cap
+            for lobe_off in (-120.0, 120.0):
+                lth = (math.radians(52.0 + lobe_off) - rad_rot + math.pi) % (2.0 * math.pi) - math.pi
+                if abs(lth) <= 1.44:
+                    lx = cx + math.sin(lth) * r_cyl
+                    lvis = max(0.22, math.cos(lth))
+                    lw = 6.8 * lvis
+                    round_rect(cr, lx - lw * 0.5, top_y + 15.5, lw, 11.5, 2.2)
+                    cr.fill()
+            cr.restore()
+        elif style == "uv5r":
+            round_rect(cr, cx - hw + 2.0, top_y, kw - 4.0, 9.5, 4.5)
+            cr.set_source(pat_kb)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+            cr.set_line_width(0.8)
             cr.stroke()
 
     @staticmethod
