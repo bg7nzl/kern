@@ -495,11 +495,8 @@ pub unsafe fn op_sys_ctl(a0: usize, a1: usize, a2: usize) -> usize {
 
 pub unsafe fn op_sys_div(a0: usize, a1: usize, a2: usize) -> usize {
     let (q, r) = py32_hal::div::udivmod(a0 as u32, a1 as u32);
-    if a2 != 0
-        && (a2 & 3) == 0
-        && let Some(dst) = unsafe { ptr_slice_mut(a2 as *mut u8, 4) }
-    {
-        dst.copy_from_slice(&r.to_ne_bytes());
+    if let Some(dst) = unsafe { ptr_ref_mut(a2 as *mut u32) } {
+        *dst = r;
     }
     q as usize
 }

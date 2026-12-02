@@ -81,14 +81,20 @@ impl AsconPermutation {
 
         const ROT: [(u8, u8); 5] = [(19, 28), (61, 39), (1, 6), (10, 17), (7, 41)];
 
-        let mut h = [0u32; 5];
-        let mut l = [0u32; 5];
-        let mut i = 0;
-        while i < 5 {
-            h[i] = (self.x[i] >> 32) as u32;
-            l[i] = self.x[i] as u32;
-            i += 1;
-        }
+        let mut h = [
+            (self.x[0] >> 32) as u32,
+            (self.x[1] >> 32) as u32,
+            (self.x[2] >> 32) as u32,
+            (self.x[3] >> 32) as u32,
+            (self.x[4] >> 32) as u32,
+        ];
+        let mut l = [
+            self.x[0] as u32,
+            self.x[1] as u32,
+            self.x[2] as u32,
+            self.x[3] as u32,
+            self.x[4] as u32,
+        ];
 
         let start = 12usize.saturating_sub(rounds);
         for r in start..12 {
@@ -135,30 +141,62 @@ fn read_be64(b: &[u8]) -> u64 {
 }
 
 fn write_be64(v: u64, dst: &mut [u8]) {
-    dst[..8].copy_from_slice(&v.to_be_bytes());
+    let b = v.to_be_bytes();
+    let mut i = 0;
+    while i < 8 {
+        dst[i] = b[i];
+        i += 1;
+    }
 }
 
-fn absorb_bytes(s: &mut AsconPermutation, bytes: &[u8], rounds: usize, permute_last: bool) {
+/// Unified Ascon sponge duplex/absorb helper shared across AD absorption, AEAD encrypt/decrypt,
+/// detached MAC, and Ascon-Hash256/XOF (eliminates duplicated 8-byte block/padding loops).
+#[inline(never)]
+fn duplex_bytes(
+    s: &mut AsconPermutation,
+    data: &[u8],
+    mut out_buf: Option<&mut [u8]>,
+    decrypt: bool,
+    rounds: usize,
+    permute_last: bool,
+) {
     let mut off = 0;
-    while off + 8 <= bytes.len() {
+    loop {
+        let rem = data.len() - off;
+        let n = rem.min(8);
         let mut xb = s.x[0].to_be_bytes();
-        for j in 0..8 {
-            xb[j] ^= bytes[off + j];
+        for j in 0..n {
+            let b = data[off + j];
+            if let Some(buf) = out_buf.as_deref_mut() {
+                if decrypt {
+                    buf[off + j] = xb[j] ^ b;
+                    xb[j] = b;
+                } else {
+                    xb[j] ^= b;
+                    buf[off + j] = xb[j];
+                }
+            } else {
+                xb[j] ^= b;
+            }
         }
-        s.x[0] = u64::from_be_bytes(xb);
-        s.permute(rounds);
-        off += 8;
+        if rem >= 8 {
+            s.x[0] = u64::from_be_bytes(xb);
+            s.permute(rounds);
+            off += 8;
+        } else {
+            xb[n] ^= 0x80;
+            s.x[0] = u64::from_be_bytes(xb);
+            if permute_last {
+                s.permute(rounds);
+            }
+            break;
+        }
     }
-    let rem = &bytes[off..];
-    let mut xb = s.x[0].to_be_bytes();
-    for j in 0..rem.len() {
-        xb[j] ^= rem[j];
-    }
-    xb[rem.len()] ^= 0x80;
-    s.x[0] = u64::from_be_bytes(xb);
-    if permute_last {
-        s.permute(rounds);
-    }
+}
+
+#[inline(always)]
+fn absorb_bytes(s: &mut AsconPermutation, bytes: &[u8], rounds: usize, permute_last: bool) {
+    duplex_bytes(s, bytes, None, false, rounds, permute_last);
 }
 
 fn ct_tag_eq(a: &[u8; TAG_SIZE], b: &[u8; TAG_SIZE]) -> bool {
@@ -185,7 +223,7 @@ impl Ascon128 {
         nonce: &[u8; NONCE_SIZE],
         associated_data: &[u8],
         data: &[u8],
-        mut out_buf: Option<&mut [u8]>,
+        out_buf: Option<&mut [u8]>,
         decrypt: bool,
     ) -> [u8; TAG_SIZE] {
         let k0 = read_be64(&self.key[..8]);
@@ -205,35 +243,7 @@ impl Ascon128 {
         }
         s.x[4] ^= 1;
 
-        let mut off = 0;
-        loop {
-            let rem = data.len() - off;
-            let n = rem.min(8);
-            let mut xb = s.x[0].to_be_bytes();
-            for j in 0..n {
-                let b = data[off + j];
-                if let Some(buf) = out_buf.as_deref_mut() {
-                    if decrypt {
-                        buf[off + j] = xb[j] ^ b;
-                        xb[j] = b;
-                    } else {
-                        xb[j] ^= b;
-                        buf[off + j] = xb[j];
-                    }
-                } else {
-                    xb[j] ^= b;
-                }
-            }
-            if rem >= 8 {
-                s.x[0] = u64::from_be_bytes(xb);
-                s.permute(6);
-                off += 8;
-            } else {
-                xb[n] ^= 0x80;
-                s.x[0] = u64::from_be_bytes(xb);
-                break;
-            }
-        }
+        duplex_bytes(&mut s, data, out_buf, decrypt, 6, false);
 
         s.x[1] ^= k0;
         s.x[2] ^= k1;
