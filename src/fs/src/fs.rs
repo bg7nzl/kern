@@ -578,57 +578,6 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         }
     }
 
-    /// Pure read-only path lookup: traverses directories without pulling commit/GC into read paths.
-    #[inline(never)]
-    fn resolve_path_ro(&mut self, path: &str) -> Result<(), FsError> {
-        let b = path.as_bytes();
-        let mut end = b.len();
-        if end == 0 || end > 31 || b[0] != b'/' {
-            return Err(FsError::InvalidPath);
-        }
-        for j in 1..end {
-            if b[j] == b'.' && b[j - 1] == b'.' {
-                return Err(FsError::InvalidPath);
-            }
-        }
-        while end > 1 && b[end - 1] == b'/' {
-            end -= 1;
-        }
-        if end <= 1 {
-            return Err(FsError::InvalidPath);
-        }
-        let mut parent = ROOT_INO;
-        let mut i = 1usize;
-        loop {
-            let start = i;
-            while i < end && b[i] != b'/' {
-                i += 1;
-            }
-            let seg = &b[start..i];
-            if seg.is_empty() || seg == b"." || seg.len() > MAX_NAME_LEN {
-                return Err(FsError::InvalidPath);
-            }
-            if !self.mounted {
-                if i == end {
-                    return Err(FsError::NotFound);
-                }
-                i += 1;
-                continue;
-            }
-            if !self.find_child_inode(parent, seg)? {
-                return Err(FsError::NotFound);
-            }
-            if i == end {
-                return Ok(());
-            }
-            i += 1;
-            if !self.cur_inode.is_dir() {
-                return Err(FsError::InvalidPath);
-            }
-            parent = self.cur_inode.ino;
-        }
-    }
-
     pub(crate) fn lookup_inode(&mut self, path: &str) -> Result<(), FsError> {
         let hash = CrcEngine::crc32(path.as_bytes());
         if self.mounted {
@@ -649,7 +598,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                 i += 1;
             }
         }
-        self.resolve_path_ro(path)?;
+        self.resolve_path(path, false)?;
         self.hot_cache_insert(hash, self.cur_inode.ino);
         Ok(())
     }
