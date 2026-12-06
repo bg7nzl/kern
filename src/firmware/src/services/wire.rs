@@ -192,12 +192,11 @@ fn handle_core_service(
             let mtu = req_mtu.clamp(32, max_mtu);
             let tp = hw.wire.transport_profile;
             hw.wire.session.begin_session(epoch, mtu);
-            c.wr_u8(0);
-            c.wr_u16(mtu);
-            c.wr_u32(1);
-            c.wr_u16(tp);
-            c.wr_u32(1);
-            c.wr_u32(2);
+            let m = mtu.to_le_bytes();
+            let t = tp.to_le_bytes();
+            c.put(&[
+                0, m[0], m[1], 1, 0, 0, 0, t[0], t[1], 1, 0, 0, 0, 2, 0, 0, 0,
+            ]);
         }
         OP_CORE_AUTH => {
             let inp = c.inp;
@@ -360,6 +359,7 @@ fn active_radio_slot<'a>(
 /// Spaces: `0` = MCU Flash/OTP (RO) + SRAM/MMIO/PPB (RW), `1` = External SPI Flash (RO;
 /// `0xFFFF_FFFF` = JEDEC ID), `2` = BK4829 16-bit RF registers (RW).
 /// Enforces active RigWire session + write-auth policy (`OP_CORE_AUTH` when passcode is set).
+#[cfg(feature = "debug_wire")]
 #[inline(never)]
 fn handle_sys_debug(
     space: u8,
@@ -369,6 +369,9 @@ fn handle_sys_debug(
 ) -> Result<(), Status> {
     if !hw.wire.session.is_active() {
         return Err(Status::BadSession);
+    }
+    if !hw.wire.session.is_authenticated {
+        return Err(Status::PermissionDenied);
     }
     require_write_auth(hw)?;
     let addr = c.rd_u32()?;
@@ -448,6 +451,10 @@ fn handle_sys_debug(
             for i in 0..count {
                 let reg = (addr as u8) + (i as u8);
                 if is_write {
+                    // Never allow raw debug register writes to key up PA/TX outside TxGate.
+                    if matches!(reg, 0x30 | 0x36) && !hw.radio.is_tx() {
+                        return Err(Status::SafetyBlocked);
+                    }
                     hw.radio.chip_mut().write_reg(reg, c.rd_u16()?);
                 } else {
                     c.wr_u16(hw.radio.chip_mut().read_reg(reg));
@@ -471,8 +478,7 @@ fn on_handle_get(
             let mut mac = [0u8; 6];
             let mut cf = [0u8; 15];
             let serial = bsp::uid::fill_device_identity(&mut mac, &mut cf);
-            c.wr_u32(serial as u32);
-            c.wr_u32((serial >> 32) as u32);
+            c.put(&serial.to_le_bytes());
             c.put(&mac);
             c.put(&cf[..14]);
             let is_auth = hw.wire.session.is_authenticated;
@@ -543,24 +549,51 @@ fn on_handle_get(
             let dst = c.out_slice_mut(64);
             c.pos += crate::system::drain_headless_notes(dst);
         }
+        #[cfg(feature = "debug_wire")]
         (DOMAIN_SYSTEM, FACET_SYS_DEBUG) => handle_sys_debug(handle.instance, false, c, hw)?,
         (DOMAIN_RADIO, facet) => {
             let (slot, ch) = active_radio_slot(hw, handle.instance);
             match facet {
                 FACET_RADIO_TUNING => {
-                    c.wr_u32(ch.effective_rx_freq().raw());
-                    c.wr_u32(ch.step_setting().in_hz());
-                    c.wr_u8(hw.radio.active_vfo as u8);
+                    #[repr(C, packed)]
+                    struct TuningReply {
+                        freq_hz: u32,
+                        step_hz: u32,
+                        vfo: u8,
+                    }
+                    let r = TuningReply {
+                        freq_hz: ch.effective_rx_freq().raw(),
+                        step_hz: ch.step_setting().in_hz(),
+                        vfo: hw.radio.active_vfo as u8,
+                    };
+                    c.put(as_raw_bytes(&r));
                 }
                 FACET_RADIO_MODULATION => {
-                    c.wr_u8(ch.modulation);
-                    c.wr_u32(ch.bandwidth().in_hz());
+                    #[repr(C, packed)]
+                    struct ModReply {
+                        modulation: u8,
+                        bw_hz: u32,
+                    }
+                    let r = ModReply {
+                        modulation: ch.modulation,
+                        bw_hz: ch.bandwidth().in_hz(),
+                    };
+                    c.put(as_raw_bytes(&r));
                 }
                 FACET_RADIO_SQUELCH => {
                     let rv = crate::services::radio::radio_view();
-                    c.wr_u8(ch.squelch_level);
-                    c.wr_u16(rv.raw_rssi);
-                    c.wr_u8(rv.is_rx_open() as u8);
+                    #[repr(C, packed)]
+                    struct SqlReply {
+                        sql: u8,
+                        rssi: u16,
+                        rx_open: u8,
+                    }
+                    let r = SqlReply {
+                        sql: ch.squelch_level,
+                        rssi: rv.raw_rssi,
+                        rx_open: rv.is_rx_open() as u8,
+                    };
+                    c.put(as_raw_bytes(&r));
                 }
                 FACET_RADIO_TRANSMIT => {
                     c.put(&[hw.radio.is_slot_tx(slot) as u8, ch.power_level() as u8]);
@@ -594,15 +627,23 @@ fn on_handle_get(
         (DOMAIN_STORAGE, _) => {
             let s = hw.filesystem.stats();
             #[repr(C, packed)]
-            struct StorageReply(u16, u16, u16, u16, u32, u16);
-            c.put(as_raw_bytes(&StorageReply(
-                s.active_files,
-                s.used_sectors,
-                s.free_sectors,
-                s.deleted_sectors,
-                s.wear_cycles,
-                s.total_sectors,
-            )));
+            struct StorageReply {
+                active_files: u16,
+                used_sectors: u16,
+                free_sectors: u16,
+                deleted_sectors: u16,
+                wear_cycles: u32,
+                total_sectors: u16,
+            }
+            let r = StorageReply {
+                active_files: s.active_files,
+                used_sectors: s.used_sectors,
+                free_sectors: s.free_sectors,
+                deleted_sectors: s.deleted_sectors,
+                wear_cycles: s.wear_cycles,
+                total_sectors: s.total_sectors,
+            };
+            c.put(as_raw_bytes(&r));
         }
         _ => return Err(Status::Unsupported),
     }
@@ -615,6 +656,7 @@ fn handle_resource_set(
     c: &mut WireCursor<'_>,
     hw: &mut SystemHardware<'_>,
 ) -> Result<(), Status> {
+    #[cfg(feature = "debug_wire")]
     if handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_DEBUG {
         return handle_sys_debug(handle.instance, true, c, hw);
     }
@@ -658,6 +700,7 @@ fn handle_resource_set(
                     let tx = c.rd_u8()? != 0;
                     if tx {
                         let env = crate::services::radio::radio_env();
+                        crate::TX_ACTIVE_IRQ.store(true, core::sync::atomic::Ordering::Release);
                         if !hw
                             .radio
                             .request_tx_start(
@@ -668,12 +711,16 @@ fn handle_resource_set(
                             )
                             .is_granted()
                         {
+                            crate::TX_ACTIVE_IRQ
+                                .store(hw.radio.is_tx(), core::sync::atomic::Ordering::Release);
                             return Err(Status::SafetyBlocked);
                         }
                     } else {
                         hw.radio.request_tx_stop();
                     }
-                    crate::system::set_wire_tx(hw.radio.is_tx());
+                    let tx_now = hw.radio.is_tx();
+                    crate::TX_ACTIVE_IRQ.store(tx_now, core::sync::atomic::Ordering::Release);
+                    crate::system::set_wire_tx(tx_now);
                 }
                 FACET_RADIO_DIGITAL => {
                     let offset_dhz = c.rd_u16()? as i16;

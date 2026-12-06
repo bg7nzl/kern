@@ -11,44 +11,40 @@ const HW_GPIO_PINS: [py32_hal::gpio::Pin; 4] = [
     bsp::pins::BACKLIGHT,
 ];
 
+#[inline(never)]
 fn hw_spi_transfer(cs_pin: u8, tx: &[u8], rx: &mut [u8]) -> Result<(), ()> {
     let is_flash = cs_pin == 0;
-    let (cs, xfer_fn, idle_fn): (
-        py32_hal::gpio::Pin,
-        fn(u8) -> Result<u8, py32_hal::spi::SpiError>,
-        fn() -> Result<(), py32_hal::spi::SpiError>,
-    ) = if is_flash {
-        (
-            bsp::pins::FLASH_CS,
-            py32_hal::spi::spi2_transfer,
-            py32_hal::spi::spi2_wait_idle,
-        )
+    let cs = if is_flash {
+        bsp::pins::FLASH_CS
     } else {
-        (
-            bsp::pins::LCD_CS,
-            py32_hal::spi::transfer_byte,
-            py32_hal::spi::wait_idle,
-        )
+        bsp::pins::LCD_CS
+    };
+    let xfer: fn(u8) -> Result<u8, py32_hal::spi::SpiError> = if is_flash {
+        py32_hal::spi::spi2_transfer
+    } else {
+        py32_hal::spi::transfer_byte
     };
     cs.set_low();
     let count = tx.len().max(rx.len());
-    let mut res = Ok(());
+    let mut ok = true;
     for i in 0..count {
-        match xfer_fn(tx.get(i).copied().unwrap_or(0)) {
-            Ok(in_b) => {
-                if let Some(slot) = rx.get_mut(i) {
-                    *slot = in_b;
-                }
+        let out_b = tx.get(i).copied().unwrap_or(0);
+        if let Ok(in_b) = xfer(out_b) {
+            if let Some(slot) = rx.get_mut(i) {
+                *slot = in_b;
             }
-            Err(_) => {
-                res = Err(());
-                break;
-            }
+        } else {
+            ok = false;
+            break;
         }
     }
-    let _ = idle_fn();
+    let _ = if is_flash {
+        py32_hal::spi::spi2_wait_idle()
+    } else {
+        py32_hal::spi::wait_idle()
+    };
     cs.set_high();
-    res
+    if ok { Ok(()) } else { Err(()) }
 }
 
 fn hw_gpio_read(pin: u8) -> bool {
@@ -178,9 +174,12 @@ pub unsafe fn op_io_bus(a0: usize, a1: usize, a2: usize) -> usize {
             return crate::services::radio_mut().chip_mut().read_reg(a1 as u8) as usize;
         }
         io_bus::RF_WR => {
-            crate::services::radio_mut()
-                .chip_mut()
-                .write_reg(a1 as u8, a2 as u16);
+            let reg = a1 as u8;
+            let r = crate::services::radio_mut();
+            if matches!(reg, 0x30 | 0x36) && !r.is_tx() {
+                return 1;
+            }
+            r.chip_mut().write_reg(reg, a2 as u16);
             return 0;
         }
         _ => {}
