@@ -13,14 +13,14 @@ static void put_txt(const KrxApiTable* api, i16 x, i16 y, const char* s, u8 alig
 
 __attribute__((noinline))
 static void draw_kv(const KrxApiTable* api, i16 y, const char* k, const char* v) {
-    put_txt(api, 2, y, k, KRX_ALIGN_LEFT);
-    put_txt(api, 125, y, v, KRX_ALIGN_RIGHT);
+    put_txt(api, 4, y, k, KRX_ALIGN_LEFT);
+    put_txt(api, 123, y, v, KRX_ALIGN_RIGHT);
 }
 
 __attribute__((noinline))
 static void open_confirm(const KrxApiTable* api) {
     static const char title[]    = "DFU Update";
-    static const char msg_ok[]   = "Hold [M] for DFU mode.";
+    static const char msg_ok[]   = "Hold to enter DFU mode.";
     static const char msg_low[]  = "Low battery! Plug USB.";
     static const char lbl_hold[] = "Hold";
     static const char lbl_exit[] = "Cancel";
@@ -55,8 +55,6 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
 
     if (st->op == KRX_OP_RENDER) {
         krx_clear(api);
-        put_txt(api, 2, 16, "FIRMWARE UPDATE", KRX_ALIGN_LEFT);
-        krx_draw_line(api, 2, 18, 125, 18, 1u);
 
         u32 pct = krx_prop_get32(api, KRX_PROP_BATT_PCT);
         u32 chg = krx_prop_get32(api, KRX_PROP_CHARGING);
@@ -74,12 +72,12 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
         bbuf[bp++] = '%';
         if (chg) bbuf[bp++] = '+';
         bbuf[bp] = '\0';
-        draw_kv(api, 26, "Battery", bbuf);
-        draw_kv(api, 35, "USB-C", usb ? "Connected" : "Unplugged");
-        draw_kv(api, 44, "Recovery", st->has_recovery ? "Installed" : "None");
+        draw_kv(api, 20, "Battery", bbuf);
+        draw_kv(api, 30, "USB-C", usb ? "Connected" : "Unplugged");
+        draw_kv(api, 40, "Recovery", st->has_recovery ? "Installed" : "None");
 
         if (st->ui.softbar) {
-            st->ui.softbar(api, "E", "Back", "M", "DFU Mode");
+            st->ui.softbar(api, "E", "Back", "M", "Enter DFU");
         }
         return 1u;
     }

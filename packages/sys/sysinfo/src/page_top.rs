@@ -1,12 +1,12 @@
-//! P1 v2 Block 0 (`PAGE_TOP`): Borderless Device Header & Complete Identity Section.
+//! P1 v2 Block 0 (`PAGE_TOP`): Borderless Editorial Header & Identity Section.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KRX_SYS_INFO_FLAG_HAS_CERT,
-    KrxApiTable, krx_entry, prop,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB,
+    KRX_SYS_INFO_FLAG_HAS_CERT, KrxApiTable, krx_entry, prop,
 };
 use shared::*;
 
@@ -17,12 +17,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SysInfoState) };
     let sy = st.cur_y;
 
-    // ── Borderless Compact Header (y = 10..27) ──────────────────────────────
-    let y0 = 17 - sy;
+    // ── Editorial Hero Header (y = 12..32, zero outer box) ──────────────────
+    let y0 = 20 - sy;
     if y0 >= 4 && y0 <= 66 {
         let model = cstr(&st.info.model);
         let title = if model.is_empty() { b"Kern Radio" } else { model };
-        api.draw_text(2, y0, title, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(4, y0, title, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
         let mut p = copy_bytes(&mut st.fmt_buf, 0, b"v");
         p = push_u16_dec(&mut st.fmt_buf, p, st.info.fw_major as u16, 1);
@@ -30,10 +30,13 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         p = push_u16_dec(&mut st.fmt_buf, p + 1, st.info.fw_minor as u16, 1);
         set_byte(&mut st.fmt_buf, p, b'.');
         p = push_u16_dec(&mut st.fmt_buf, p + 1, st.info.fw_patch as u16, 1);
-        api.draw_text(122, y0, subslice(&st.fmt_buf, 0, p), FONT_MUMATRIX, COLOR_FILL, ALIGN_RIGHT);
+        // Subtle inverted version pill on the right
+        let pw = (p as i16) * 4 + 4;
+        api.fill_rect(120 - pw, y0 - 6, pw as u8, 7, COLOR_FILL);
+        api.draw_text(118, y0 - 1, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
     }
 
-    let y1 = 25 - sy;
+    let y1 = 29 - sy;
     if y1 >= 5 && y1 <= 66 {
         let mut b = copy_bytes(&mut st.fmt_buf, 0, cstr(&st.info.git_hash));
         let dt = cstr(&st.info.build_date);
@@ -41,25 +44,24 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             set_byte(&mut st.fmt_buf, b, b' ');
             b = copy_bytes(&mut st.fmt_buf, b + 1, dt);
         }
-        api.draw_text(2, y1, subslice(&st.fmt_buf, 0, b), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(4, y1, subslice(&st.fmt_buf, 0, b), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
         let mut r = copy_bytes(&mut st.fmt_buf, 0, b"ABI ");
         r = push_u16_dec(&mut st.fmt_buf, r, api.prop_get(prop::OS_VERSION) as u16, 1);
-        api.draw_text(122, y1, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-        api.draw_line(2, y1 + 2, 122, y1 + 2, COLOR_FILL);
+        api.draw_text(120, y1, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
     }
 
-    // ── Section: IDENTITY (y = 35..92) ──────────────────────────────────────
+    // ── Section: IDENTITY (y = 42..108, 10px row pitch) ─────────────────────
     let bv = cstr(&st.info.boot_ver);
-    sec_hdr(api, 35 - sy, b"IDENTITY", bv);
+    sec_hdr(api, 42 - sy, b"IDENTITY", bv);
 
     let own = cstr(&st.owner);
-    kv_row(api, 44 - sy, b"Owner", if own.is_empty() { b"(unset)" } else { own });
+    kv_row(api, 53 - sy, b"Owner", if own.is_empty() { b"(unset)" } else { own });
 
     let tag = cstr(&st.tag);
-    kv_row(api, 52 - sy, b"Tag", if tag.is_empty() { b"-" } else { tag });
+    kv_row(api, 63 - sy, b"Tag", if tag.is_empty() { b"-" } else { tag });
 
-    let yid = 60 - sy;
+    let yid = 73 - sy;
     if yid >= 6 && yid <= 65 {
         let mut p = copy_bytes(&mut st.fmt_buf, 0, b"#");
         let (hi, lo) = udivmod32(api, st.radio_id, 10_000);
@@ -72,9 +74,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         kv_row(api, yid, b"Radio ID", subslice(&st.fmt_buf, 0, p));
     }
 
-    kv_row(api, 68 - sy, b"Serial", cstr(&st.info.serial));
+    kv_row(api, 83 - sy, b"Serial", cstr(&st.info.serial));
 
-    let ymac = 76 - sy;
+    let ymac = 93 - sy;
     if ymac >= 6 && ymac <= 65 {
         let mut p = 0usize;
         let mut i = 0usize;
@@ -89,7 +91,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         kv_row(api, ymac, b"MAC", subslice(&st.fmt_buf, 0, p));
     }
 
-    let yqs = 84 - sy;
+    let yqs = 103 - sy;
     if yqs >= 6 && yqs <= 65 {
         let has_cert = (st.info.flags & KRX_SYS_INFO_FLAG_HAS_CERT) != 0;
         let qlen = (st.info.qs1_len as usize).min(17);
