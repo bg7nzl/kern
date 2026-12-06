@@ -88,11 +88,7 @@ impl RgbColor {
         b: 255,
     };
     /// 630 nm Night-Vision Red preserving dark-adapted vision.
-    pub const NIGHT_RED: Self = Self {
-        r: 180,
-        g: 0,
-        b: 0,
-    };
+    pub const NIGHT_RED: Self = Self { r: 180, g: 0, b: 0 };
 
     /// Perceptual quadratic gamma-scaled RGB duty (`brightness`: `0..=100`%).
     #[inline]

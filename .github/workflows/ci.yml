@@ -17,8 +17,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  lint-and-abi:
-    name: Format, ABI & Check
+  quality:
+    name: Format, ABI, Invariants & SDKs
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,13 +31,13 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly
-          targets: thumbv6m-none-eabi, x86_64-unknown-linux-gnu
-          components: rust-src, llvm-tools-preview, rustfmt
+          targets: x86_64-unknown-linux-gnu
+          components: rustfmt
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: lint-check
+          key: quality
 
       - name: Verify Rust formatting
         run: cargo fmt --all -- --check
@@ -48,29 +48,45 @@ jobs:
       - name: Syntax-check Python tooling
         run: python3 -m py_compile tools/*.py tools/verify/*.py
 
+      - name: Validate declarative board.toml descriptors
+        run: python3 tools/check_boards.py
+
+      - name: Verify architectural, P0-retirement & TX-gate invariants
+        run: python3 tools/check_firmware_invariants.py
+
       - name: Run .kfw container & Ascon selftest
         run: ./kern kfw selftest
 
       - name: Run KernFS WebDAV mounter selftest
         run: ./kern mount --selftest
 
-      - name: Run Kern Dock GUI headless selftest
-        run: ./kern dock --selftest
-
       - name: Run sdk/flashcore C99 verification suite
         run: gcc -std=c99 -Wall -Wextra -Werror sdk/flashcore/flashcore.c sdk/flashcore/test_flashcore.c -o /tmp/test_flashcore && /tmp/test_flashcore && rm -f /tmp/test_flashcore
 
-      - name: Verify architectural & chip-isolation invariants
-        run: python3 tools/check_firmware_invariants.py
+      - name: Run cross-language RigWire & KRX SDK suite
+        run: python3 tools/test_rigwire_sdk.py
 
-      - name: Check firmware (UV-K1 / UV-K5v3, 0 warnings)
-        run: ./kern check --deny-warnings
+  dock:
+    name: Kern Dock Headless Selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Check firmware (UV-K10Pro, 0 warnings)
-        run: ./kern check --target UV-K10Pro --deny-warnings
+      - name: Install headless Cairo, Pillow & GI runtime deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-cairo python3-gi python3-pil gir1.2-pango-1.0
+
+      - name: Run Kern Dock headless selftest
+        run: ./kern dock --selftest
 
   host-tests:
-    name: Host Unit Tests
+    name: Host & Silicon-Twin Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -90,14 +106,14 @@ jobs:
         with:
           key: host-tests
 
-      - name: Run workspace unit tests
+      - name: Run workspace unit & SIL RF safety tests
         run: ./kern test
 
       - name: Run kern-emu silicon twin unit tests
         run: cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu
 
   packages:
-    name: Build & Verify KRX Packages
+    name: KRX Packages & P0-Retirement Suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -127,13 +143,12 @@ jobs:
         run: ./kern abi --check
 
       - name: Build and verify all KRX packages
-        run: ./kern pkg
+        run: python3 tools/test_packages.py
 
   firmware-build:
     name: Firmware Build (${{ matrix.target }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [lint-and-abi, host-tests]
     strategy:
       fail-fast: false
       matrix:
@@ -156,12 +171,12 @@ jobs:
         with:
           key: fw-${{ matrix.target }}
 
-      - name: Install ARM GNU Toolchain
+      - name: Install ARM binutils (objcopy & size)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+          sudo apt-get install -y --no-install-recommends binutils-arm-none-eabi
 
-      - name: Build release firmware & enforce memory budget
+      - name: Build release firmware & enforce 0 warnings
         run: ./kern build --target ${{ matrix.target }} --deny-warnings --json target/size-${{ matrix.target }}.json
 
       - name: Publish memory budget summary
