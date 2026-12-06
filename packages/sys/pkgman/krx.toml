@@ -18,6 +18,7 @@ blocks = [
     "page_hero.rs",
     "page_inspect.rs",
     "page_scan.rs",
+    "page_list.rs",
 ]
 
 [[action]]

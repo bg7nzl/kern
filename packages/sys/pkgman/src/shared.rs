@@ -1,18 +1,22 @@
 //! Shared state and zero-reloc helpers for `pkgman.mod` (P1 paged, 0-lag SRAM cache).
 #![allow(dead_code)]
 
-use kern_sdk::{KrxApiTable, div_rem_10_u16};
+use kern_sdk::{ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, div_rem_10_u16};
 
 pub const CACHE_CAP: usize = 24;
-pub const WINDOW_ROWS: usize = 4;
+pub const WINDOW_ROWS: usize = 3;
+pub const LIST_TOP_Y: i16 = 19;
 pub const ROW_STEP_Y: i16 = 13;
-pub const DETAIL_PAGES: u8 = 3;
 pub const MODAL_CONFIRM_DEL: u8 = 1;
 
 pub const CMD_SCAN_STEP: u32 = 0;
 pub const CMD_SCAN_DETAIL: u32 = 1;
 
-/// Compact cached row metadata (`24 B` × `28` = `672 B`): zero flash reads on scroll!
+/// Full 14-capability table inspected in Package Detail (no truncation!).
+pub const CAP_COUNT: usize = 14;
+pub const CAP_BITS: [u8; CAP_COUNT] = [0, 1, 2, 3, 4, 5, 6, 10, 12, 18, 19, 22, 24, 25];
+
+/// Compact cached row metadata (`24 B` × `24` = `576 B`): zero flash reads on scroll!
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PkgSummary {
@@ -48,21 +52,28 @@ pub struct PkgDetail {
 pub struct State {
     pub items: [PkgSummary; CACHE_CAP],
     pub detail: PkgDetail,
-    pub dir_total: u16,    // Total scanned files cached in `items[0..dir_total.min(CACHE_CAP)]`
-    pub scan_off: u16,     // Next `/apps` directory offset for progressive background scan
-    pub sel: u16,          // Selected index within active filter view
+    pub dir_total: u16,
+    pub scan_off: u16,
+    pub sel: u16,
     pub top: u16,
     pub cur_y: i16,
     pub target_y: i16,
+    pub det_cur_y: i16,
+    pub det_target_y: i16,
+    pub det_max_y: i16,
     pub repeat_ms: u16,
     pub scan_done: u8,
     pub filter: u8,        // 0=All, 1=Apps, 2=Modules
     pub view: u8,          // 0=List, 1=Detail
-    pub detail_scroll: u8, // 0=Hero+Actions, 1=Permissions, 2=Binary Details
-    pub btn: u8,           // 0=Launch, 1=Remove
+    pub btn: u8,           // 0=Open, 1=Remove
     pub direct_detail: u8, // 1 if launched directly into detail from Home Hold
     pub held_key: u8,
     pub repeat_steps: u8,
+}
+
+#[inline(always)]
+pub const fn clamp_i16(v: i16, lo: i16, hi: i16) -> i16 {
+    if v < lo { lo } else if v > hi { hi } else { v }
 }
 
 #[inline(always)]
@@ -72,9 +83,7 @@ pub fn byte_at(b: &[u8], i: usize) -> u8 {
 
 #[inline(always)]
 pub fn set_byte(b: &mut [u8], i: usize, v: u8) {
-    unsafe {
-        *b.as_mut_ptr().add(i) = v;
-    }
+    unsafe { *b.as_mut_ptr().add(i) = v; }
 }
 
 #[inline(always)]
@@ -195,19 +204,47 @@ pub fn push_u32(api: &KrxApiTable, dst: &mut [u8], off: usize, mut v: u32) -> us
     p
 }
 
-#[inline(always)]
-pub fn matches_filter(exec_type: u8, filter: u8) -> bool {
-    let is_mod = exec_type >= 2;
-    match filter {
-        1 => !is_mod,
-        2 => is_mod,
-        _ => true,
+#[inline(never)]
+pub fn sec_hdr(api: &KrxApiTable, y: i16, title: &[u8], tag: &[u8]) {
+    if y >= 5 && y <= 65 {
+        api.draw_text(4, y, title, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        if !tag.is_empty() {
+            api.draw_text(121, y, tag, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        }
+        api.draw_line(4, y + 2, 121, y + 2, COLOR_FILL);
     }
 }
 
-pub fn filtered_lookup(st: &State, target_pos: u16) -> (u16, Option<&PkgSummary>) {
+#[inline(never)]
+pub fn kv_row(api: &KrxApiTable, y: i16, k: &[u8], v: &[u8]) {
+    if y >= 6 && y <= 65 {
+        api.draw_text(4, y, k, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(121, y, v, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    }
+}
+
+pub fn count_caps(caps: u32) -> u8 {
+    let mut c = 0u8;
+    let mut i = 0usize;
+    while i < CAP_COUNT {
+        if (caps & (1u32 << unsafe { *CAP_BITS.get_unchecked(i) })) != 0 {
+            c += 1;
+        }
+        i += 1;
+    }
+    c
+}
+
+#[inline(always)]
+pub fn matches_filter(exec_type: u8, filter: u8) -> bool {
+    let is_mod = exec_type >= 2;
+    if filter == 1 { !is_mod } else if filter == 2 { is_mod } else { true }
+}
+
+pub fn filtered_lookup(st: &State, target_pos: u16) -> (u16, Option<&PkgSummary>, u32) {
     let n = (st.dir_total as usize).min(CACHE_CAP);
     let mut count = 0u16;
+    let mut bytes = 0u32;
     let mut hit: Option<&PkgSummary> = None;
     let mut i = 0usize;
     while i < n {
@@ -217,8 +254,9 @@ pub fn filtered_lookup(st: &State, target_pos: u16) -> (u16, Option<&PkgSummary>
                 hit = Some(it);
             }
             count += 1;
+            bytes = bytes.saturating_add(it.size);
         }
         i += 1;
     }
-    (count, hit)
+    (count, hit, bytes)
 }
