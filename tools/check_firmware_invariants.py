@@ -224,6 +224,12 @@ def main():
     all_errors.extend(iso_errors)
     all_errors.extend(check_no_unguarded_flash_unlock_keys())
     all_errors.extend(check_p0_retired_in_manifests())
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import check_boards
+        all_errors.extend(check_boards.check_all_boards())
+    except Exception as exc:
+        all_errors.append(f"board.toml validator failed: {exc}")
     tx_errors, rf_debt_files = check_single_tx_gate_invariants()
     all_errors.extend(tx_errors)
     warnings, elf_errors = check_elf_sections(args.elf, strict_80k=args.strict_80k)

@@ -17,7 +17,8 @@ Most workflows are exposed through the root `./kern` CLI (`./kern help`).
 - `./kern abi [--check]` — KRX ABI header generator. Not a script: it runs the `abigen` host binary of the `src/abi` crate, which prints `sdk/c/krx_ops.h` from the compiled `abi!` and `abi_sub!` tables.
 - `bloat.py` — ELF symbol, section, rodata, call-site, and monomorphization analyzer (`./kern bloat`). Supports baseline capture and delta diffing across commits.
 - `archlint.py` — Heuristic static architectural smell scanner (`./kern lint`). Flags layer violations, division traps, unaligned packed fields, oversized functions, and duplicate logic.
-- `check_firmware_invariants.py` — Strict CI/agent invariant verifier enforcing `R-NO-CHIP-IN-KERNEL` (`src/kernel` & `src/gfx` chip-isolation), zero-heap rules, driver decoupling debt tracking, and Flash budget ceilings.
+- `check_firmware_invariants.py` — Strict CI/agent invariant verifier enforcing `R-NO-CHIP-IN-KERNEL` (`src/kernel` & `src/gfx` chip-isolation), zero-heap rules, P0 retirement, single-TX-gate debt tracking, `board.toml` validation, and Flash budget ceilings.
+- `check_boards.py` — Declarative `src/board/*/board.toml` validator checking GPIO pin collisions, DMA1 channel conflicts, bootloader/Flash fences, and mandatory TX-safety fields.
 - `stackcheck.py` — Static call-graph stack depth analyzer (`./kern stack`) checking Cortex-M0+ worst-case stack frames against the 16 KiB SRAM budget.
 - `bench_cpu.py` — Reproducible release Flash/SRAM telemetry and optional `kern-emu` boot/RigWire RTT benchmark with `--json` CI export.
 - `release.py` — Automated release packaging and artifact checksum generator for `.kfw` firmware bundles.

@@ -1,0 +1,98 @@
+# Declarative Board Descriptor — Quansheng UV-K1 / UV-K5 v3
+# Source-grounded against src/board/uv-k1/src/pins/k1_family.rs & src/firmware/memory.x
+
+schema = 1
+id = "quansheng.uv-k1"
+name = "Quansheng UV-K1 / UV-K5 v3"
+mcu = "puya.py32f071xB"
+isa = "armv6m"
+clock_hz = 48_000_000
+
+[flash]
+internal_base = 0x0800_0000
+internal_bytes = 131_072
+bootloader_bytes = 10_240
+app_origin = 0x0800_2800
+app_limit = 120_832
+external_bytes = 2_097_152
+erase_bytes = 4_096
+page_bytes = 256
+
+[sram]
+base = 0x2000_0000
+bytes = 16_384
+
+[tx_safety]
+pa_kill_mechanism = "bk4829-bus-quench-and-audio-pa-low"
+reset_default = "off"
+ptt_pin = "PB10"
+ptt_active = "low"
+boot_release_required = true
+pvd_quench = true
+
+[display]
+controller = "st7565"
+width = 128
+height = 64
+format = "mono1"
+bus = "spi1"
+tile_width = 32
+tile_height = 8
+
+[dma1]
+ch1 = "ADC1"
+ch2 = "SPI1_TX"
+ch3 = "SPI2_RX"
+ch4 = "SPI2_TX"
+ch5 = "USART1_TX"
+ch6 = "USART1_RX"
+
+[pins]
+spi1_sck = "PA5"
+spi1_mosi = "PA7"
+lcd_a0 = "PA6"
+lcd_cs = "PB2"
+spi2_sck = "PA0"
+spi2_mosi = "PA1"
+spi2_miso = "PA2"
+flash_cs = "PA3"
+voice_dac = "PA4"
+audio_pa = "PA8"
+bk_scl = "PB8"
+bk_sda = "PB9"
+bk_csn = "PF9"
+ptt = "PB10"
+backlight = "PF8"
+flashlight = "PC13"
+fm_scl = "PF5"
+fm_sda = "PF6"
+kb_col0 = "PB6"
+kb_col1 = "PB5"
+kb_col2 = "PB4"
+kb_col3 = "PB3"
+kb_row0 = "PB15"
+kb_row1 = "PB14"
+kb_row2 = "PB13"
+kb_row3 = "PB12"
+
+[[rf.chain]]
+id = 0
+chip = "beken.bk4829"
+roles = ["rx", "tx"]
+half_duplex = true
+bands_hz = [[18_000_000, 1_300_000_000]]
+features = ["fm", "nfm", "am-rx", "ssb-rx", "fsk", "ctcss", "dcs"]
+
+[[rf.chain]]
+id = 1
+chip = "beken.bk1080"
+roles = ["rx"]
+half_duplex = true
+bands_hz = [[64_000_000, 108_000_000]]
+features = ["wfm"]
+
+[evidence]
+build = "verified"
+emu = "verified"
+hil_rx = "community-tested"
+hil_tx_dummy_load = "pending-scope-capture"

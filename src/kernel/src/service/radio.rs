@@ -13,6 +13,8 @@ pub mod power_seq;
 pub mod record;
 pub mod router;
 pub mod scan;
+#[cfg(test)]
+mod sil;
 pub mod squelch;
 pub mod tone;
 pub mod tone_gen;
