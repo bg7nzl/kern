@@ -233,11 +233,9 @@ impl<B: UsbBus> UsbDriver<B> {
         let m_bytes = utils::format::trim_ascii_bytes(model.as_bytes());
         let t_bytes = utils::format::trim_ascii_bytes(tag.as_bytes());
         let m_len = m_bytes.len().min(12);
-        let has_custom_tag = !t_bytes.is_empty() && t_bytes.iter().any(|&b| b != b'0');
-        let t_len = if has_custom_tag { t_bytes.len().min(8) } else { 0 };
+        let has_tag = !t_bytes.is_empty() && t_bytes.iter().any(|&b| b != b'0');
 
         const PREFIX: &[u8] = b"Quansheng ";
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
         let dst = self.product_name.as_mut_ptr();
         unsafe {
             core::ptr::copy_nonoverlapping(PREFIX.as_ptr(), dst, PREFIX.len());
@@ -246,17 +244,18 @@ impl<B: UsbBus> UsbDriver<B> {
             pos += m_len;
             *dst.add(pos) = b' ';
             pos += 1;
-            if t_len > 0 {
+            if has_tag {
+                let t_len = t_bytes.len().min(8);
                 core::ptr::copy_nonoverlapping(t_bytes.as_ptr(), dst.add(pos), t_len);
                 pos += t_len;
             } else {
-                let b4 = self.mac_addr[4];
-                let b5 = self.mac_addr[5];
-                *dst.add(pos) = HEX[(b4 >> 4) as usize];
-                *dst.add(pos + 1) = HEX[(b4 & 0xF) as usize];
-                *dst.add(pos + 2) = HEX[(b5 >> 4) as usize];
-                *dst.add(pos + 3) = HEX[(b5 & 0xF) as usize];
-                pos += 4;
+                for &b in &self.mac_addr[4..6] {
+                    for sh in [4u8, 0] {
+                        let n = (b >> sh) & 0xF;
+                        *dst.add(pos) = if n < 10 { b'0' + n } else { b'A' + n - 10 };
+                        pos += 1;
+                    }
+                }
             }
             self.product_len = pos as u8;
         }
@@ -696,7 +695,6 @@ impl<B: UsbBus> UsbDriver<B> {
         );
     }
 
-    #[inline(never)]
     fn ep0_start_product_transfer(&mut self, max_len: u16) {
         let len = (self.product_len as usize).min(31);
         // SAFETY: `ep0_start_string_transfer` streams bytes directly into the EP0 FIFO

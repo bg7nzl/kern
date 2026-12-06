@@ -171,26 +171,14 @@ pub fn reload_launcher<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, 
     crate::apps::AppRegistry::launcher_mut().set_entries(entries);
 }
 
-static mut PAGE_BADGE_BUF: [u8; 7] = [0; 7];
+static mut PAGE_BADGE_BUF: [u8; 3] = [0; 3];
 
-#[inline(never)]
 fn format_page_badge(page: u8, total_pages: u8) -> &'static str {
     let dst = unsafe { &mut *core::ptr::addr_of_mut!(PAGE_BADGE_BUF) };
-    let mut n = 0usize;
-    for v in [page.min(99), total_pages.min(99)] {
-        if n > 0 {
-            dst[n] = b'/';
-            n += 1;
-        }
-        let (q, r) = utils::math::div10_u32(v as u32);
-        if q > 0 {
-            dst[n] = b'0' + q as u8;
-            n += 1;
-        }
-        dst[n] = b'0' + r as u8;
-        n += 1;
-    }
-    unsafe { core::str::from_utf8_unchecked(&dst[..n]) }
+    dst[0] = b'0' + page.min(9);
+    dst[1] = b'/';
+    dst[2] = b'0' + total_pages.min(9);
+    unsafe { core::str::from_utf8_unchecked(dst) }
 }
 
 #[inline(always)]
@@ -293,26 +281,17 @@ impl LauncherApp {
         let cur = self.selected_idx as usize;
         let cfg = crate::services::config();
         let mut animate = cfg.display.animations_enabled();
+        let can_wrap = !self.is_list_mode || !is_tick || len > 4;
         let next = match delta {
-            -1 => {
-                if cur > 0 {
-                    cur - 1
-                } else if !self.is_list_mode || !is_tick || len > 4 {
-                    animate = false;
-                    len - 1
-                } else {
-                    cur
-                }
+            -1 if cur > 0 => cur - 1,
+            -1 if can_wrap => {
+                animate = false;
+                len - 1
             }
-            1 => {
-                if cur + 1 < len {
-                    cur + 1
-                } else if !self.is_list_mode || !is_tick || len > 4 {
-                    animate = false;
-                    0
-                } else {
-                    cur
-                }
+            1 if cur + 1 < len => cur + 1,
+            1 if can_wrap => {
+                animate = false;
+                0
             }
             -3 => {
                 if cur >= 3 {
@@ -321,17 +300,14 @@ impl LauncherApp {
                     (cur + 3).min(len - 1)
                 }
             }
-            _ => {
+            3 => {
                 if cur + 3 < len {
                     cur + 3
                 } else {
-                    let mut v = cur;
-                    while v >= 3 {
-                        v -= 3;
-                    }
-                    v
+                    cur - 3 * utils::math::div3_u16(cur as u16).0 as usize
                 }
             }
+            _ => cur,
         };
         if next == cur {
             return false;
@@ -389,6 +365,10 @@ impl LauncherApp {
         crate::orchestrator::compositor::present_next_system_alert();
     }
 
+    fn div6(n: usize) -> usize {
+        utils::math::div3_u16((n >> 1) as u16).0 as usize
+    }
+
     fn resolve_digit_target_idx(&self, d: u8) -> Option<u8> {
         if !self.show_numbers {
             return None;
@@ -400,8 +380,7 @@ impl LauncherApp {
             if d > 6 {
                 return None;
             }
-            let page = utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as usize;
-            page * 6 + (d - 1) as usize
+            Self::div6(self.selected_idx as usize) * 6 + (d - 1) as usize
         };
         (idx < total).then_some(idx as u8)
     }
@@ -519,8 +498,8 @@ impl LauncherApp {
         if total == 0 {
             return;
         }
-        let total_pages = (((total as u32 + 5) * 0xAAAB) >> 18) as usize;
-        let page = utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as usize;
+        let total_pages = Self::div6(total + 5);
+        let page = Self::div6(self.selected_idx as usize);
         let start_idx = page * 6;
         let end_idx = (start_idx + 6).min(total);
         let anim_hop = i16::from(!self.is_pressed && ((self.tick_counter >> 3) & 1) == 1);
@@ -573,27 +552,21 @@ impl LauncherApp {
 
             if self.show_labels {
                 let lbl = gfx::text::localize_scratch(item.title(), true);
-                if gfx::text::str_width(lbl, &TOMTHUMB) > 36 {
-                    gfx::text::draw_str_ellipsis(
-                        canvas,
-                        (tx + 2) as i16,
-                        (ty + label_dy) as i16,
-                        lbl,
-                        &TOMTHUMB,
-                        fg,
-                        (tx + 38) as i16,
-                    );
+                let w = gfx::text::str_width(lbl, &TOMTHUMB);
+                let lx = if w > 36 {
+                    (tx + 2) as i16
                 } else {
-                    gfx::text::draw_str_align(
-                        canvas,
-                        (tx + 20) as i16,
-                        (ty + label_dy) as i16,
-                        lbl,
-                        &TOMTHUMB,
-                        fg,
-                        gfx::text::Align::Center,
-                    );
-                }
+                    (tx + 20) as i16 - (w >> 1)
+                };
+                gfx::text::draw_str_ellipsis(
+                    canvas,
+                    lx,
+                    (ty + label_dy) as i16,
+                    lbl,
+                    &TOMTHUMB,
+                    fg,
+                    (tx + 38) as i16,
+                );
             }
         }
 
@@ -723,9 +696,6 @@ impl LauncherApp {
             0,
             false,
         );
-        if crate::services::config().audio.key_beep != 0 {
-            crate::services::play_beep(crate::services::melody::BeepType::Click);
-        }
     }
 
     fn remove_selected_package(&mut self) {
@@ -752,35 +722,28 @@ impl LauncherApp {
                 tag: TAG_LAUNCHER_SHEET,
                 index,
             } => {
-                match index {
-                    0 => {
-                        if let Some(entry) = self.items.get(self.selected_idx as usize) {
-                            self.execute_target(entry.target);
-                        }
+                let entry = self.items.get(self.selected_idx as usize).copied();
+                let pkg_idx = self.selected_is_user_pkg();
+                match (index, entry, pkg_idx) {
+                    (0, Some(e), _) => self.execute_target(e.target),
+                    (1, _, Some(idx)) => {
+                        let _ = crate::orchestrator::launch_krx_shortcut_arg(
+                            "/apps/pkgman.mod",
+                            (idx as u32) | 0x8000_0000,
+                        );
                     }
-                    1 => {
-                        if let Some(pkg_idx) = self.selected_is_user_pkg() {
-                            let _ = crate::orchestrator::launch_krx_shortcut_arg(
-                                "/apps/pkgman.mod",
-                                (pkg_idx as u32) | 0x8000_0000,
-                            );
-                        } else if let Some(entry) = self.items.get(self.selected_idx as usize) {
-                            crate::services::show_popup(0, entry.title(), "Built-in OS App");
-                        }
+                    (1, Some(e), None) => {
+                        crate::services::show_popup(0, e.title(), "Built-in OS App");
                     }
-                    2 => {
-                        if self.selected_is_user_pkg().is_some()
-                            && let Some(entry) = self.items.get(self.selected_idx as usize)
-                        {
-                            crate::orchestrator::compositor::active_modal_mut().show_hold_confirm(
-                                TAG_LAUNCHER_UNINSTALL,
-                                entry.title(),
-                                "Hold [M] to remove\nthis package.",
-                                "Hold",
-                                "Cancel",
-                                1200,
-                            );
-                        }
+                    (2, Some(e), Some(_)) => {
+                        crate::orchestrator::compositor::active_modal_mut().show_hold_confirm(
+                            TAG_LAUNCHER_UNINSTALL,
+                            e.title(),
+                            "Hold [M] to remove\nthis package.",
+                            "Hold",
+                            "Cancel",
+                            1200,
+                        );
                     }
                     _ => {}
                 }
@@ -809,8 +772,8 @@ impl LauncherApp {
         sb_cfg.title = None;
         let total = self.items.len();
         if !self.is_list_mode && total > 6 {
-            let page = utils::math::div3_u16((self.selected_idx >> 1) as u16).0 as u8 + 1;
-            let pages = utils::math::div3_u16(((total + 5) >> 1) as u16).0 as u8;
+            let page = Self::div6(self.selected_idx as usize) as u8 + 1;
+            let pages = Self::div6(total + 5) as u8;
             sb_cfg.left_badge = Some(format_page_badge(page, pages.max(1)));
         }
     }
