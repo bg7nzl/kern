@@ -1,7 +1,9 @@
 [package]
 name = "utils"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-allocation embedded utilities: fixed-point math, codecs, DSP, and formatting"
 
 [dependencies]
 cortex-m = { workspace = true }

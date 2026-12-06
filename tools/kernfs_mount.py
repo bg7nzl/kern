@@ -2,7 +2,7 @@
 """
 KernFS Universal Multi-Platform Mounter (Hardened WebDAV Class 2 over RigWire).
 
-Mounts the radio's LittleFS / KernFS natively on Linux, macOS, and Windows via
+Mounts the radio's KernFS v2.1 volume natively on Linux, macOS, and Windows via
 a localhost-only WebDAV Class 2 bridge (127.0.0.1) with automatic USB-style
 volume naming (e.g. "Quansheng UV-K1 1D9E").
 
@@ -112,7 +112,7 @@ def resolve_volume_name(
         except Exception:
             pass
 
-    # 2. Construct identically to src/driver/src/usb.rs::update_device_identity("UV-K1", tag)
+    # 2. Construct identically to src/drivers/src/usb.rs::update_device_identity("UV-K1", tag)
     model = "UV-K1"
     if hello:
         raw_model = str(hello.get("device") or hello.get("model") or hello.get("target") or "").strip()

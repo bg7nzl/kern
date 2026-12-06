@@ -1,7 +1,9 @@
 [package]
 name = "abi"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Canonical Kern ABI v5 syscall, property, and record-table contracts"
 
 [features]
 default = []

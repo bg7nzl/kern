@@ -51,7 +51,7 @@ pub struct ExternalFontRef<'a> {
 /// 16-byte naturally-aligned header for flat binary icon packs (`.icn`).
 ///
 /// Record payloads use exact power-of-two strides (`8`, `16`, or `32` bytes) so seeking is
-/// `16 + ((id - base_id) << shift)` with zero integer division and clean LittleFS sector alignment.
+/// `16 + ((id - base_id) << shift)` with zero integer division and clean KernFS sector alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct IconPackHeader {

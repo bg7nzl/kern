@@ -1,8 +1,9 @@
 [package]
 name = "gfx"
-version = "0.1.0"
-edition = "2024"
-description = "Graphics library and font rendering for kern firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "4-layer monochrome and grayscale graphics library and UI views for Kern"
 
 [dependencies]
 kern-platform-traits = { path = "../hal-traits" }

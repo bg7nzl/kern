@@ -21,10 +21,10 @@ body:
       label: Target Subsystem
       description: Which area of Kern does this feature target?
       options:
-        - Radio Engine & RF Services (`src/platform/traits`, `src/driver`)
+        - Radio Engine & RF Services (`src/hal-traits`, `src/drivers`)
         - Microkernel & Scheduler (`src/kernel`)
-        - Storage & Filesystem (`src/lib/kernfs`)
-        - Graphics & UI (`src/lib/gfx`)
+        - Storage & Filesystem (`src/fs`)
+        - Graphics & UI (`src/gfx`)
         - Protocols & RigWire (`src/firmware/src/services/wire.rs`)
         - Userland KRX Applications (`packages/`)
         - Developer Toolchain & Simulation (`tools/`)

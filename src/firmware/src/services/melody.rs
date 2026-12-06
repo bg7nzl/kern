@@ -407,7 +407,7 @@ pub fn provision_jingles(
 ) {
 }
 
-/// Provision default boot jingle tone files into LittleFS (/user/jingles)
+/// Provision default boot jingle tone files into KernFS (`/user/jingles`).
 #[cfg(all(feature = "filesystem", feature = "boot_jingle"))]
 pub fn provision_jingles(
     storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,

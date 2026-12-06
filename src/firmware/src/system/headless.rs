@@ -165,7 +165,7 @@ fn engage(hw: &mut SystemHardware, enable: bool, wake_panel: bool) {
 /// Enter or leave headless mode at runtime.
 ///
 /// Warm-reset durability is latched immediately in `BackupCrashTag::FLAG_HEADLESS` (0 stack),
-/// while LittleFS `/pref/keys.cfg` persistence and panel repaint are deferred to the top-level
+/// while KernFS `/pref/keys.cfg` persistence and panel repaint are deferred to the top-level
 /// event loop (`service_deferred`) so entering/leaving headless while inside a KRX app never
 /// stacks filesystem writes or guest `KRX_OP_RENDER` frames onto `dispatch_wire_record`.
 pub fn set_headless(hw: &mut SystemHardware, enable: bool) {

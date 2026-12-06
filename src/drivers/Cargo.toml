@@ -1,7 +1,9 @@
 [package]
 name = "drivers"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Board-agnostic peripheral drivers (BK4829, ST7565, PY25Q16, USB, audio, keypad)"
 
 [dependencies]
 abi = { path = "../abi" }

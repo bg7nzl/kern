@@ -4,7 +4,7 @@ Kern Firmware Container (.kfw v1.0) — Reference Tool & Library.
 
 Zero-dependency Python 3 implementation of `docs/kfw-spec.md`:
   • 3 binary structures: KfwHeader (64 B), KfwPart (32 B), KfwTlv (4 B)
-  • 100% Ascon cryptography (bit-exact with `src/lib/crypto/src/ascon.rs`):
+  • 100% Ascon cryptography (bit-exact with `src/crypto/src/ascon.rs`):
       Ascon-Hash256, Ascon-AEAD128, Ascon-128-MAC, and PQ LMS-Ascon
   • Solid ARMTHUMB BCJ + LZMA2 compression (~41% universal multi-target size)
     and MCU-streamable None / PackBits RLE codecs
@@ -301,7 +301,7 @@ class KfwError(Exception):
 
 
 # =============================================================================
-# 2. ASCON CRYPTOGRAPHIC ENGINE (Bit-Exact with `src/lib/crypto/src/ascon.rs`)
+# 2. ASCON CRYPTOGRAPHIC ENGINE (Bit-Exact with `src/crypto/src/ascon.rs`)
 # =============================================================================
 
 _M64 = 0xFFFFFFFFFFFFFFFF
@@ -338,7 +338,7 @@ def _ascon_permute(s: list[int], rounds: int) -> None:
 
 
 class AsconHash256:
-    """Streaming 256-bit Ascon-Hash matching `src/lib/crypto/src/ascon.rs`."""
+    """Streaming 256-bit Ascon-Hash matching `src/crypto/src/ascon.rs`."""
 
     IV = 0x00400C0000000100
 
@@ -2145,7 +2145,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
 
 
 def cmd_selftest(_args: argparse.Namespace) -> int:
-    # 1. Cross-check Ascon vectors bit-for-bit against `src/lib/crypto/src/ascon.rs`
+    # 1. Cross-check Ascon vectors bit-for-bit against `src/crypto/src/ascon.rs`
     assert ascon_hash256(b"") == bytes.fromhex(
         "7346bc14f036e87ae03d0997913088f5f68411434b3cf8b54fa796a80d251f91"
     ), "AsconHash256 empty vector mismatch!"
