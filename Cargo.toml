@@ -11,6 +11,8 @@ members = [
     "src/crypto",
     "src/calib",
     "src/util",
+    "src/dsp/udsp",
+    "src/dsp/uft8",
     "src/mcu/py32f071/pac",
     "src/mcu/py32f071/hal",
     "src/board/uv-k1",

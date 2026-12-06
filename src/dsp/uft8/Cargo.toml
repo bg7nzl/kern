@@ -1,0 +1,13 @@
+[package]
+name = "uft8"
+version = "0.1.0"
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+readme = "README.md"
+repository = "https://github.com/FerriteFW/ferrite"
+description = "FT8 for microcontrollers: 77-bit text, CRC-14, LDPC(174,91), Gray tones, and a streaming Costas decoder; integer only, no_std, no alloc"
+keywords = ["ft8", "wsjt", "ldpc", "ham-radio", "no-std"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+udsp = { path = "../udsp" }

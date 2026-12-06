@@ -156,6 +156,7 @@ dependencies = [
  "kernfs",
  "py32-hal",
  "py32f071-pac",
+ "uft8",
  "utils",
 ]
 
@@ -308,6 +309,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "udsp"
+version = "0.1.0"
+
+[[package]]
+name = "uft8"
+version = "0.1.0"
+dependencies = [
+ "udsp",
 ]
 
 [[package]]

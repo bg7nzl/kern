@@ -147,6 +147,7 @@ pub const APB2ENR_SYSCFG: u32 = 1 << 0;
 pub const APB2ENR_SPI1: u32 = 1 << 12;
 /// USART1 clock enable
 pub const APB2ENR_USART1: u32 = 1 << 14;
+pub const APB2ENR_TIM15: u32 = 1 << 16;
 /// ADC1 clock enable
 pub const APB2ENR_ADC1: u32 = 1 << 9;
 

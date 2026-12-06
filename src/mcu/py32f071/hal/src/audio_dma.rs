@@ -64,7 +64,63 @@ pub fn start_rx_dma_24khz(sysclk_hz: u32) {
 pub fn stop_rx_dma() {
     unsafe {
         (tim::TIM6_BASE as *mut u32).write_volatile(0);
+        (tim::TIM15_BASE as *mut u32).write_volatile(0);
         dma::ccr(1).write_volatile(0);
+    }
+}
+
+/// K10 Pro receive capture: `PB1` / `ADC1_IN9` discriminator tap, paced by
+/// `TIM3 TRGO` at `24 kHz` into the same `DMA1_Ch1` ping-pong buffer.
+///
+/// The generic `start_rx_dma_24khz()` is for the K1/K5 `PA4 / ADC1_IN4` path and
+/// uses TIM6, which is not an ADC regular trigger on PY32F071. This variant uses
+/// TIM3 TRGO (`EXTSEL = 0b100`), which is supported by the ADC, and must be
+/// called after `Adc::init()` has enabled and calibrated ADC1.
+pub fn start_rx_dma_24khz_k10(sysclk_hz: u32) {
+    let arr = (sysclk_hz / 24_000).saturating_sub(1).max(1) as u32;
+    unsafe {
+        // TIM3 is APB1ENR bit 1; DMA1 is AHBENR bit 0.
+        rcc::RCC_APB2ENR.write_volatile(rcc::RCC_APB2ENR.read_volatile() | rcc::APB2ENR_TIM15);
+        rcc::RCC_AHBENR.write_volatile(rcc::RCC_AHBENR.read_volatile() | (1 << 0));
+
+        // Route DMA1_Ch1 to the ADC1 request. The reset mapping is 0x3F
+        // ("no request"), not ADC1, so this remap is mandatory.
+        let mut ch1 = crate::dma::DmaChannel::new(1);
+        ch1.remap(crate::dma::req::ADC1);
+
+        // DMA1_Ch1: ADC1_DR -> AUDIO_RX_PINGPONG, 16-bit circular, HTIE | TCIE
+        dma::ccr(1).write_volatile(0);
+        dma::cndtr(1).write_volatile(AUDIO_RX_BUF_SAMPLES as u32);
+        dma::cpar(1).write_volatile(adc::ADC_DR as u32);
+        dma::cmar(1).write_volatile(core::ptr::addr_of!(AUDIO_RX_PINGPONG) as u32);
+        dma::ccr(1).write_volatile(
+            (1 << dma::CCR_MSIZE_SHIFT)
+                | (1 << dma::CCR_PSIZE_SHIFT)
+                | dma::CCR_MINC
+                | dma::CCR_CIRC
+                | dma::CCR_HTIE
+                | dma::CCR_TCIE
+                | dma::CCR_EN,
+        );
+
+        // ADC1 regular sequence: one conversion on CH9 (PB1), paced by TIM3 TRGO.
+        adc::ADC_SQR1.write_volatile(0);
+        adc::ADC_SQR3.write_volatile(9);
+        let cr2 = adc::ADC_CR2.read_volatile();
+        adc::ADC_CR2.write_volatile(
+            (cr2 & !adc::CR2_EXTSEL_MASK)
+                | adc::CR2_EXTSEL_TIM15
+                | adc::CR2_EXTTRIG
+                | adc::CR2_DMA,
+        );
+
+        // TIM3: PSC=0, ARR=48MHz/24kHz-1, MMS=update -> TRGO, UG, CEN.
+        let t3 = tim::TIM15_BASE;
+        ((t3 + 0x28) as *mut u32).write_volatile(0); // PSC
+        ((t3 + 0x2C) as *mut u32).write_volatile(arr); // ARR
+        ((t3 + 0x04) as *mut u32).write_volatile(0x0020); // CR2: MMS = 010
+        ((t3 + 0x14) as *mut u32).write_volatile(1); // EGR: UG
+        (t3 as *mut u32).write_volatile(1); // CR1: CEN
     }
 }
 

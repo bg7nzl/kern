@@ -69,6 +69,10 @@ pub const CR1_JAUTO: u32 = 1 << 10;
 
 /// ADC enable
 pub const CR2_ADON: u32 = 1 << 0;
+/// Continuous conversion
+pub const CR2_CONT: u32 = 1 << 1;
+/// DMA enable
+pub const CR2_DMA: u32 = 1 << 8;
 /// External trigger event selection for injected group: JSWSTART (bits 14:12 = 0b111)
 pub const CR2_JEXTSEL_JSWSTART: u32 = 7 << 12;
 /// External trigger enable for injected channels
@@ -79,8 +83,14 @@ pub const CR2_JSWSTART: u32 = 1 << 21;
 pub const CR2_SWSTART: u32 = 1 << 22;
 /// External trigger enable for regular channels
 pub const CR2_EXTTRIG: u32 = 1 << 20;
+/// External trigger event selection mask (bits 19:17)
+pub const CR2_EXTSEL_MASK: u32 = 7 << 17;
 /// External trigger event selection: SWSTART (bits 19:17 = 0b111)
 pub const CR2_EXTSEL_SWSTART: u32 = 7 << 17;
+/// External trigger event selection: TIM3 TRGO (bits 19:17 = 0b100)
+pub const CR2_EXTSEL_TIM3: u32 = 4 << 17;
+/// External trigger event selection: TIM15 TRGO (bits 19:17 = 0b101)
+pub const CR2_EXTSEL_TIM15: u32 = 5 << 17;
 /// Calibration
 pub const CR2_CAL: u32 = 1 << 2;
 /// Temperature sensor and VREFINT enable
