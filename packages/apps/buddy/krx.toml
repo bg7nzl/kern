@@ -1,0 +1,53 @@
+name = "Buddy"
+output = "buddy.krx"
+author = "KERN-SYS"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 3072
+icon = "SYNC"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+    "SERIAL_COMM",
+]
+root = "main.rs"
+blocks = [
+    "page_menu.rs",
+    "page_files.rs",
+    "page_link.rs",
+]
+
+icon_8 = """
+.#....#.
+###..###
+#.#..#.#
+###..###
+.#.##.#.
+.#....#.
+........
+..####..
+"""
+
+icon_16 = """
+................
+..#..........#..
+..#..........#..
+.####......####.
+.#..#......#..#.
+.#..#..##..#..#.
+.####.#..#.####.
+.#..#......#..#.
+.#..#..##..#..#.
+.#..#.#..#.#..#.
+.####......####.
+..##........##..
+...##########...
+................
+................
+................
+"""
