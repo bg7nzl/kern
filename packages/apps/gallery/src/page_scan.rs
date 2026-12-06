@@ -46,19 +46,164 @@ fn scan_one_dir(api: &KrxApiTable, st: &mut GalleryState, dir: &[u8], dir_id: u8
     }
 }
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+fn tile_coords(idx: u8, layout: u8) -> (i16, i16) {
+    if layout == LAYOUT_LIST {
+        (3, 10 + (idx as i16) * 14)
+    } else if layout == LAYOUT_LARGE {
+        (5 + ((idx & 1) as i16) * 60, 10 + ((idx >> 1) as i16) * 40)
+    } else {
+        let (col, row): (i16, i16) = if idx < 3 {
+            (idx as i16, 0)
+        } else if idx < 6 {
+            ((idx - 3) as i16, 1)
+        } else {
+            ((idx - 6) as i16, 2)
+        };
+        (4 + col * 40, 10 + row * 21)
+    }
+}
+
+fn sync_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
+    let (tx, ty_raw) = tile_coords(st.sel, st.layout_mode);
+    let item_h: i16 = if st.layout_mode == LAYOUT_LIST {
+        14
+    } else if st.layout_mode == LAYOUT_LARGE {
+        40
+    } else {
+        21
+    };
+    let row_y = ty_raw - 10;
+    let mut ty = st.target_y;
+    if row_y < ty {
+        ty = row_y;
+    } else if row_y + item_h > ty + 42 {
+        ty = row_y + item_h - 42;
+    }
+    let last_y = tile_coords(st.count.saturating_sub(1), st.layout_mode).1 - 10;
+    let max_scroll = (last_y + item_h - 42).max(0);
+    st.target_y = ty.clamp(0, max_scroll);
+    if !anim || api.prop_get(kern_sdk::prop::UI_ANIMATIONS) == 0 {
+        st.cur_y = st.target_y;
+        st.sel_x = tx;
+        st.sel_y = ty_raw;
+    }
+}
+
+fn ease(cur: &mut i16, target: i16) -> bool {
+    let d = target - *cur;
+    if d == 0 {
+        return false;
+    }
+    *cur += if d > 0 { (d + 3) >> 2 } else { (d - 3) >> 2 };
+    true
+}
+
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut GalleryState) };
-    st.count = 0;
-    st.thumb_cursor = 0;
-    scan_one_dir(api, st, b"/user/media", 0);
-    scan_one_dir(api, st, b"/user/splash", 1);
-    if st.sel >= st.count {
-        st.sel = st.count.saturating_sub(1);
+    if cmd == 250 {
+        let n = api.ipc_handoff_take(HANDOFF_GALLERY_PATH, &mut st.path_buf);
+        if n >= 5 {
+            let fmt = detect_ext(subslice(&st.path_buf, 0, n));
+            if fmt != 0xFF {
+                st.from_intent = 1;
+                st.intent_len = n as u8;
+                st.intent_fmt = fmt;
+                st.count = 1;
+                return 1;
+            }
+        }
+        return 0;
     }
-    1
+    if cmd == 0 {
+        st.count = 0;
+        st.thumb_cursor = 0;
+        scan_one_dir(api, st, b"/user/media", 0);
+        scan_one_dir(api, st, b"/user/splash", 1);
+        if st.sel >= st.count {
+            st.sel = st.count.saturating_sub(1);
+        }
+        sync_scroll(api, st, false);
+        return 1;
+    }
+    if cmd == 1 {
+        sync_scroll(api, st, true);
+        return 1;
+    }
+    if cmd == 2 {
+        let mut dirty = ease(&mut st.cur_y, st.target_y);
+        if st.count > 0 {
+            let (tx, ty) = tile_coords(st.sel, st.layout_mode);
+            if ease(&mut st.sel_x, tx) | ease(&mut st.sel_y, ty) {
+                dirty = true;
+            }
+        }
+        return u32::from(dirty);
+    }
+    if cmd == 20 {
+        let tlen = copy_bytes(&mut st.io_buf, 0, b"Gallery");
+        let oend = copy_bytes(
+            &mut st.io_buf,
+            12,
+            b"Switch Layout\0Select Item\0Select All\0Delete\0Refresh\0",
+        );
+        api.show_sheet(
+            MODAL_GRID_OPTS,
+            subslice(&st.io_buf, 0, tlen),
+            subslice(&st.io_buf, 12, oend),
+            0,
+            false,
+        );
+        return 1;
+    }
+    if cmd == 21 {
+        let msg: &[u8] = if st.sel_mask != 0 {
+            b"Delete selected items?"
+        } else {
+            b"Delete this image?"
+        };
+        api.show_confirm(MODAL_DELETE, b"Delete", msg, b"Delete", b"Cancel", 0);
+        return 1;
+    }
+    if cmd == 22 {
+        if st.count > 0 {
+            let idx = (st.sel as usize).min(MAX_IMAGES - 1);
+            let plen = build_entry_path(st, idx);
+            let _ = api.ipc_handoff_put(HANDOFF_GALLERY_PATH, subslice(&st.path_buf, 0, plen));
+        }
+        return 1;
+    }
+    // cmd 10..14: MODAL_GRID_OPTS pick handler (returns 1 if caller should open delete confirm)
+    if cmd >= 10 {
+        match cmd - 10 {
+            0 => {
+                st.layout_mode = if st.layout_mode >= 2 { 0 } else { st.layout_mode + 1 };
+                sync_scroll(api, st, true);
+            }
+            1 => {
+                if st.count > 0 {
+                    st.sel_mask ^= 1u8 << (st.sel & 7);
+                }
+            }
+            2 => {
+                st.sel_mask = if st.sel_mask != 0 {
+                    0
+                } else {
+                    (1u8 << st.count.min(8)).wrapping_sub(1)
+                };
+            }
+            3 => return u32::from(st.count > 0),
+            4 => {
+                st.sel_mask = 0;
+                st.scanned = 0;
+                st.thumb_cursor = 0;
+            }
+            _ => {}
+        }
+    }
+    0
 }
 
 krx_entry!(page_entry);

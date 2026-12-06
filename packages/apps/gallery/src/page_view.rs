@@ -102,7 +102,7 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
             r = copy_bytes(&mut st.fmt_buf, r, b" >");
         }
         api.draw_text(112, ty, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-        api.draw_key_badge(116, by + 2, b"M", b"");
+        draw_key_badge_right(api, 125, by + 2, b"M", b"");
     }
 }
 

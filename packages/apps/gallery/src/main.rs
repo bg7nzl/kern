@@ -1,4 +1,4 @@
-//! `gallery.krx` — Screenshot Capture & Animated Multi-Format Image Gallery (`P1 v2`).
+//! `gallery.krx` — Screenshot Capture, Multi-Layout Animated Gallery & Media Hub (`P1 v2`).
 #![no_std]
 #![no_main]
 
@@ -16,48 +16,6 @@ static mut STATE: core::mem::MaybeUninit<GalleryState> = core::mem::MaybeUninit:
 #[inline(never)]
 fn run_pg(api: &KrxApiTable, st: &mut GalleryState, pg: u8, cmd: u8) -> u32 {
     call_paged(api, pg, st, cmd)
-}
-
-#[inline(never)]
-fn ease_to(cur: &mut i16, target: i16) -> bool {
-    let d = target - *cur;
-    if d == 0 {
-        return false;
-    }
-    *cur += if d > 0 { (d + 3) >> 2 } else { (d - 3) >> 2 };
-    true
-}
-
-#[inline(never)]
-fn tile_coords(idx: u8) -> (i16, i16) {
-    let (col, row): (i16, i16) = if idx < 3 {
-        (idx as i16, 0)
-    } else if idx < 6 {
-        ((idx - 3) as i16, 1)
-    } else {
-        ((idx - 6) as i16, 2)
-    };
-    (4 + col * 40, 10 + row * 21)
-}
-
-#[inline(never)]
-fn sync_grid_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
-    let (tx, ty_raw) = tile_coords(st.sel);
-    let row_y = ty_raw - 10;
-    let mut ty = st.target_y;
-    if row_y < ty {
-        ty = row_y;
-    } else if row_y + 20 > ty + 42 {
-        ty = row_y + 20 - 42;
-    }
-    let total_rows: i16 = if st.count <= 3 { 1 } else if st.count <= 6 { 2 } else { 3 };
-    let max_scroll = (total_rows * 21 - 42).max(0);
-    st.target_y = ty.clamp(0, max_scroll);
-    if !anim || api.prop_get(prop::UI_ANIMATIONS) == 0 {
-        st.cur_y = st.target_y;
-        st.sel_x = tx;
-        st.sel_y = ty_raw;
-    }
 }
 
 #[inline(never)]
@@ -94,7 +52,7 @@ fn step_sel(api: &KrxApiTable, st: &mut GalleryState, delta: i8) {
     }
     st.sel = next as u8;
     if st.view == VIEW_GRID {
-        sync_grid_scroll(api, st, true);
+        let _ = run_pg(api, st, PAGE_SCAN, 1);
     } else {
         st.img_loaded = 0;
         wake_hud(api, st);
@@ -105,10 +63,14 @@ fn step_sel(api: &KrxApiTable, st: &mut GalleryState, delta: i8) {
 }
 
 #[inline(never)]
-fn nav_delta(k: u8, flip: bool, grid: bool) -> i8 {
-    // Physical UP/DOWN arrows step 1-by-1 just like the Encoder (no number-pad required!)
-    // Optional KEY2/KEY8 jump full rows in Grid view.
-    let row_step: i8 = if grid { 3 } else { 1 };
+fn nav_delta(k: u8, flip: bool, layout: u8, grid: bool) -> i8 {
+    let row_step: i8 = if !grid || layout == LAYOUT_LIST {
+        1
+    } else if layout == LAYOUT_LARGE {
+        2
+    } else {
+        3
+    };
     match k {
         key::UP => if flip { 1 } else { -1 },
         key::DOWN => if flip { -1 } else { 1 },
@@ -129,7 +91,12 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             if st.repeat_ms > dt {
                 st.repeat_ms -= dt;
             } else {
-                let d = nav_delta(st.held_key - 1, api.prop_get(prop::NAV_LAYOUT) != 0, st.view == VIEW_GRID);
+                let d = nav_delta(
+                    st.held_key - 1,
+                    api.prop_get(prop::NAV_LAYOUT) != 0,
+                    st.layout_mode,
+                    st.view == VIEW_GRID,
+                );
                 if d != 0 {
                     step_sel(api, st, d);
                     dirty = true;
@@ -148,18 +115,13 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
                 let _ = run_pg(api, st, PAGE_DECODE, idx.wrapping_add(1));
                 dirty = true;
             }
-            if ease_to(&mut st.cur_y, st.target_y) {
+            if run_pg(api, st, PAGE_SCAN, 2) != 0 {
                 dirty = true;
             }
-            if st.count > 0 {
-                let (tx, ty) = tile_coords(st.sel);
-                if ease_to(&mut st.sel_x, tx) | ease_to(&mut st.sel_y, ty) {
-                    dirty = true;
-                }
-            }
         } else {
-            // Full-screen viewer: smooth slide-in & slow auto-hiding HUD bar
-            if ease_to(&mut st.slide_x, 0) {
+            if st.slide_x != 0 {
+                let sx = st.slide_x;
+                st.slide_x -= if sx > 0 { (sx + 3) >> 2 } else { (sx - 3) >> 2 };
                 dirty = true;
             }
             if st.hud_target == 0 && st.hud_timer_ms > 0 {
@@ -190,23 +152,26 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
     if ev.kind == KRX_EV_MODAL {
         if ev.key == MODAL_ACTIONS && ev.flags == MODAL_RESULT_SHEET_SELECTED {
             match ev.payload as u8 {
-                0 => st.invert ^= 1,
-                1 => {
+                0 => {
                     let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_SPLASH);
                 }
+                1 => st.invert ^= 1,
                 2 => {
-                    let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_ASK_DEL);
-                }
-                3 => {
-                    st.scanned = 0;
-                    st.thumb_cursor = 0;
+                    let _ = run_pg(api, st, PAGE_SCAN, 21);
                 }
                 _ => {}
             }
             return 1;
         }
+        if ev.key == MODAL_GRID_OPTS && ev.flags == MODAL_RESULT_SHEET_SELECTED {
+            if run_pg(api, st, PAGE_SCAN, 10u8.wrapping_add(ev.payload as u8)) != 0 {
+                let _ = run_pg(api, st, PAGE_SCAN, 21);
+            }
+            return 1;
+        }
         if ev.key == MODAL_DELETE && ev.flags == MODAL_RESULT_CONFIRMED {
             let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_DO_DEL);
+            st.sel_mask = 0;
             st.view = VIEW_GRID;
             st.from_intent = 0;
             st.scanned = 0;
@@ -227,6 +192,10 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
                     set_fullscreen_bar(api, st, false);
                     return 1;
                 }
+                if st.sel_mask != 0 {
+                    st.sel_mask = 0;
+                    return 1;
+                }
                 set_fullscreen_bar(api, st, false);
                 return 0;
             }
@@ -240,7 +209,7 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             return 1;
         }
         let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
-        let d = nav_delta(k, flip, st.view == VIEW_GRID);
+        let d = nav_delta(k, flip, st.layout_mode, st.view == VIEW_GRID);
         if d != 0 {
             st.held_key = k.wrapping_add(1);
             st.repeat_ms = 220;
@@ -252,14 +221,21 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
         }
         if st.view == VIEW_GRID {
             if k == key::STAR {
-                st.scanned = 0;
-                st.thumb_cursor = 0;
+                let _ = run_pg(api, st, PAGE_SCAN, 20);
+                return 1;
+            }
+            if k == key::KEY0 && st.count > 0 {
+                st.sel_mask ^= 1u8 << (st.sel & 7);
                 return 1;
             }
             if (k == key::MENU || k == key::KEY5) && st.count > 0 {
                 if st.pick_mode != 0 {
-                    let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_PICK_DONE);
+                    let _ = run_pg(api, st, PAGE_SCAN, 22);
                     return 0;
+                }
+                if st.sel_mask != 0 {
+                    st.sel_mask ^= 1u8 << (st.sel & 7);
+                    return 1;
                 }
                 enter_viewer(api, st);
                 return 1;
@@ -296,19 +272,16 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             fill_bytes(raw, 0);
             st.sel_x = 4;
             st.sel_y = 10;
-            // Action ID 1 ("Screenshot"): capture live screen immediately & return to caller!
             if (param as usize) == 1 {
                 let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);
                 return 0;
             }
-            // Hook "media.pick": open Gallery in image-picker mode (returns path via IPC handoff slot 7)
             if (param as usize) == hook_id(b"media.pick") as usize {
                 st.pick_mode = 1;
                 set_title(api, b"Pick Image");
                 return 1;
             }
-            // Check for File Explorer / "media.view" image viewing intent
-            if run_pg(api, st, PAGE_GRID, 250) != 0 {
+            if run_pg(api, st, PAGE_SCAN, 250) != 0 {
                 enter_viewer(api, st);
                 return 1;
             }

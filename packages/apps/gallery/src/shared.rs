@@ -16,18 +16,24 @@ pub const PAGE_DECODE: u8 = 4;
 pub const VIEW_GRID: u8 = 0;
 pub const VIEW_IMAGE: u8 = 1;
 
-pub const MODAL_ACTIONS: u8 = 60;
-pub const MODAL_DELETE: u8 = 61;
-
-/// IPC handoff slot for File Explorer / SSTV -> Gallery image viewing & picking intents.
-pub const HANDOFF_GALLERY_PATH: u8 = 7;
-
 pub const CMD_OPS_CAPTURE: u8 = 0;
 pub const CMD_OPS_SHEET: u8 = 1;
 pub const CMD_OPS_SPLASH: u8 = 2;
 pub const CMD_OPS_ASK_DEL: u8 = 3;
 pub const CMD_OPS_DO_DEL: u8 = 4;
 pub const CMD_OPS_PICK_DONE: u8 = 5;
+pub const CMD_OPS_GRID_SHEET: u8 = 6;
+
+pub const MODAL_ACTIONS: u8 = 60;
+pub const MODAL_DELETE: u8 = 61;
+pub const MODAL_GRID_OPTS: u8 = 62;
+
+pub const LAYOUT_GRID: u8 = 0;  // 3x2 compact thumbnails
+pub const LAYOUT_LARGE: u8 = 1; // 2x1 large cards
+pub const LAYOUT_LIST: u8 = 2;  // 3-row editorial list with mini-thumbs
+
+/// IPC handoff slot for File Explorer / SSTV -> Gallery image viewing & picking intents.
+pub const HANDOFF_GALLERY_PATH: u8 = 7;
 
 /// Maximum gallery entries indexed in memory (full 24-byte filenames, zero truncation!).
 pub const MAX_IMAGES: usize = 8;
@@ -399,6 +405,8 @@ pub struct GalleryState {
     pub img_err: u8,
     pub from_intent: u8,
     pub pick_mode: u8,
+    pub layout_mode: u8, // 0=Grid (3x2), 1=Large (2x1), 2=List
+    pub sel_mask: u8,    // Multi-select bitmask over 0..MAX_IMAGES
     pub intent_len: u8,
     pub intent_fmt: u8,
     pub hud_div: u8,

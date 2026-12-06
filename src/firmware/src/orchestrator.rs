@@ -590,8 +590,18 @@ impl Orchestrator {
         // Track key ownership or release
         self.update_key_ownership(event, status, fault_handled);
 
-        // If foreground app consumed the event, owns this key, or fault was handled, it is sunk
-        if status == EventResult::Consumed || is_key_owned || fault_handled {
+        // If foreground app consumed the event, owns this key, or fault was handled, it is sunk.
+        // Exception: when an app consumes EXIT Pressed (so hold-to-close can arm) and then
+        // returns Ignored on EXIT Released at its root page, allow global EXIT pop to fire.
+        let exit_release_ignored = matches!(
+            event,
+            Event::Key {
+                code: KeyCode::Exit,
+                state: KeyState::Released
+            }
+        ) && status != EventResult::Consumed;
+        if !exit_release_ignored && (status == EventResult::Consumed || is_key_owned || fault_handled)
+        {
             if is_key {
                 self.lock_mgr.reset_input_tracking();
             }

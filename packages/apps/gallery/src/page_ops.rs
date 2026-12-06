@@ -150,7 +150,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             let oend = copy_bytes(
                 &mut st.io_buf,
                 20,
-                b"Invert Colors\0Set Boot Splash\0Delete Image\0Refresh\0",
+                b"Set Boot Splash\0Invert Colors\0Delete Image\0",
             );
             api.show_sheet(
                 MODAL_ACTIONS,
@@ -161,29 +161,27 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             );
         }
         CMD_OPS_SPLASH => set_boot_splash(api, st),
-        CMD_OPS_ASK_DEL => {
-            api.show_confirm(
-                MODAL_DELETE,
-                b"Delete Image?",
-                b"Remove this image permanently?",
-                b"Delete",
-                b"Cancel",
-                1200,
-            );
-        }
         CMD_OPS_DO_DEL => {
-            if st.count > 0 {
+            if st.sel_mask != 0 {
+                let mut removed = 0u16;
+                let mut i = 0usize;
+                while i < (st.count as usize).min(MAX_IMAGES) {
+                    if (st.sel_mask & (1u8 << i)) != 0 {
+                        let plen = build_entry_path(st, i);
+                        if api.remove_file(subslice(&st.path_buf, 0, plen)) {
+                            removed += 1;
+                        }
+                    }
+                    i += 1;
+                }
+                let p = copy_bytes(&mut st.fmt_buf, 0, b"Deleted ");
+                let p = push_u16_dec(&mut st.fmt_buf, p, removed, 1);
+                api.show_toast(subslice(&st.fmt_buf, 0, p), 900);
+            } else if st.count > 0 {
                 let idx = (st.sel as usize).min(MAX_IMAGES - 1);
                 let plen = build_entry_path(st, idx);
                 let ok = api.remove_file(subslice(&st.path_buf, 0, plen));
-                api.show_toast(if ok { b"Image deleted" } else { b"Delete failed" }, 1000);
-            }
-        }
-        CMD_OPS_PICK_DONE => {
-            if st.count > 0 {
-                let idx = (st.sel as usize).min(MAX_IMAGES - 1);
-                let plen = build_entry_path(st, idx);
-                let _ = api.ipc_handoff_put(HANDOFF_GALLERY_PATH, subslice(&st.path_buf, 0, plen));
+                api.show_toast(if ok { b"Deleted" } else { b"Delete failed" }, 900);
             }
         }
         _ => {}

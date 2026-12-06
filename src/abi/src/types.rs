@@ -670,12 +670,11 @@ impl KrxApiTable {
         }
         let kw = (self.measure_text(key_s, FONT_TOMTHUMB) + 4).max(5) as u8;
         self.fill_rect(x, y, kw, 7, COLOR_FILL);
-        self.clear_corners(x, y, kw, 7);
-        self.draw_text(x + 2, y + 6, key_s, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
+        self.draw_text(x + 2, y + 5, key_s, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
         if !lbl.is_empty() {
             self.draw_text(
                 x + kw as i16 + 2,
-                y + 6,
+                y + 5,
                 lbl,
                 FONT_TOMTHUMB,
                 COLOR_FILL,
