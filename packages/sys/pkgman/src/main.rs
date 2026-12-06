@@ -84,9 +84,18 @@ fn step_list(api: &KrxApiTable, st: &mut State, dir: i8) {
 #[inline(never)]
 fn enter_detail(api: &KrxApiTable, st: &mut State, dir_off: u16) {
     call_block(api, 2, CMD_SCAN_DETAIL | ((dir_off as u32) << 8), st as *const State);
-    let n_caps = count_caps(st.detail.caps).max(1) as i16;
-    let total_h = 158 + n_caps * 9 + 18;
-    st.det_max_y = (total_h - 53).max(0);
+    // Load any saved user permission override mask from /pref/app/<file>.cap
+    let mut pbuf = [0u8; 32];
+    let mut p = copy_bytes(&mut pbuf, 0, b"/pref/app/");
+    let fnm = cstr(&st.detail.file);
+    let flen = fnm.len().min(16);
+    p = copy_bytes(&mut pbuf, p, subslice(fnm, 0, flen));
+    p = copy_bytes(&mut pbuf, p, b".cap");
+    let mut mbuf = [0u8; 4];
+    if api.read_file(subslice(&pbuf, 0, p), &mut mbuf) == 4 {
+        st.detail.caps = u32::from_le_bytes(mbuf);
+    }
+    st.det_max_y = 208 - 53;
     st.det_cur_y = 0;
     st.det_target_y = 0;
     st.btn = 0;
@@ -94,8 +103,22 @@ fn enter_detail(api: &KrxApiTable, st: &mut State, dir_off: u16) {
     set_title(api, cstr(&st.detail.name));
 }
 
-fn scroll_detail(st: &mut State, delta: i16) {
-    st.det_target_y = clamp_i16(st.det_target_y + delta, 0, st.det_max_y);
+fn step_detail_focus(st: &mut State, dir: i8) {
+    let max_idx = (2 + CAP_COUNT - 1) as u8;
+    st.btn = if dir < 0 {
+        if st.btn == 0 { max_idx } else { st.btn - 1 }
+    } else if st.btn >= max_idx {
+        0
+    } else {
+        st.btn + 1
+    };
+    let focus_y: i16 = if st.btn < 2 {
+        0
+    } else {
+        let row = ((st.btn - 2) >> 1) as i16;
+        (134 + row * 10 - 30).max(0)
+    };
+    st.det_target_y = clamp_i16(focus_y, 0, st.det_max_y);
 }
 
 fn nav_dir(k: u8, flip: bool) -> i8 {
@@ -141,7 +164,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     if st.view == 0 {
                         step_list(api, st, d);
                     } else {
-                        scroll_detail(st, (d as i16) * 18);
+                        step_detail_focus(st, d);
                     }
                     redraw = true;
                 }
@@ -157,7 +180,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         if st.view == 0 {
             step_list(api, st, d);
         } else {
-            scroll_detail(st, (d as i16) * 16);
+            step_detail_focus(st, d);
         }
         return 1;
     }
@@ -202,7 +225,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             if st.view == 0 {
                 step_list(api, st, d);
             } else {
-                scroll_detail(st, (d as i16) * 20);
+                step_detail_focus(st, d);
             }
             return 1;
         }
@@ -213,6 +236,10 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 st.top = 0;
                 sync_scroll(api, st, false);
                 set_title(api, nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter));
+                api.show_toast(
+                    nth_packed_slice(b"All Packages\0Apps Only\0Modules Only\0", st.filter),
+                    900,
+                );
                 return 1;
             }
             if k == key::MENU || k == key::KEY5 {
@@ -223,19 +250,18 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 return 1;
             }
         } else {
-            if k == key::KEY4 || k == key::KEY6 || k == key::STAR {
-                st.btn ^= 1;
-                st.det_target_y = 0;
+            if k == key::KEY4 || k == key::KEY6 {
+                step_detail_focus(st, if k == key::KEY4 { -1 } else { 1 });
                 return 1;
             }
             if k == key::MENU || k == key::KEY5 {
                 let mut pbuf = [0u8; 32];
-                let path = selected_path(st, &mut pbuf);
                 if st.btn == 0 {
+                    let path = selected_path(st, &mut pbuf);
                     if !api.launch_pkg(path) {
                         api.show_toast(b"Launch failed", 1000);
                     }
-                } else {
+                } else if st.btn == 1 {
                     api.show_confirm(
                         MODAL_CONFIRM_DEL,
                         b"Uninstall?",
@@ -244,6 +270,18 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                         b"Cancel",
                         1000,
                     );
+                } else {
+                    let ci = ((st.btn - 2) as usize).min(CAP_COUNT - 1);
+                    let bit = unsafe { *CAP_BITS.get_unchecked(ci) };
+                    let mask = 1u32 << bit;
+                    st.detail.caps ^= mask;
+                    let granted = (st.detail.caps & mask) != 0;
+                    let mut p = copy_bytes(&mut pbuf, 0, b"/pref/app/");
+                    let fnm = cstr(&st.detail.file);
+                    p = copy_bytes(&mut pbuf, p, subslice(fnm, 0, fnm.len().min(16)));
+                    p = copy_bytes(&mut pbuf, p, b".cap");
+                    let _ = api.write_file(subslice(&pbuf, 0, p), &st.detail.caps.to_le_bytes());
+                    api.show_toast(if granted { b"Granted" } else { b"Revoked" }, 700);
                 }
                 return 1;
             }

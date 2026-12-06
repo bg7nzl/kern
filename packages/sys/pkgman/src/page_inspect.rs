@@ -1,27 +1,41 @@
-//! P1 Block 1 (`page_inspect.rs`): Package Info & Full Non-Truncated Permissions (`y = 74+`).
+//! P1 Block 1 (`page_inspect.rs`): Package Info & Interactive 2-Column Permissions (✓ / ×).
 #![no_std]
 #![no_main]
 
 mod shared;
 
-use kern_sdk::{ALIGN_LEFT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry, nth_packed_slice};
+use kern_sdk::{
+    ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry, nth_packed_slice,
+};
 use shared::*;
 
-const CAP_NAMES: &[u8] = b"\
+const CAP_SHORT: &[u8] = b"\
 Radio RX\0\
-Radio TX (PA)\0\
-Storage Read\0\
-Storage Write\0\
-Storage Admin\0\
-Display Direct\0\
-Serial / USB\0\
-Power Control\0\
-Audio Output\0\
-Keypad Input\0\
-Task Control\0\
-Hardware Bus\0\
-Factory Calib\0\
-Preferences\0";
+Radio TX\0\
+FS Read\0\
+FS Write\0\
+FS Admin\0\
+Display\0\
+Serial\0\
+Power\0\
+Audio\0\
+Keypad\0\
+Tasks\0\
+HW Bus\0\
+Calib\0\
+Prefs\0";
+
+/// Crisp 5x5 checkmark (`✓`) and cross (`×`) glyphs drawn with 2 lines each.
+#[inline(never)]
+fn draw_status_mark(api: &KrxApiTable, x: i16, y: i16, ok: bool, color: u8) {
+    if ok {
+        api.draw_line(x, y + 2, x + 1, y + 3, color);
+        api.draw_line(x + 1, y + 3, x + 4, y, color);
+    } else {
+        api.draw_line(x, y, x + 4, y + 4, color);
+        api.draw_line(x + 4, y, x, y + 4, color);
+    }
+}
 
 fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     if param.is_null() {
@@ -32,19 +46,19 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let sy = st.det_cur_y;
     let mut buf = [0u8; 32];
 
-    // ── Section: PACKAGE INFO (y = 74..128) ─────────────────────────────────
-    if sy < 134 && sy + 64 >= 68 {
-        sec_hdr(api, 74 - sy, b"PACKAGE INFO", b"");
+    // ── Section: PACKAGE INFO (y = 64..118) ─────────────────────────────────
+    if sy < 124 && sy + 64 >= 58 {
+        sec_hdr(api, 64 - sy, b"PACKAGE INFO", b"");
 
         let p = copy_bytes(&mut buf, 0, b"/apps/");
         let p = copy_bytes(&mut buf, p, cstr(&it.file));
-        kv_row(api, 85 - sy, b"Path", subslice(&buf, 0, p));
+        kv_row(api, 75 - sy, b"Path", subslice(&buf, 0, p));
 
         let tname = nth_packed_slice(
-            b"User App\0Service\0Daemon\0Driver\0System Module\0",
+            b"User App\0Service\0Daemon\0Driver\0System Mod\0",
             it.exec_type.saturating_sub(1).min(4),
         );
-        kv_row(api, 95 - sy, b"Type", tname);
+        kv_row(api, 85 - sy, b"Type", tname);
 
         let pname = nth_packed_slice(
             b"N0 Fixed\0P0 Leaf\0N1 Native\0P1 Paged\0",
@@ -53,44 +67,51 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         let pp = copy_bytes(&mut buf, 0, pname);
         let pp = copy_bytes(&mut buf, pp, b" v");
         let pp = push_u16_dec(&mut buf, pp, it.abi as u16, false);
-        kv_row(api, 105 - sy, b"Runtime", subslice(&buf, 0, pp));
+        kv_row(api, 95 - sy, b"Runtime", subslice(&buf, 0, pp));
 
         let sp = push_u32(api, &mut buf, 0, it.size);
         let sp = copy_bytes(&mut buf, sp, b" B");
-        kv_row(api, 115 - sy, b"Size", subslice(&buf, 0, sp));
+        kv_row(api, 105 - sy, b"Size", subslice(&buf, 0, sp));
 
         let cp = push_hex32(&mut buf, 0, it.crc32);
-        kv_row(api, 125 - sy, b"CRC-32", subslice(&buf, 0, cp));
+        kv_row(api, 115 - sy, b"CRC-32", subslice(&buf, 0, cp));
     }
 
-    // ── Section: PERMISSIONS (y = 138+) ─────────────────────────────────────
-    if sy + 64 >= 132 {
+    // ── Section: 2-Column Interactive PERMISSIONS (y = 128..204) ────────────
+    if sy + 64 >= 122 {
         let n_caps = count_caps(it.caps);
         let p = push_u16_dec(&mut buf, 0, n_caps as u16, false);
-        let p = copy_bytes(&mut buf, p, b" granted");
-        sec_hdr(api, 138 - sy, b"PERMISSIONS", subslice(&buf, 0, p));
+        let p = copy_bytes(&mut buf, p, b"/14");
+        sec_hdr(api, 128 - sy, b"PERMISSIONS", subslice(&buf, 0, p));
 
-        let mut row = 0i16;
         let mut ci = 0usize;
         while ci < CAP_COUNT {
-            let bit = unsafe { *CAP_BITS.get_unchecked(ci) };
-            if (it.caps & (1u32 << bit)) != 0 {
-                kv_row(api, 149 + row * 9 - sy, nth_packed_slice(CAP_NAMES, ci as u8), b"Allowed");
-                row += 1;
+            let row = (ci >> 1) as i16;
+            let col = (ci & 1) as i16;
+            let y = 134 + row * 10 - sy;
+            if y >= 2 && y <= 63 {
+                let x = if col == 0 { 4i16 } else { 64i16 };
+                let bit = unsafe { *CAP_BITS.get_unchecked(ci) };
+                let ok = (it.caps & (1u32 << bit)) != 0;
+                let focused = st.btn == (2 + ci as u8);
+                let fg = if focused {
+                    api.fill_rect(x - 1, y, 58, 9, COLOR_FILL);
+                    api.clear_corners(x - 1, y, 58, 9);
+                    COLOR_CLEAR
+                } else {
+                    COLOR_FILL
+                };
+                draw_status_mark(api, x + 1, y + 2, ok, fg);
+                api.draw_text(
+                    x + 9,
+                    y + 7,
+                    nth_packed_slice(CAP_SHORT, ci as u8),
+                    FONT_TOMTHUMB,
+                    fg,
+                    ALIGN_LEFT,
+                );
             }
             ci += 1;
-        }
-        if row == 0 {
-            let y0 = 150 - sy;
-            if y0 >= 6 && y0 <= 65 {
-                api.draw_text(4, y0, b"Sandboxed (no HW access)", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-            }
-            row = 1;
-        }
-
-        let yfoot = 154 + row * 9 - sy;
-        if yfoot >= 6 && yfoot <= 65 {
-            api.draw_text(4, yfoot, b"Enforced by kernel ABI.", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
         }
     }
     0

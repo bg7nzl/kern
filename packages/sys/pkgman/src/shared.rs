@@ -4,8 +4,8 @@
 use kern_sdk::{ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, div_rem_10_u16};
 
 pub const CACHE_CAP: usize = 24;
-pub const WINDOW_ROWS: usize = 3;
-pub const LIST_TOP_Y: i16 = 19;
+pub const WINDOW_ROWS: usize = 4;
+pub const LIST_TOP_Y: i16 = 10;
 pub const ROW_STEP_Y: i16 = 13;
 pub const MODAL_CONFIRM_DEL: u8 = 1;
 
@@ -65,7 +65,7 @@ pub struct State {
     pub scan_done: u8,
     pub filter: u8,        // 0=All, 1=Apps, 2=Modules
     pub view: u8,          // 0=List, 1=Detail
-    pub btn: u8,           // 0=Open, 1=Remove
+    pub btn: u8,           // 0=Open, 1=Remove, 2..15=Permission 0..13
     pub direct_detail: u8, // 1 if launched directly into detail from Home Hold
     pub held_key: u8,
     pub repeat_steps: u8,
