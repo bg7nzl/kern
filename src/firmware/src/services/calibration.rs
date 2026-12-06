@@ -373,23 +373,14 @@ fn copy_protected_calib_file<D: BlockDevice>(
     dst: &str,
     chunk: &mut [u8; 32],
 ) -> bool {
-    let Ok(src_fd) = vfs.open(src, false) else {
-        return false;
-    };
-    if src_fd.size != 512 {
+    if vfs.file_size(src) != Ok(512) {
         return false;
     }
     let _ = vfs.set_permission(dst, 0);
-    let Ok(mut dst_fd) = vfs.open(dst, true) else {
-        let _ = vfs.set_permission(dst, ATTR_SYSTEM | ATTR_READ_ONLY);
-        return false;
-    };
     let mut off = 0usize;
     let mut ok = true;
     while off < 512 {
-        if vfs.read_fd(src_fd, off, chunk) != Ok(32)
-            || vfs.write_fd(&mut dst_fd, off, chunk).is_err()
-        {
+        if vfs.read_file_at(src, off, chunk) != Ok(32) || vfs.write_at(dst, off, chunk).is_err() {
             ok = false;
             break;
         }
@@ -438,11 +429,8 @@ pub fn commit_calib_slice<D: BlockDevice>(
         return Err(());
     }
 
-    {
-        let mcu_uid = bsp::uid::read_mcu_uid();
-        compute_sig_into(new_calib, &mcu_uid, &mut chunk);
-    }
-    let _ = write_protected_sys_file(vfs, CALIB_SIG_PATH, &chunk);
+    let mcu_uid = bsp::uid::read_mcu_uid();
+    sign_and_save_sig(vfs, new_calib, &mcu_uid);
     let freq_hz = calib::CALIB_BAND_LIMITS[(active.band_idx as usize).min(6)].1;
     let sql = active.squelch_lvl;
     let vox = active.vox_lvl;
