@@ -104,7 +104,7 @@ u32 leaf4_entry(u32 op, const KrxApiTable* api, void* param) {
     env->elapsed_sec     = 0xFFFFu;
     env->hook_state_addr = DFU_SRAM_STATE;
 
-    u32 flags = KBHP_FLAG_ANTIBRICK_GUARD | KBHP_FLAG_FLASHLIGHT_LOCKED;
+    u32 flags = KBHP_FLAG_ANTIBRICK_GUARD | KBHP_FLAG_FLASHLIGHT_LOCKED | KBHP_FLAG_SECVAULT_GUARD;
     u32 is_chg = krx_prop_get32(api, KRX_PROP_CHARGING);
     u32 is_low = krx_prop_get32(api, KRX_PROP_BATT_LOW) |
                  krx_prop_get32(api, KRX_PROP_BATT_CRIT);

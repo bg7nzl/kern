@@ -22,29 +22,34 @@ fn scroll_by(st: &mut StorageState, delta: i16) {
 fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
     match ev.kind {
         KRX_EV_TICK => {
-            if st.scanned == 0 {
-                st.scanned = 1;
-                let _ = call_paged(api, PAGE_SCAN, st, 0);
-                return 1;
+            let mut dirty = 0u32;
+            if st.scanned < 10 {
+                let step = st.scanned;
+                st.scanned = step + 1;
+                let _ = call_paged(api, PAGE_SCAN, st, step);
+                dirty = 1;
             }
             let diff = st.target_y - st.cur_y;
             if diff != 0 {
-                st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
-                return 1;
+                st.cur_y += if diff > 0 { (diff + 3) >> 2 } else { (diff - 3) >> 2 };
+                dirty = 1;
             }
-            0
+            dirty
         }
         KRX_EV_ENCODER => {
             scroll_by(st, if (ev.payload as i32) < 0 { -16 } else { 16 });
             1
         }
         KRX_EV_KEY => {
+            if ev.payload == key::STATE_RELEASED {
+                return 0;
+            }
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
             let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
             match ev.key {
-                key::EXIT => 0,
+                key::EXIT => 1,
                 key::UP => {
                     scroll_by(st, if flip { 18 } else { -18 });
                     1
@@ -62,8 +67,8 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
                     1
                 }
                 key::STAR => {
-                    let _ = call_paged(api, PAGE_SCAN, st, 0);
-                    api.show_toast(b"Usage Updated", 900);
+                    st.scanned = 0;
+                    api.show_toast(b"Refreshing...", 700);
                     1
                 }
                 key::MENU | key::KEY5 => {
@@ -84,18 +89,18 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
                     CMD_ACT_PICK_BASE.wrapping_add(ev.payload as u8),
                 );
                 if rescan != 0 {
-                    let _ = call_paged(api, PAGE_SCAN, st, 0);
+                    st.scanned = 0;
                 }
                 return 1;
             }
             if ev.key == MODAL_FORMAT && ev.flags == MODAL_RESULT_CONFIRMED {
                 let _ = call_paged(api, PAGE_ACTIONS, st, CMD_ACT_FORMAT);
-                let _ = call_paged(api, PAGE_SCAN, st, 0);
+                st.scanned = 0;
                 return 1;
             }
             if ev.key == MODAL_CLEAN && ev.flags == MODAL_RESULT_CONFIRMED {
                 let _ = call_paged(api, PAGE_ACTIONS, st, CMD_ACT_CLEAN);
-                let _ = call_paged(api, PAGE_SCAN, st, 0);
+                st.scanned = 0;
                 return 1;
             }
             0

@@ -1,0 +1,64 @@
+name = "Gallery"
+output = "gallery.krx"
+author = "KERN-SYS"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
+icon = "APP_EXPLORER"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "AUDIO_OUTPUT",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+]
+root = "main.rs"
+blocks = [
+    "page_scan.rs",
+    "page_grid.rs",
+    "page_view.rs",
+    "page_ops.rs",
+]
+
+[[action]]
+id = 1
+scope = ["SHORTCUT", "DRAWER"]
+label = "Screenshot"
+
+[[action]]
+id = 2
+scope = ["SHORTCUT", "DRAWER"]
+label = "Gallery"
+
+icon_8 = """
+########
+#......#
+#.#....#
+#...#..#
+#..###.#
+#.#####.
+########
+........
+"""
+
+icon_16 = """
+................
+.##############.
+.#............#.
+.#..##........#.
+.#..##........#.
+.#............#.
+.#........##..#.
+.#.......####.#.
+.#...#..#####.#.
+.#..###.#####.#.
+.#.##########.#.
+.#.##########.#.
+.#............#.
+.##############.
+................
+................
+"""

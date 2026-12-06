@@ -23,12 +23,12 @@ static const u8 DFU_TITLES_PACKED[] =
 static const u8 DFU_BANNERS_PACKED[] =
     "\x12" "Connect USB/serial"
     "\x10" "Wait for host..."
-    "\x12" "Clear for transfer"
+    "\x0e" "Ready to flash"
     "\x12" "Data in transit..."
     "\x0c" "Write block "
     "\x0d" "Transfer done"
-    "\x11" "Serial cable link"
-    "\x12" "Halted - reconnect";
+    "\x0b" "Serial link"
+    "\x10" "Halted-reconnect";
 
 static void draw_page_line(const KrxApiTable* api, u8 page, i16 x, i16 y, u8 align, const char* s, u16 len) {
     u8* fb = krx_get_framebuffer(api);
@@ -51,7 +51,7 @@ u32 leaf3_entry(u32 op, const KrxApiTable* api, void* param) {
     draw_page_line(api, 4u, 64, 39, KRX_ALIGN_CENTER, (const char*)(DFU_TITLES_PACKED + 1), 8u);
 
     if (st->keys_held) {
-        static const char rel[] = "Release button...";
+        static const char rel[] = "Release keys...";
         draw_page_line(api, 5u, 64, 47, KRX_ALIGN_CENTER, rel, sizeof(rel) - 1u);
         krx_commit_frame(api);
         while (((*(const volatile u32*)0x50000410u) & 0xC000u) != 0xC000u) {
@@ -99,8 +99,11 @@ u32 leaf3_entry(u32 op, const KrxApiTable* api, void* param) {
                 vp[j] = (char)(nib + (nib < 10u ? '0' : ('A' - 10)));
             }
         }
+        /* Clear VID:PID strip (Page 1, cols 76..115) before drawing so splash pixels cannot corrupt font */
+        u8* vp_dst = fb + 204u;
+        for (u32 z = 0u; z < 40u; z++) vp_dst[z] = 0u;
         krx_draw_str_align(api, 96, 13, (const u8*)vp, 9u, KRX_FONT_TOMTHUMB, 1u, KRX_ALIGN_CENTER);
-        dfu_copy_bytes(st->sram_vidpid, fb + (1u << 7) + 76u, 40u);
+        dfu_copy_bytes(st->sram_vidpid, vp_dst, 40u);
         st->has_stage = 1u;
         st->kbhp.flags |= KBHP_FLAG_STAGE_ASSETS_OK;
         st->kbhp.header_checksum = kbhp_checksum(&st->kbhp);

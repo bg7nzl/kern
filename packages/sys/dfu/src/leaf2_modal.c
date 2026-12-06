@@ -17,11 +17,12 @@ static void draw_kv(const KrxApiTable* api, i16 y, const char* k, const char* v)
     put_txt(api, 123, y, v, KRX_ALIGN_RIGHT);
 }
 
+static const char DFU_TITLE[] = "DFU Update";
+
 __attribute__((noinline))
 static void open_confirm(const KrxApiTable* api) {
-    static const char title[]    = "DFU Update";
-    static const char msg_ok[]   = "Hold to enter DFU mode.";
-    static const char msg_low[]  = "Low battery! Plug USB.";
+    static const char msg_ok[]   = "Hold for DFU mode.";
+    static const char msg_low[]  = "Low batt! Plug USB.";
     static const char lbl_hold[] = "Hold";
     static const char lbl_exit[] = "Cancel";
 
@@ -32,7 +33,7 @@ static void open_confirm(const KrxApiTable* api) {
 
     krx_ui_show_confirm_labels(
         api, TAG_CONFIRM_DFU,
-        (const u8*)title, sizeof(title) - 1u,
+        (const u8*)DFU_TITLE, sizeof(DFU_TITLE) - 1u,
         (const u8*)msg, (u8)krx_strlen(msg),
         (const u8*)lbl_hold, sizeof(lbl_hold) - 1u,
         (const u8*)lbl_exit, sizeof(lbl_exit) - 1u
@@ -50,6 +51,11 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
     if (st->op == KRX_OP_START) {
         static const char REC_PATH[] = "/apps/recovery.mod";
         st->has_recovery = krx_fs_exists(api, (const u8*)REC_PATH, sizeof(REC_PATH) - 1u) ? 1u : 0u;
+        KrxStatusBar sb;
+        dfu_zero_bytes((u8*)&sb, sizeof(sb));
+        sb.flags = 7u;
+        dfu_copy_bytes(sb.title, (const u8*)DFU_TITLE, sizeof(DFU_TITLE) - 1u);
+        krx_call(api, OP_UI_MODAL, SUB_UI_MODAL_SET_BAR, (u32)&sb, 0u);
         return 1u;
     }
 
@@ -59,26 +65,23 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
         u32 pct = krx_prop_get32(api, KRX_PROP_BATT_PCT);
         u32 chg = krx_prop_get32(api, KRX_PROP_CHARGING);
         u32 usb = krx_prop_get32(api, KRX_PROP_USB_CONNECTED);
+        u8 fac_ok = (*(const volatile u32*)(DFU_FACTORY_PAGE + 0x50u) == 0x71732D31u) ? 1u : 0u;
 
-        char bbuf[12];
+        char bbuf[8];
         u32 bp = 0u;
-        if (pct >= 100u) {
-            bbuf[bp++] = '1'; bbuf[bp++] = '0'; bbuf[bp++] = '0';
-        } else {
-            u32 q = (pct * 205u) >> 11;
-            if (q > 0u) bbuf[bp++] = (char)('0' + q);
-            bbuf[bp++] = (char)('0' + (pct - q * 10u));
-        }
+        u32 q = (pct * 205u) >> 11;
+        if (pct >= 100u) { bbuf[bp++] = '1'; bbuf[bp++] = '0'; bbuf[bp++] = '0'; }
+        else { if (q) bbuf[bp++] = (char)('0' + q); bbuf[bp++] = (char)('0' + (pct - q * 10u)); }
         bbuf[bp++] = '%';
         if (chg) bbuf[bp++] = '+';
         bbuf[bp] = '\0';
-        draw_kv(api, 20, "Battery", bbuf);
-        draw_kv(api, 30, "USB-C", usb ? "Connected" : "Unplugged");
-        draw_kv(api, 40, "Recovery", st->has_recovery ? "Installed" : "None");
 
-        if (st->ui.softbar) {
-            st->ui.softbar(api, "E", "Back", "M", "Enter DFU");
-        }
+        draw_kv(api, 16, "Guard", fac_ok ? "BL+Vault" : "Vault");
+        draw_kv(api, 25, "Batt", bbuf);
+        draw_kv(api, 34, "USB-C", usb ? "On" : "Off");
+        draw_kv(api, 43, "Tools", st->has_recovery ? "OK" : "Off");
+
+        if (st->ui.softbar) st->ui.softbar(api, "E", "Back", "M", "DFU");
         return 1u;
     }
 
@@ -92,11 +95,14 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
             }
             return 1u;
         }
-        if (ev->kind == KRX_EV_KEY && ev->payload == 0u) {
-            if (ev->key == KEY_EXIT) return 0u;
-            if (ev->key == KEY_MENU || ev->key == KEY_5) {
-                open_confirm(api);
-                return 1u;
+        if (ev->kind == KRX_EV_KEY) {
+            if (ev->payload == 1u && ev->key == KEY_EXIT) return 0u;
+            if (ev->payload == 0u) {
+                if (ev->key == KEY_EXIT) return 1u;
+                if (ev->key == KEY_MENU || ev->key == KEY_5) {
+                    open_confirm(api);
+                    return 1u;
+                }
             }
         }
     }

@@ -93,11 +93,12 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
             let mut redraw = false;
             let diff = st.target_y - st.cur_y;
             if diff != 0 {
-                st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
+                st.cur_y += if diff > 0 { (diff + 3) >> 2 } else { (diff - 3) >> 2 };
                 redraw = true;
             }
             if st.slide_x != 0 {
-                st.slide_x /= 2;
+                let s = st.slide_x;
+                st.slide_x -= if s > 0 { (s + 3) >> 2 } else { (s - 3) >> 2 };
                 redraw = true;
             }
             if st.held_key != 0 {
@@ -136,6 +137,13 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
         KRX_EV_KEY => {
             if ev.payload == key::STATE_RELEASED {
                 st.held_key = 0;
+                if ev.key == key::EXIT {
+                    if st.view == VIEW_HOME && st.editing == 0 {
+                        // Root page: require hold-EXIT to close cleanly
+                        return 1;
+                    }
+                    return run_page(api, PAGE_CAT_OPS, st, CMD_OPS_BACK, 0);
+                }
                 return 0;
             }
             if ev.payload != key::STATE_PRESSED {
@@ -144,7 +152,7 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
             st.slide_x = 0;
             let k = ev.key;
             if k == key::EXIT {
-                return run_page(api, PAGE_CAT_OPS, st, CMD_OPS_BACK, 0);
+                return 1;
             }
             if k == key::MENU || k == key::KEY5 {
                 if (st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU) && st.editing == 0 {

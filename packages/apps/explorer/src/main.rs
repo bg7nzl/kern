@@ -191,7 +191,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         let mut redraw = false;
         let d = st.target_y - st.cur_y;
         if d != 0 {
-            st.cur_y += if d > 0 { (d + 1) >> 1 } else { (d - 1) >> 1 };
+            st.cur_y += if d > 0 { (d + 3) >> 2 } else { (d - 3) >> 2 };
             redraw = true;
         }
         if st.held_key != 0 && st.view == 0 {
@@ -242,6 +242,18 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
     if ev.kind == KRX_EV_KEY {
         if ev.payload == key::STATE_RELEASED {
             st.held_key = 0;
+            if ev.key == key::EXIT {
+                if st.view == 1 {
+                    st.view = 0;
+                    update_dir_title(api, st);
+                    return 1;
+                }
+                if go_up_dir(api, st) {
+                    return 1;
+                }
+                // Root folder: require hold-EXIT to close cleanly
+                return 1;
+            }
             return 0;
         }
         if ev.payload != key::STATE_PRESSED {
@@ -249,15 +261,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         }
         let k = ev.key;
         if k == key::EXIT {
-            if st.view == 1 {
-                st.view = 0;
-                update_dir_title(api, st);
-                return 1;
-            }
-            if go_up_dir(api, st) {
-                return 1;
-            }
-            return 0;
+            return 1;
         }
         let dir = nav_dir(k, api.prop_get(prop::NAV_LAYOUT) != 0);
         if st.view == 0 {

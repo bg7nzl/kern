@@ -117,7 +117,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             let mut redraw = false;
             let diff = st.target_y - st.cur_y;
             if diff != 0 {
-                st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
+                st.cur_y += if diff > 0 { (diff + 3) >> 2 } else { (diff - 3) >> 2 };
                 redraw = true;
             }
             if st.held_key != 0 {
@@ -160,6 +160,15 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         KRX_EV_KEY => {
             if ev.payload == key::STATE_RELEASED {
                 st.held_key = 0;
+                if ev.key == key::EXIT {
+                    if st.view == 1 {
+                        st.view = 0;
+                        set_title(api, nth_packed_slice(DIRS, st.dir_idx));
+                        return 1;
+                    }
+                    // Root picker: require hold-EXIT to close cleanly
+                    return 1;
+                }
                 return 0;
             }
             if ev.payload != key::STATE_PRESSED {
@@ -168,12 +177,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             let k = ev.key;
             if k == key::EXIT {
                 st.held_key = 0;
-                if st.view == 1 {
-                    st.view = 0;
-                    set_title(api, nth_packed_slice(DIRS, st.dir_idx));
-                    return 1;
-                }
-                return 0;
+                return 1;
             }
             if step_key(api, st, k) {
                 st.held_key = k.wrapping_add(1);

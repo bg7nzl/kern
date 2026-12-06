@@ -24,6 +24,11 @@ blocks = [
     "page_actions.rs",
 ]
 
+[[action]]
+id = 1
+scope = ["SHORTCUT", "DRAWER"]
+label = "Files"
+
 icon_8 = """
 .####...
 ########

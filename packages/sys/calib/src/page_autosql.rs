@@ -10,53 +10,60 @@ use shared::*;
 fn run_auto_sql(api: &KrxApiTable, st: &mut CalibState) {
     sort_u16(&mut st.cap_rssi);
 
+    // Interquartile stability gate: rejects active carriers, QRM bursts, or fading signals
     let p25 = st.cap_rssi[6];
     let p75 = st.cap_rssi[18];
-    let floor_r = st.cap_rssi[9]; // lower-median rejects upward EMI bursts
-    if p75.saturating_sub(p25) > 24 || floor_r > 150 {
-        api.show_toast(b"Carrier! Aborted", 1200);
+    let floor_r = st.cap_rssi[11];
+    if p75.saturating_sub(p25) > 20 || floor_r > 155 || st.carrier != 0 {
+        api.show_toast(b"Signal! Clear", 1200);
         return;
     }
-    let mut sn = 0u32;
-    let mut sg = 0u32;
+    let (mut sn, mut sg) = (0u32, 0u32);
     let mut k = 0usize;
     while k < 24 {
         sn += unsafe { *st.cap_noise.get_unchecked(k) } as u32;
         sg += unsafe { *st.cap_glitch.get_unchecked(k) } as u32;
         k += 1;
     }
-    let floor_n = clamp_i16(((sn * 11) >> 8) as i16, 12, 110) as u8;
-    let floor_g = clamp_i16(((sg * 11) >> 8) as i16, 4, 120) as u8;
+    let floor_n = clamp_i16(((sn * 11) >> 8) as i16 + 3, 14, 112) as u8;
+    let floor_g = clamp_i16(((sg * 11) >> 8) as i16 + 2, 6, 118) as u8;
 
     let is_uhf = st.band_idx != 0;
     let base: usize = if is_uhf { 0x000 } else { 0x060 };
     let def0: u8 = if is_uhf { 0x0A } else { 0x32 };
 
+    // Level 0 = monitor/open squelch
     set_byte(&mut st.raw, base, def0);
     set_byte(&mut st.raw, base + 16, def0.saturating_sub(5));
-    set_byte(&mut st.raw, base + 32, 90);
-    set_byte(&mut st.raw, base + 48, 100);
-    set_byte(&mut st.raw, base + 64, 100);
-    set_byte(&mut st.raw, base + 80, 90);
+    set_byte(&mut st.raw, base + 32, 95);
+    set_byte(&mut st.raw, base + 48, 105);
+    set_byte(&mut st.raw, base + 64, 105);
+    set_byte(&mut st.raw, base + 80, 95);
 
+    // Progressive S-curve RSSI offsets (+2 dB DX at SQL1 -> +24 dB local at SQL9)
+    // with adaptive hysteresis to prevent weak-signal flutter & tail crashes.
     let br = floor_r.min(200) as u8;
     let mut lvl = 1usize;
     while lvl <= 9 {
         let l = lvl as u8;
-        let or = br.saturating_add(4).saturating_add(l * 3).min(245);
+        let hyst = 3u8 + (l >> 2);
+        let or = br.saturating_add(2u8 + (l << 2)).min(245);
         set_byte(&mut st.raw, base + lvl, or);
-        set_byte(&mut st.raw, base + 16 + lvl, or.saturating_sub(3));
+        set_byte(&mut st.raw, base + 16 + lvl, or.saturating_sub(hyst));
+
         let on = floor_n.saturating_sub(l * 3).max(8);
         set_byte(&mut st.raw, base + 32 + lvl, on);
-        set_byte(&mut st.raw, base + 48 + lvl, on.saturating_add(4).min(125));
+        set_byte(&mut st.raw, base + 48 + lvl, on.saturating_add(hyst + 1).min(125));
+
         let og = floor_g.saturating_sub(l * 2).max(2);
         set_byte(&mut st.raw, base + 80 + lvl, og);
-        set_byte(&mut st.raw, base + 64 + lvl, og.saturating_add(3).min(125));
+        set_byte(&mut st.raw, base + 64 + lvl, og.saturating_add(hyst).min(125));
         lvl += 1;
     }
 
+    // Calibrate 4-bar S-meter thresholds (+4, +12, +24, +40 dB above measured floor)
     let rbase: usize = if is_uhf { 0x0C0 } else { 0x0C8 };
-    const OFFSETS: [u16; 4] = [6, 22, 46, 76];
+    const OFFSETS: [u16; 4] = [8, 24, 48, 80];
     let mut i = 0usize;
     while i < 4 {
         wr_u16(&mut st.raw, rbase + i * 2, floor_r.saturating_add(unsafe { *OFFSETS.get_unchecked(i) }));

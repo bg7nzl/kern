@@ -178,7 +178,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         let mut redraw = false;
         let d = st.target_y - st.cur_y;
         if d != 0 {
-            st.cur_y += if d > 0 { (d + 1) >> 1 } else { (d - 1) >> 1 };
+            st.cur_y += if d > 0 { (d + 3) >> 2 } else { (d - 3) >> 2 };
             redraw = true;
         }
         let dt = (ev.payload as u16).max(16);
@@ -229,12 +229,35 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         sync_scroll(api, st, true);
         return 1;
     }
-    if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_PRESSED {
+    if ev.kind == KRX_EV_KEY {
         let k = ev.key;
-        if st.view == VIEW_MANAGE {
+        if ev.payload == key::STATE_RELEASED {
             if k == key::EXIT {
-                return 0;
+                if st.view == VIEW_MANAGE {
+                    return 0;
+                }
+                if st.lockout_ms > 0 {
+                    return 1;
+                }
+                if st.len > 0 {
+                    st.len -= 1;
+                    return 1;
+                }
+                if st.pin_mode == PIN_MODE_UNLOCK {
+                    return u32::from(st.unlocked == 0);
+                }
+                enter_manage(api, st);
+                return 1;
             }
+            return 0;
+        }
+        if ev.payload != key::STATE_PRESSED {
+            return 0;
+        }
+        if k == key::EXIT {
+            return 1;
+        }
+        if st.view == VIEW_MANAGE {
             let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
             let dir: i8 = if k == key::UP {
                 if flip { 1 } else { -1 }
@@ -278,17 +301,6 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                         return submit_pin(api, st);
                     }
                 }
-                return 1;
-            }
-            if k == key::EXIT {
-                if st.len > 0 {
-                    st.len -= 1;
-                    return 1;
-                }
-                if st.pin_mode == PIN_MODE_UNLOCK {
-                    return u32::from(st.unlocked == 0);
-                }
-                enter_manage(api, st);
                 return 1;
             }
             if k == key::MENU || k == key::KEY5 {

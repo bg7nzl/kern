@@ -20,9 +20,15 @@ blocks = [
     "page_pin.rs",
 ]
 
-[[actions]]
+[[action]]
+scope = ["SYSTEM_PAGE"]
 hook = "settings.security"
 label = "Security"
+
+[[action]]
+id = 1
+scope = ["SHORTCUT", "DRAWER"]
+label = "Lock Radio"
 
 icon_8 = """
 ..####..

@@ -24,8 +24,9 @@
 #define DFU_BL_FLASH_BASE    0x08000000u
 #define DFU_BL_CODE_LIMIT    0x08002700u /* 9,984 B bootloader code ceiling */
 #define DFU_FACTORY_PAGE     0x08002700u /* 256 B factory provisioning page (NEVER WRITE) */
-#define DFU_APP_FLASH_BASE   0x08002800u /* 118 KB application flash base */
-#define DFU_APP_MAX_PAGES    472u        /* 472 x 256 B = 120,832 B (118 KB) */
+#define DFU_APP_FLASH_BASE   0x08002800u /* 117.5 KB application flash base */
+#define DFU_APP_MAX_PAGES    470u        /* 470 x 256 B = 120,320 B (protects 512 B SecVault) */
+#define DFU_SECVAULT_BASE    0x0801FE00u /* 512 B MCU Monotonic Security Vault (NEVER WRITE) */
 #define DFU_FLASH_END        0x08020000u
 
 /* ── Bootloader USB VID:PID & Target Identifiers ────────────────────────────── */
@@ -85,6 +86,7 @@
 #define KBHP_FLAG_LOW_BATTERY       (1u << 3)
 #define KBHP_FLAG_FACTORY_PAGE_OK   (1u << 4)
 #define KBHP_FLAG_STAGE_ASSETS_OK   (1u << 5)
+#define KBHP_FLAG_SECVAULT_GUARD    (1u << 6)
 
 /* Live status codes mirrored by hook / KBHP-aware bootloader */
 #define KBHP_STATUS_STANDBY         0u

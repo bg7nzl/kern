@@ -49,24 +49,47 @@ fn finish_afc_zero(api: &KrxApiTable, st: &mut CalibState) {
         api.show_toast(b"Tune carrier first!", 1200);
         return;
     }
-    // Average 12 signed AFC readings and step xtal_freq_low toward 0
-    let mut sum = 0i32;
-    let mut i = 0usize;
+    // Insertion-sort 12 signed AFC readings and reject top 2 + bottom 2 outliers
+    let mut i = 1usize;
     while i < 12 {
-        sum += unsafe { *st.cap_afc.get_unchecked(i) } as i32;
+        let key = unsafe { *st.cap_afc.get_unchecked(i) };
+        let mut j = i;
+        while j > 0 && unsafe { *st.cap_afc.get_unchecked(j - 1) } > key {
+            unsafe { *st.cap_afc.get_unchecked_mut(j) = *st.cap_afc.get_unchecked(j - 1) };
+            j -= 1;
+        }
+        unsafe { *st.cap_afc.get_unchecked_mut(j) = key };
         i += 1;
     }
-    let avg = sum / 12;
+    // Stability check across middle 8 samples (indices 2..10)
+    let lo = st.cap_afc[2] as i32;
+    let hi = st.cap_afc[9] as i32;
+    if hi - lo > 64 {
+        api.show_toast(b"Unstable carrier!", 1200);
+        return;
+    }
+    let mut sum = 0i32;
+    let mut k = 2usize;
+    while k < 10 {
+        sum += unsafe { *st.cap_afc.get_unchecked(k) } as i32;
+        k += 1;
+    }
+    let avg = sum >> 3;
     let cur = rd_u16(&st.raw, 0x188) as i16 as i32;
-    // Scale AFC residual gently (converges cleanly in 1-2 runs without overshoot)
-    let step = clamp_i32(-(avg >> 3), -40, 40);
+    // Damped proportional step converges accurately without overshoot
+    let step = clamp_i32(-(avg >> 2), -45, 45);
     let next = clamp_i32(cur + step, -200, 200) as i16;
     wr_u16(&mut st.raw, 0x188, next as u16);
     apply_xtal_live(api, next);
     st.dirty_fac = 1;
     st.dirty_ext = 1;
     st.ext.self_cal_flags |= SC_AFC_XTAL;
-    api.show_toast(b"AFC Zero Applied", 1000);
+    if avg.abs() <= 6 {
+        log_temp_lut(api, st);
+        api.show_toast(b"XTAL Locked & LUT!", 1100);
+    } else {
+        api.show_toast(b"AFC Trim Applied", 1000);
+    }
 }
 
 fn render(api: &KrxApiTable, st: &mut CalibState) {

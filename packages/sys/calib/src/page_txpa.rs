@@ -56,11 +56,16 @@ fn render(api: &KrxApiTable, st: &mut CalibState) {
             api.fill_rect(bx + 7, 44 - (bh as i16), 18, bh, COLOR_FILL);
         }
 
-        // Bottom point label (inverted underline if selected)
+        // Bottom point label: full inverted pill when selected, outlined pill while editing value
         let lbl = nth_packed_slice(PT_NAMES, i);
-        api.draw_text(cx, 52, lbl, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
-        if is_sel {
-            api.draw_line(bx + 4, 53, bx + 28, 53, COLOR_FILL);
+        if is_sel && st.editing == 0 {
+            api.fill_rect(bx + 2, 46, 28, 8, COLOR_FILL);
+            api.draw_text(cx, 52, lbl, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_CENTER);
+        } else {
+            if is_sel {
+                api.draw_rect(bx + 2, 46, 28, 8, COLOR_FILL);
+            }
+            api.draw_text(cx, 52, lbl, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
         }
         i += 1;
     }

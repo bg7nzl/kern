@@ -32,6 +32,11 @@ scope = ["SYSTEM_PAGE"]
 hook = "settings.storage"
 label = "Storage"
 
+[[action]]
+id = 1
+scope = ["SHORTCUT"]
+label = "Storage"
+
 icon_8 = """
 ..####..
 .#....#.

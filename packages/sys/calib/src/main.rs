@@ -251,7 +251,7 @@ fn on_event(api: &KrxApiTable, st: &mut CalibState, ev: &KrxEvent) -> u32 {
         let mut redraw = false;
         let diff = st.target_y - st.cur_y;
         if diff != 0 {
-            st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
+            st.cur_y += if diff > 0 { (diff + 3) >> 2 } else { (diff - 3) >> 2 };
             redraw = true;
         }
         let dt = (ev.payload as u16).max(16);
@@ -277,25 +277,34 @@ fn on_event(api: &KrxApiTable, st: &mut CalibState, ev: &KrxEvent) -> u32 {
         handle_nav(api, st, if (ev.payload as i32) < 0 { -1 } else { 1 });
         return 1;
     }
-    if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_PRESSED {
+    if ev.kind == KRX_EV_KEY {
+        if ev.payload == key::STATE_RELEASED {
+            if ev.key == key::EXIT {
+                if st.cap_mode != 0 {
+                    st.cap_mode = 0;
+                    return 1;
+                }
+                if st.editing != 0 {
+                    st.editing = 0;
+                    return 1;
+                }
+                if st.view != VIEW_HOME {
+                    st.view = VIEW_HOME;
+                    update_title(api, VIEW_HOME);
+                    return 1;
+                }
+                return 0;
+            }
+            return 0;
+        }
+        if ev.payload != key::STATE_PRESSED {
+            return 0;
+        }
         let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
         let is_adj = st.editing != 0 || st.view == VIEW_XTAL;
         let k = ev.key;
         if k == key::EXIT {
-            if st.cap_mode != 0 {
-                st.cap_mode = 0;
-                return 1;
-            }
-            if st.editing != 0 {
-                st.editing = 0;
-                return 1;
-            }
-            if st.view != VIEW_HOME {
-                st.view = VIEW_HOME;
-                update_title(api, VIEW_HOME);
-                return 1;
-            }
-            return 0;
+            return 1;
         }
         if k == key::UP {
             handle_nav(api, st, if is_adj ^ flip { 1 } else { -1 });

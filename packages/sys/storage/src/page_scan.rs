@@ -64,78 +64,84 @@ fn scan_dir_into(
     }
 }
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut StorageState) };
-    st.jedec = api.prop_get32(prop::FLASH_JEDEC);
 
-    // 1. Query KernFS global stats (16 B)
-    let mut raw_u = MaybeUninit::<[u8; 16]>::uninit();
-    let raw = unsafe { &mut *raw_u.assume_init_mut() };
-    let req = KrxFsReq {
-        path: core::ptr::null(),
-        buf: raw.as_mut_ptr(),
-        offset: 0,
-        len: 16,
-        path_len: 0,
-        extra: 0,
-    };
-    if api.call_op(Op::FsRead, 5, &raw const req as usize, 0) >= 16 {
-        let u16_at = |o: usize| (byte_at(raw, o) as u16) | ((byte_at(raw, o + 1) as u16) << 8);
-        st.ok = 1;
-        st.total_sec = u16_at(0);
-        st.used_sec = u16_at(2);
-        st.free_sec = u16_at(4);
-        st.recl_sec = u16_at(6);
-        st.active_files = u16_at(8);
-        st.wear = (byte_at(raw, 12) as u32)
-            | ((byte_at(raw, 13) as u32) << 8)
-            | ((byte_at(raw, 14) as u32) << 16)
-            | ((byte_at(raw, 15) as u32) << 24);
-    } else {
-        st.ok = 0;
+    if cmd == 0 {
+        st.jedec = api.prop_get32(prop::FLASH_JEDEC);
+
+        // 1. Query KernFS global stats (16 B) — instantaneous
+        let mut raw_u = MaybeUninit::<[u8; 16]>::uninit();
+        let raw = unsafe { &mut *raw_u.assume_init_mut() };
+        let req = KrxFsReq {
+            path: core::ptr::null(),
+            buf: raw.as_mut_ptr(),
+            offset: 0,
+            len: 16,
+            path_len: 0,
+            extra: 0,
+        };
+        if api.call_op(Op::FsRead, 5, &raw const req as usize, 0) >= 16 {
+            let u16_at = |o: usize| (byte_at(raw, o) as u16) | ((byte_at(raw, o + 1) as u16) << 8);
+            st.ok = 1;
+            st.total_sec = u16_at(0);
+            st.used_sec = u16_at(2);
+            st.free_sec = u16_at(4);
+            st.recl_sec = u16_at(6);
+            st.active_files = u16_at(8);
+            st.wear = (byte_at(raw, 12) as u32)
+                | ((byte_at(raw, 13) as u32) << 8)
+                | ((byte_at(raw, 14) as u32) << 16)
+                | ((byte_at(raw, 15) as u32) << 24);
+        } else {
+            st.ok = 0;
+            return 0;
+        }
+
+        // Reset buckets & top-file leaderboard before incremental directory ticks
+        let mut i = 0usize;
+        while i < BUCKET_COUNT {
+            unsafe {
+                *st.dir_bytes.get_unchecked_mut(i) = 0;
+                *st.dir_files.get_unchecked_mut(i) = 0;
+            }
+            i += 1;
+        }
+        st.total_file_bytes = 0;
+        st.scanned_files = 0;
+        st.top_sizes = [0; 3];
+        fill_bytes(
+            unsafe { core::slice::from_raw_parts_mut(st.top_names.as_mut_ptr() as *mut u8, 48) },
+            0,
+        );
+        return 1;
+    }
+
+    // Incremental scan: cmd = 1..=9 scans ONE directory per tick so ToneSequencer never stalls
+    if st.ok == 0 || cmd > 9 {
         return 0;
     }
+    const PATHS: &[u8] = b"/apps\0/user\0/user/media\0/pref\0/pref/app\0/sys\0/sys/log\0/log\0/ext\0";
+    const BUCKETS: [u8; 9] = [0, 1, 1, 2, 2, 3, 3, 4, 4];
 
-    // 2. Scan all partitions + known subdirs using a single 32-byte KrxDirEntry
-    let mut i = 0usize;
-    while i < BUCKET_COUNT {
-        unsafe {
-            *st.dir_bytes.get_unchecked_mut(i) = 0;
-            *st.dir_files.get_unchecked_mut(i) = 0;
-        }
-        i += 1;
-    }
-    st.total_file_bytes = 0;
-    st.scanned_files = 0;
-    st.top_sizes = [0; 3];
-    fill_bytes(unsafe { core::slice::from_raw_parts_mut(st.top_names.as_mut_ptr() as *mut u8, 48) }, 0);
-
-    // 8 scanned paths mapped into 5 buckets:
-    // 0:Apps, 1:User, 2:Prefs(/pref + /pref/app), 3:System(/sys + /sys/log), 4:Other(/log + /ext)
-    const PATHS: &[u8] = b"/apps\0/user\0/pref\0/pref/app\0/sys\0/sys/log\0/log\0/ext\0";
-    const BUCKETS: [u8; 8] = [0, 1, 2, 2, 3, 3, 4, 4];
-
+    let p = (cmd - 1) as u8;
+    let dir = nth_packed_slice(PATHS, p);
+    let b = unsafe { *BUCKETS.get_unchecked(p as usize) } as usize;
     let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
     let ent = unsafe { ent_u.assume_init_mut() };
-    let mut p = 0u8;
-    while p < 8 {
-        let dir = nth_packed_slice(PATHS, p);
-        let b = unsafe { *BUCKETS.get_unchecked(p as usize) } as usize;
-        let mut bytes = 0u32;
-        let mut files = 0u16;
-        scan_dir_into(api, st, dir, ent, &mut bytes, &mut files);
-        unsafe {
-            *st.dir_bytes.get_unchecked_mut(b) = (*st.dir_bytes.get_unchecked(b)).saturating_add(bytes);
-            *st.dir_files.get_unchecked_mut(b) = (*st.dir_files.get_unchecked(b)).saturating_add(files);
-        }
-        st.total_file_bytes = st.total_file_bytes.saturating_add(bytes);
-        st.scanned_files = st.scanned_files.saturating_add(files);
-        p += 1;
+    let mut bytes = 0u32;
+    let mut files = 0u16;
+    scan_dir_into(api, st, dir, ent, &mut bytes, &mut files);
+    unsafe {
+        *st.dir_bytes.get_unchecked_mut(b) = (*st.dir_bytes.get_unchecked(b)).saturating_add(bytes);
+        *st.dir_files.get_unchecked_mut(b) = (*st.dir_files.get_unchecked(b)).saturating_add(files);
     }
-    0
+    st.total_file_bytes = st.total_file_bytes.saturating_add(bytes);
+    st.scanned_files = st.scanned_files.saturating_add(files);
+    1
 }
 
 krx_entry!(page_entry);

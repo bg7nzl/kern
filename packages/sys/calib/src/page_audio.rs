@@ -23,21 +23,32 @@ const BOUNDS: [[i16; 2]; 15] = [
 const STEPS: [u8; 15] = [1, 1, 1, 1, 1, 1, 1, 4, 4, 20, 20, 2, 2, 1, 1];
 
 fn run_auto_vox(api: &KrxApiTable, st: &mut CalibState) {
-    // Trimmed mean over 16 mic samples (drops peak spike cleanly)
-    let mut sum = 0u32;
-    let mut peak = 0u32;
-    let mut i = 0usize;
+    // Sort 16 ambient mic samples (stored in cap_rssi[0..16])
+    let mut i = 1usize;
     while i < 16 {
-        let v = unsafe { *st.cap_rssi.get_unchecked(i) } as u32;
-        sum += v;
-        if v > peak { peak = v; }
+        let key = unsafe { *st.cap_rssi.get_unchecked(i) };
+        let mut j = i;
+        while j > 0 && unsafe { *st.cap_rssi.get_unchecked(j - 1) } > key {
+            unsafe { *st.cap_rssi.get_unchecked_mut(j) = *st.cap_rssi.get_unchecked(j - 1) };
+            j -= 1;
+        }
+        unsafe { *st.cap_rssi.get_unchecked_mut(j) = key };
         i += 1;
     }
-    let floor = (((sum - peak) >> 4) as u16).max(16);
+    let p87 = st.cap_rssi[14];
+    if p87 > 600 {
+        api.show_toast(b"Too noisy! Quiet", 1200);
+        return;
+    }
+    // Anchor VOX floor to upper ambient percentile (p87) so background hum never trips TX
+    let floor = p87.max(18);
+    // Progressive quadratic sensitivity curve (level 1 = tightest, level 10 = most sensitive)
+    const VOX_STEP: [u16; 10] = [560, 440, 340, 260, 195, 145, 105, 72, 46, 26];
     let mut lvl = 0usize;
     while lvl < 10 {
-        let open = floor.saturating_add(((10 - lvl) as u16) * 42).min(1800);
-        let close = open.saturating_sub(24).max(floor.saturating_add(6));
+        let open = floor.saturating_add(unsafe { *VOX_STEP.get_unchecked(lvl) }).min(1800);
+        let hyst = 18u16.saturating_add(open >> 4);
+        let close = open.saturating_sub(hyst).max(floor.saturating_add(8));
         wr_u16(&mut st.raw, 0x150 + lvl * 2, open);
         wr_u16(&mut st.raw, 0x168 + lvl * 2, close);
         lvl += 1;
