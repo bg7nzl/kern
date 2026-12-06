@@ -83,33 +83,52 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             );
             1 // signal rescan
         }
+        CMD_ACT_CLEAN => {
+            let n = clean_log_dir(api);
+            if n > 0 {
+                let p = copy_bytes(&mut st.fmt_buf, 0, b"Cleaned ");
+                let p = push_u16_dec(&mut st.fmt_buf, p, n, 1);
+                let p = copy_bytes(&mut st.fmt_buf, p, b" cache files");
+                api.show_toast(subslice(&st.fmt_buf, 0, p), 1400);
+            } else {
+                api.show_toast(b"Caches already clean", 1200);
+            }
+            1 // signal rescan
+        }
         c if c >= CMD_ACT_PICK_BASE => match c - CMD_ACT_PICK_BASE {
             0 => {
                 // Browse Files: launch explorer.krx if present, else hexview.krx
                 if !api.launch_pkg(b"/apps/explorer.krx") && !api.launch_pkg(b"/apps/hexview.krx") {
-                    api.show_toast(b"No file browser", 1200);
+                    api.show_toast(b"No file browser installed", 1200);
                 }
                 0
             }
             1 => {
-                let n = clean_log_dir(api);
-                if n > 0 {
-                    let p = copy_bytes(&mut st.fmt_buf, 0, b"Cleaned ");
-                    let p = push_u16_dec(&mut st.fmt_buf, p, n, 1);
-                    let p = copy_bytes(&mut st.fmt_buf, p, b" files");
-                    api.show_toast(subslice(&st.fmt_buf, 0, p), 1400);
-                } else {
-                    api.show_toast(b"Caches clean", 1200);
-                }
-                1 // signal rescan
+                let tlen = copy_bytes(&mut st.sheet_buf, 0, b"Clean Caches?");
+                let mend = copy_bytes(
+                    &mut st.sheet_buf,
+                    20,
+                    b"Clears logs and swap cache.\nApps & settings stay safe.",
+                );
+                let ok_end = copy_bytes(&mut st.sheet_buf, 92, b"Clean");
+                let c_end = copy_bytes(&mut st.sheet_buf, 104, b"Cancel");
+                api.show_confirm(
+                    MODAL_CLEAN,
+                    subslice(&st.sheet_buf, 0, tlen),
+                    subslice(&st.sheet_buf, 20, mend),
+                    subslice(&st.sheet_buf, 92, ok_end),
+                    subslice(&st.sheet_buf, 104, c_end),
+                    0,
+                );
+                0
             }
             2 => {
                 let _ = api.flush();
-                api.show_toast(b"Configs Flushed", 1200);
+                api.show_toast(b"Settings saved to flash", 1200);
                 1 // signal rescan
             }
             3 => {
-                api.show_toast(b"Usage Updated", 1000);
+                api.show_toast(b"Storage usage updated", 1000);
                 1 // signal rescan
             }
             4 => {
@@ -117,7 +136,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 let mend = copy_bytes(
                     &mut st.sheet_buf,
                     24,
-                    b"Erases apps, logs & user files.\nRadio calibration is kept safe.",
+                    b"Erases apps, logs & user files.\nRadio calibration stays safe.",
                 );
                 let ok_end = copy_bytes(&mut st.sheet_buf, 96, b"Hold");
                 let c_end = copy_bytes(&mut st.sheet_buf, 108, b"Cancel");

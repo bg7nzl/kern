@@ -101,8 +101,8 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let health = 100u8.saturating_sub(wear_pct);
     sec_hdr(api, yhl, b"FLASH HEALTH");
     if yhl >= 8 && yhl <= 52 {
-        let gi = if health >= 80 { 2 } else if health >= 40 { 1 } else { 0 };
-        let mut p = copy_bytes(&mut st.fmt_buf, 0, nth_packed_slice(b"Worn \0Fair \0Good \0", gi));
+        let gi = if health >= 90 { 3 } else if health >= 70 { 2 } else if health >= 40 { 1 } else { 0 };
+        let mut p = copy_bytes(&mut st.fmt_buf, 0, nth_packed_slice(b"Worn \0Fair \0Good \0Great \0", gi));
         p = push_u16_dec(&mut st.fmt_buf, p, health as u16, 1);
         set_byte(&mut st.fmt_buf, p, b'%');
         api.draw_text(120, yhl, subslice(&st.fmt_buf, 0, p + 1), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
@@ -110,20 +110,20 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     let yw1 = 177 - sy;
     if vis(yw1) {
-        draw_num_sfx(api, st, 4, yw1, avg_cyc.min(65535) as u16, b" cyc/sec", ALIGN_LEFT);
+        draw_num_sfx(api, st, 4, yw1, avg_cyc.min(65535) as u16, b" avg cycles", ALIGN_LEFT);
         draw_num_sfx(api, st, 120, yw1, st.wear.min(65535) as u16, b" erases", ALIGN_RIGHT);
     }
     let yw2 = 186 - sy;
     if vis(yw2) {
-        api.draw_text(4, yw2, b"PY25Q16 rated 100k P/E", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(4, yw2, b"2 MB SPI flash (100k life)", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
     let yw3 = 195 - sy;
     if vis(yw3) {
-        api.draw_text(4, yw3, b"Dithered space auto-frees", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(4, yw3, b"KernFS spreads writes evenly", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
     let yw4 = 204 - sy;
     if vis(yw4) {
-        api.draw_text(4, yw4, b"during KernFS wear-level.", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(4, yw4, b"and auto-reclaims old blocks.", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
     0
 }

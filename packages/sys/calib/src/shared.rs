@@ -28,10 +28,12 @@ pub const VIEW_BATTERY: u8 = 6;
 pub const VIEW_AUDIT: u8 = 7;
 
 pub const HOME_ITEMS: u8 = 7;
-pub const HERO_H: i16 = 31;
-pub const ROW_START_Y: i16 = 10 + HERO_H; // 41
+pub const HERO_H: i16 = 25;
+pub const ROW_START_Y: i16 = 10 + HERO_H; // 35
 pub const ROW_STEP_Y: i16 = 13;
 pub const MAX_HOME_SCROLL: i16 = ROW_START_Y + (HOME_ITEMS as i16) * ROW_STEP_Y - 62;
+
+pub const MODAL_CALIB_ACT: u8 = 60;
 
 pub const SAFE_PA_MAX: u8 = 175;
 pub const EXT_IDENT: [u8; 4] = *b"CEXT";
@@ -146,6 +148,7 @@ pub struct CalibState {
     pub cap_glitch: [u8; 24],
     pub cap_afc: [i16; 12],
     pub fmt_buf: [u8; 32],
+    pub sheet_buf: [u8; 128],
 }
 
 #[inline(always)]

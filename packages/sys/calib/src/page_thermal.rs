@@ -60,15 +60,15 @@ fn self_cal_room_temp(api: &KrxApiTable, st: &mut CalibState) {
 fn render_thermal(api: &KrxApiTable, st: &mut CalibState) {
     let tdie = st.temp_dc + st.ext.temp_offset_dc;
     let tamb = tdie - st.ext.theta_cpu_dc;
-    let mut h = copy_bytes(&mut st.fmt_buf, 0, b"Td:");
+    let mut h = copy_bytes(&mut st.fmt_buf, 0, b"Die:");
     h = push_signed_fixed1(&mut st.fmt_buf, h, tdie, false);
-    h = copy_bytes(&mut st.fmt_buf, h, b" Ta:");
+    h = copy_bytes(&mut st.fmt_buf, h, b" Amb:");
     h = push_signed_fixed1(&mut st.fmt_buf, h, tamb, false);
     api.draw_text(4, 15, subslice(&st.fmt_buf, 0, h), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     api.draw_text(
         124,
         15,
-        if st.temp_stable != 0 { b"SETTLED" } else { b"DRIFT" },
+        if st.temp_stable != 0 { b"Stable" } else { b"Warming" },
         FONT_TOMTHUMB,
         COLOR_FILL,
         ALIGN_RIGHT,

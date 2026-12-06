@@ -14,9 +14,11 @@ pub const PAGE_ACTIONS: u8 = 3;
 
 pub const MODAL_ACTIONS: u8 = 50;
 pub const MODAL_FORMAT: u8 = 51;
+pub const MODAL_CLEAN: u8 = 52;
 
 pub const CMD_ACT_OPEN: u8 = 0;
 pub const CMD_ACT_FORMAT: u8 = 1;
+pub const CMD_ACT_CLEAN: u8 = 2;
 pub const CMD_ACT_PICK_BASE: u8 = 10;
 
 pub const BUCKET_COUNT: usize = 5; // 0=Apps, 1=User, 2=Prefs, 3=System, 4=Other

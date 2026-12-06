@@ -10,7 +10,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const BAT_LABELS: &[u8] = b"W0 (0%)\0W1 (20%)\0W2 (40%)\0W3 (7.6V)\0W4 (80%)\0W5 (100%)\0Ref Volt\0";
+const BAT_LABELS: &[u8] = b"0% Empty\020% Low\040% Mid\07.6V Ref\080% High\0100% Full\0Meter Ref\0";
 
 fn adjust_batt(st: &mut CalibState) {
     let idx = st.sub_sel.min(6);

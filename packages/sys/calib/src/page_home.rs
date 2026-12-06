@@ -29,52 +29,43 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut CalibState) };
     let sy = st.cur_y;
 
-    // ── Scrollable Hero Health & Telemetry Card (y = 10..39) ────────────────
+    // ── Borderless Editorial Header + Contextual Tool Subtitle (y = 10..34) ─
     let hy = 10 - sy;
     if hy + HERO_H > 9 {
-        api.draw_rect(4, hy, 117, 27, COLOR_FILL);
-
-        // Top line: Integrity / Dirty badge on left, Self-Cal progress on right
-        let status_txt: &[u8] = if st.loaded == 0 {
-            b"NO FACTORY"
-        } else if st.dirty_fac != 0 || st.dirty_ext != 0 {
-            b"MODIFIED*"
+        let status_txt: &[u8] = if st.dirty_fac != 0 || st.dirty_ext != 0 {
+            b"Unsaved Changes*"
         } else if st.audit_mask != 0 {
-            b"NEEDS FIX"
+            b"Needs Repair"
+        } else if st.loaded == 0 {
+            b"Using Defaults"
         } else {
-            b"CALIB OK"
+            b"Calibrated OK"
         };
-        api.draw_text(8, hy + 10, status_txt, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(4, hy + 7, status_txt, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
         let done = popcount6(st.ext.self_cal_flags);
         let mut p = push_u16_dec(&mut st.fmt_buf, 0, done, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b"/6 CAL");
-        api.draw_text(117, hy + 10, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        p = copy_bytes(&mut st.fmt_buf, p, b"/6");
+        api.draw_text(120, hy + 7, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-        api.draw_line(7, hy + 14, 117, hy + 14, COLOR_FILL);
-
-        // Bottom telemetry strip: XTAL + T_die + estimated T_amb
-        let xtal = rd_u16(&st.raw, 0x188) as i16;
-        let mut b = copy_bytes(&mut st.fmt_buf, 0, b"XT ");
-        b = push_signed_i16(&mut st.fmt_buf, b, xtal);
-        api.draw_text(8, hy + 23, subslice(&st.fmt_buf, 0, b), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-
-        let tamb = st.temp_dc + st.ext.temp_offset_dc - st.ext.theta_cpu_dc;
-        let mut t = copy_bytes(&mut st.fmt_buf, 0, b"Ta ");
-        t = push_signed_fixed1(&mut st.fmt_buf, t, tamb, false);
-        set_byte(&mut st.fmt_buf, t, b'C');
-        api.draw_text(117, hy + 23, subslice(&st.fmt_buf, 0, t + 1), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        // Human-readable subtitle explaining the currently highlighted tool
+        let sub = nth_packed_slice(
+            b"Tune noise floor & S-meter\0Zero crystal drift via AFC\0Adjust band TX power bias\0Mic gain, VOX & FM dev\0Die sensor & contrast trim\0Fit 6-pt battery ADC curve\0Sign, repair & restore data\0",
+            st.home_sel.min(HOME_ITEMS - 1),
+        );
+        api.draw_text(4, hy + 17, sub, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_line(4, hy + 21, 120, hy + 21, COLOR_FILL);
     }
 
     // ── 7 Workbench Module Rows ─────────────────────────────────────────────
     const TITLES: &[u8] = b"\
-Auto-SQL & RSSI\0\
-XTAL & AFC Zero\0\
-TX PA Power\0\
-Audio & Mod\0\
+Squelch & RSSI\0\
+Frequency Trim\0\
+TX Power (PA)\0\
+Audio & Mic\0\
 Thermal & VREF\0\
 Battery Curve\0\
-Audit & Commit\0";
+Save & Backup\0";
     const ICONS: [u8; 7] = [
         icon::SPECTRUM,
         icon::APP_RADIO,
@@ -99,10 +90,18 @@ Audit & Commit\0";
                 set_byte(&mut st.fmt_buf, n, b'C');
                 subslice(&st.fmt_buf, 0, n + 1)
             } else if idx == 5 {
-                let n = push_u16_dec(&mut st.fmt_buf, 0, rd_u16(&st.raw, 0x146), 1);
-                subslice(&st.fmt_buf, 0, n)
-            } else if idx == 6 && (st.dirty_fac != 0 || st.dirty_ext != 0) {
-                b"Save*"
+                let vc = udiv32(api, st.batt_mv as u32, 10) as u16;
+                let n = push_fixed2(&mut st.fmt_buf, 0, vc);
+                set_byte(&mut st.fmt_buf, n, b'V');
+                subslice(&st.fmt_buf, 0, n + 1)
+            } else if idx == 6 {
+                if st.dirty_fac != 0 || st.dirty_ext != 0 {
+                    b"Save*"
+                } else if st.audit_mask != 0 {
+                    b"Fix"
+                } else {
+                    b"OK"
+                }
             } else {
                 b""
             };

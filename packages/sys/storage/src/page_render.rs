@@ -49,8 +49,8 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         0
     };
 
-    // ── Section 1: Capacity Overview & Stacked Bayer-Dithered Bar ───────────
-    let y0 = 17 - sy;
+    // ── Section 1: Borderless Capacity Hero & Stacked Capacity Bar ──────────
+    let y0 = 16 - sy;
     if vis(y0) {
         let mut p = push_u16_dec(&mut st.fmt_buf, 0, used_kb as u16, 1);
         p = copy_bytes(&mut st.fmt_buf, p, b" / ");
@@ -63,48 +63,47 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         api.draw_text(120, y0, subslice(&st.fmt_buf, 0, pp), FONT_MUMATRIX, COLOR_FILL, ALIGN_RIGHT);
     }
 
-    // Stacked capacity bar (116x8): solid=Used, 50% Bayer dither=Reclaimable, hollow=Free
+    // Sleek borderless 6 px bar: 25% dither track, solid=Used, 50% dither=Cache
     let ybar = 20 - sy;
     if ybar >= 8 && ybar <= 48 {
-        api.draw_rect(4, ybar, 116, 8, COLOR_FILL);
+        dither_rect(api, 4, ybar, 116, 6, 4);
         if total_kb > 0 {
-            let mut u_px = udiv32(api, used_kb * 114, total_kb).min(114) as i16;
+            let mut u_px = udiv32(api, used_kb * 116, total_kb).min(116) as i16;
             if used_kb > 0 && u_px < 2 {
                 u_px = 2;
             }
-            let rem_px = 114 - u_px;
-            let mut r_px = udiv32(api, recl_kb * 114, total_kb).min(rem_px as u32) as i16;
+            let rem_px = 116 - u_px;
+            let mut r_px = udiv32(api, recl_kb * 116, total_kb).min(rem_px as u32) as i16;
             if recl_kb > 0 && r_px < 2 && rem_px >= 2 {
                 r_px = 2;
             }
             if u_px > 0 {
-                api.fill_rect(5, ybar + 1, u_px as u8, 6, COLOR_FILL);
+                api.fill_rect(4, ybar, u_px as u8, 6, COLOR_FILL);
             }
             if r_px > 0 {
-                dither_rect(api, 5 + u_px, ybar + 1, r_px, 6, 8);
+                dither_rect(api, 4 + u_px, ybar, r_px, 6, 10);
             }
         }
     }
 
-    // Compact legend with solid / dither / hollow swatches
-    let yleg = 35 - sy;
+    // Clean, human-readable legend with solid / dither / free labels
+    let yleg = 34 - sy;
     if vis(yleg) {
         api.fill_rect(4, yleg - 4, 4, 4, COLOR_FILL);
         api.draw_text(10, yleg, b"Used", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
-        dither_rect(api, 34, yleg - 4, 4, 4, 8);
+        dither_rect(api, 34, yleg - 4, 4, 4, 10);
         api.draw_rect(34, yleg - 4, 4, 4, COLOR_FILL);
-        draw_num_sfx(api, st, 40, yleg, recl_kb as u16, b"K", ALIGN_LEFT);
+        draw_num_sfx(api, st, 40, yleg, recl_kb as u16, b"K cache", ALIGN_LEFT);
 
-        api.draw_rect(68, yleg - 4, 4, 4, COLOR_FILL);
-        draw_num_sfx(api, st, 74, yleg, free_kb as u16, b"K free", ALIGN_LEFT);
+        draw_num_sfx(api, st, 120, yleg, free_kb as u16, b"K free", ALIGN_RIGHT);
     }
 
     // Clear status bar band + fixed bottom action bar + proportional scrollbar
     api.fill_rect(0, 0, 128, 8, COLOR_CLEAR);
     api.fill_rect(0, 55, 128, 9, COLOR_CLEAR);
     badge(api, 2, 56, b"*", b"Rescan");
-    draw_key_badge_right(api, 126, 56, b"M", b"Actions");
+    draw_key_badge_right(api, 126, 56, b"M", b"Manage");
     api.draw_scrollbar(124, 9, 44, st.cur_y.max(0) as u16, CONTENT_H as u16, VIEW_H as u16);
     0
 }

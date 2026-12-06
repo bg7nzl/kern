@@ -93,6 +93,11 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
                 let _ = call_paged(api, PAGE_SCAN, st, 0);
                 return 1;
             }
+            if ev.key == MODAL_CLEAN && ev.flags == MODAL_RESULT_CONFIRMED {
+                let _ = call_paged(api, PAGE_ACTIONS, st, CMD_ACT_CLEAN);
+                let _ = call_paged(api, PAGE_SCAN, st, 0);
+                return 1;
+            }
             0
         }
         _ => 0,

@@ -32,7 +32,7 @@ fn render(api: &KrxApiTable, st: &mut CalibState) {
     api.draw_text(4, 16, subslice(&st.fmt_buf, 0, h), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
     let mut pr = copy_bytes(&mut st.fmt_buf, 0, nth_packed_slice(PWR_NAMES, pwr));
-    pr = copy_bytes(&mut st.fmt_buf, pr, b" <=175");
+    pr = copy_bytes(&mut st.fmt_buf, pr, b" Max 175");
     api.draw_text(124, 16, subslice(&st.fmt_buf, 0, pr), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
     // Graphical 3-point vertical bar chart (Lo / Mid / Hi freq across band)

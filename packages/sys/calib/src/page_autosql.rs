@@ -107,13 +107,13 @@ fn render(api: &KrxApiTable, st: &mut CalibState) {
         let open_n = byte_at(&st.raw, base + 32 + lvl) as u16;
         let open_g = byte_at(&st.raw, base + 80 + lvl) as u16;
         draw_meter_row(api, &mut st.fmt_buf, 26, b"RSSI", st.rssi_raw, 260, open_r, close_r);
-        draw_meter_row(api, &mut st.fmt_buf, 35, b"NOIS", st.noise as u16, 127, st.noise as u16, open_n);
-        draw_meter_row(api, &mut st.fmt_buf, 44, b"GLIT", st.glitch as u16, 127, st.glitch as u16, open_g);
-        api.draw_text(4, 52, b"4/6:Adj RSSI  U/D:Lvl", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        draw_meter_row(api, &mut st.fmt_buf, 35, b"Noise", st.noise as u16, 127, st.noise as u16, open_n);
+        draw_meter_row(api, &mut st.fmt_buf, 44, b"Glit", st.glitch as u16, 127, st.glitch as u16, open_g);
+        api.draw_text(4, 52, b"4/6:Trim  U/D:Level", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
 
     draw_key_badge(api, 2, 56, b"*", if is_uhf { b"VHF" } else { b"UHF" });
-    draw_key_badge_right(api, 126, 56, b"M", b"AutoSQL");
+    draw_key_badge_right(api, 126, 56, b"M", b"Auto");
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {

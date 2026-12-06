@@ -11,8 +11,9 @@
 mod shared;
 
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KrxApiTable, KrxEvent, Op, key, krx_entry, nth_packed_slice, prop,
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED, Op, key, krx_entry,
+    nth_packed_slice, prop,
 };
 use shared::*;
 
@@ -21,7 +22,7 @@ static mut STATE: core::mem::MaybeUninit<CalibState> = core::mem::MaybeUninit::u
 #[inline(never)]
 fn update_title(api: &KrxApiTable, view: u8) {
     let t = nth_packed_slice(
-        b"Calibration\0Auto-SQL & RSSI\0XTAL & AFC\0TX PA Power\0Audio & Mod\0Thermal & VREF\0Battery Curve\0Audit & Commit\0",
+        b"Calibration\0Squelch & RSSI\0Frequency Trim\0TX Power (PA)\0Audio & Mic\0Thermal & VREF\0Battery Curve\0Save & Backup\0",
         view.min(7),
     );
     set_title(api, t);
@@ -180,7 +181,7 @@ fn handle_nav(api: &KrxApiTable, st: &mut CalibState, dir: i8) {
             step_sub_list(st, 7, 3, dir);
         }
     } else if st.view == VIEW_AUDIT {
-        step_sub_list(st, 5, 3, dir);
+        step_sub_list(st, 5, 2, dir);
     }
 }
 
@@ -208,7 +209,9 @@ fn on_confirm(api: &KrxApiTable, st: &mut CalibState) {
     } else if st.view == VIEW_AUDIO || st.view == VIEW_THERMAL || st.view == VIEW_BATTERY {
         st.editing = u8::from(st.editing == 0);
     } else if st.view == VIEW_AUDIT {
-        let _ = call_page(api, PAGE_OPS, st, 2);
+        if call_page(api, PAGE_AUDIT, st, 1) != 0 {
+            let _ = call_page(api, PAGE_OPS, st, 2);
+        }
     }
 }
 
@@ -262,6 +265,13 @@ fn on_event(api: &KrxApiTable, st: &mut CalibState, ev: &KrxEvent) -> u32 {
             }
         }
         return u32::from(redraw);
+    }
+    if ev.kind == KRX_EV_MODAL {
+        if ev.key == MODAL_CALIB_ACT && ev.flags == MODAL_RESULT_CONFIRMED {
+            let _ = call_page(api, PAGE_OPS, st, 2);
+            return 1;
+        }
+        return 0;
     }
     if ev.kind == KRX_EV_ENCODER {
         handle_nav(api, st, if (ev.payload as i32) < 0 { -1 } else { 1 });
