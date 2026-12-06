@@ -4,15 +4,11 @@
 
 mod shared;
 
-use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable, krx_entry,
-};
+use kern_sdk::{ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry};
 use shared::*;
 
 fn run_auto_sql(api: &KrxApiTable, st: &mut CalibState) {
     sort_u16(&mut st.cap_rssi);
-    sort_u8(&mut st.cap_noise);
-    sort_u8(&mut st.cap_glitch);
 
     let p25 = st.cap_rssi[6];
     let p75 = st.cap_rssi[18];
@@ -21,8 +17,16 @@ fn run_auto_sql(api: &KrxApiTable, st: &mut CalibState) {
         api.show_toast(b"Carrier! Aborted", 1200);
         return;
     }
-    let floor_n = clamp_i16(st.cap_noise[12] as i16, 12, 110) as u8;
-    let floor_g = clamp_i16(st.cap_glitch[12] as i16, 4, 120) as u8;
+    let mut sn = 0u32;
+    let mut sg = 0u32;
+    let mut k = 0usize;
+    while k < 24 {
+        sn += unsafe { *st.cap_noise.get_unchecked(k) } as u32;
+        sg += unsafe { *st.cap_glitch.get_unchecked(k) } as u32;
+        k += 1;
+    }
+    let floor_n = clamp_i16(((sn * 11) >> 8) as i16, 12, 110) as u8;
+    let floor_g = clamp_i16(((sg * 11) >> 8) as i16, 4, 120) as u8;
 
     let is_uhf = st.band_idx != 0;
     let base: usize = if is_uhf { 0x000 } else { 0x060 };
@@ -66,22 +70,41 @@ fn run_auto_sql(api: &KrxApiTable, st: &mut CalibState) {
 }
 
 #[inline(never)]
-fn draw_meter_row(
+fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], align: i16) {
+    api.draw_text(x, y, s, FONT_TOMTHUMB, COLOR_FILL, align);
+}
+
+#[inline(never)]
+fn fast_bar(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8, fw: u8) {
+    api.draw_rect(x, y, w, h, COLOR_FILL);
+    if fw > 0 {
+        api.fill_rect(x + 1, y + 1, fw, h - 2, COLOR_FILL);
+    }
+}
+
+#[inline(never)]
+fn draw_dbm(api: &KrxApiTable, buf: &mut [u8; 32], x: i16, y: i16, pfx: &[u8], dbm: i16, align: i16) {
+    let p = copy_bytes(buf, 0, pfx);
+    let p = push_signed_i16(buf, p, dbm);
+    let p = copy_bytes(buf, p, b"dBm");
+    txt(api, x, y, subslice(buf, 0, p), align);
+}
+
+#[inline(never)]
+fn draw_mini_meter(
     api: &KrxApiTable,
     buf: &mut [u8; 32],
-    y: i16,
+    x: i16,
     lbl: &[u8],
     val: u16,
-    max: u16,
-    a: u16,
-    b: u16,
+    thresh: u16,
 ) {
-    api.draw_text(4, y, lbl, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    draw_bar(api, 26, y - 5, 56, 5, val as u32, max as u32);
-    let mut p = push_u16_dec(buf, 0, a, 1);
+    let mut p = copy_bytes(buf, 0, lbl);
+    p = push_u16_dec(buf, p, val, 1);
     set_byte(buf, p, b'/');
-    p = push_u16_dec(buf, p + 1, b, 1);
-    api.draw_text(124, y, subslice(buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    p = push_u16_dec(buf, p + 1, thresh, 1);
+    txt(api, x, 45, subslice(buf, 0, p), ALIGN_LEFT);
+    fast_bar(api, x, 48, 56, 4, ((val.min(127) as u32 * 54) >> 7) as u8);
 }
 
 fn render(api: &KrxApiTable, st: &mut CalibState) {
@@ -89,40 +112,43 @@ fn render(api: &KrxApiTable, st: &mut CalibState) {
     let base: usize = if is_uhf { 0x000 } else { 0x060 };
     let lvl = clamp_i16(st.sql_lvl as i16, 1, 9) as usize;
 
-    let mut h = copy_bytes(&mut st.fmt_buf, 0, if is_uhf { b"UHF SQL" } else { b"VHF SQL" });
+    // Top row: Band + SQL level on left, live calibrated dBm on right
+    let mut h = copy_bytes(&mut st.fmt_buf, 0, if is_uhf { b"UHF SQL " } else { b"VHF SQL " });
     h = push_u16_dec(&mut st.fmt_buf, h, lvl as u16, 1);
-    api.draw_text(4, 16, subslice(&st.fmt_buf, 0, h), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+    txt(api, 4, 15, subslice(&st.fmt_buf, 0, h), ALIGN_LEFT);
 
     let r_dbm = st.rssi_dbm + st.ext.rssi_offset_db as i16;
-    let mut r = push_signed_i16(&mut st.fmt_buf, 0, r_dbm);
-    r = copy_bytes(&mut st.fmt_buf, r, b"dBm");
-    api.draw_text(124, 16, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    draw_dbm(api, &mut st.fmt_buf, 124, 15, b"", r_dbm, ALIGN_RIGHT);
 
     if st.cap_mode == 1 {
-        api.draw_text(4, 30, b"Capturing noise floor...", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        draw_bar(api, 4, 34, 120, 8, st.cap_cnt as u32, 24);
+        txt(api, 4, 29, b"Sampling noise floor...", ALIGN_LEFT);
+        fast_bar(api, 4, 34, 120, 8, (st.cap_cnt.min(24) * 5).min(118));
     } else {
         let open_r = byte_at(&st.raw, base + lvl) as u16;
         let close_r = byte_at(&st.raw, base + 16 + lvl) as u16;
         let open_n = byte_at(&st.raw, base + 32 + lvl) as u16;
         let open_g = byte_at(&st.raw, base + 80 + lvl) as u16;
-        // RSSI row shows open/close thresholds in real dBm (BK4829: raw/2 - 160)
-        api.draw_text(4, 26, b"RSSI", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        draw_bar(api, 26, 21, 52, 5, st.rssi_raw as u32, 260);
-        let o_dbm = (open_r >> 1) as i16 - 160 + st.ext.rssi_offset_db as i16;
-        let c_dbm = (close_r >> 1) as i16 - 160 + st.ext.rssi_offset_db as i16;
-        let mut p = push_signed_i16(&mut st.fmt_buf, 0, o_dbm);
-        set_byte(&mut st.fmt_buf, p, b'/');
-        p = push_signed_i16(&mut st.fmt_buf, p + 1, c_dbm);
-        api.draw_text(124, 26, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-        draw_meter_row(api, &mut st.fmt_buf, 36, b"Noise", st.noise as u16, 127, st.noise as u16, open_n);
-        draw_meter_row(api, &mut st.fmt_buf, 46, b"Glit", st.glitch as u16, 127, st.glitch as u16, open_g);
+        // Visual RSSI Gate Bar (120x8) with live Open & Close threshold markers
+        fast_bar(api, 4, 20, 120, 8, (((st.rssi_raw.min(260) as u32) * 116) >> 8) as u8);
+        let ox = 5 + (((open_r.min(260) as u32) * 116) >> 8) as i16;
+        let cx = 5 + (((close_r.min(260) as u32) * 116) >> 8) as i16;
+        api.fill_rect(ox, 18, 1, 12, COLOR_FILL);
+        api.fill_rect(cx, 19, 1, 10, COLOR_FILL);
+
+        // Explicit calibrated Open / Close dBm readouts
+        let off = st.ext.rssi_offset_db as i16 - 160;
+        draw_dbm(api, &mut st.fmt_buf, 4, 36, b"Open ", (open_r >> 1) as i16 + off, ALIGN_LEFT);
+        draw_dbm(api, &mut st.fmt_buf, 124, 36, b"Cls ", (close_r >> 1) as i16 + off, ALIGN_RIGHT);
+
+        // Side-by-side Noise & Glitch mini meters (zero wasted vertical space)
+        draw_mini_meter(api, &mut st.fmt_buf, 4, b"Noise ", st.noise as u16, open_n);
+        draw_mini_meter(api, &mut st.fmt_buf, 68, b"Glit ", st.glitch as u16, open_g);
     }
 
     draw_key_badge(api, 2, 56, b"*", if is_uhf { b"VHF" } else { b"UHF" });
-    draw_key_badge(api, 39, 56, b"<>", b"Trim");
-    draw_key_badge_right(api, 126, 56, b"M", b"Auto");
+    draw_key_badge(api, 40, 56, b"<>", b"Trim");
+    draw_key_badge(api, 95, 56, b"M", b"Auto");
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {

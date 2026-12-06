@@ -31,7 +31,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         let path = subslice(&st.cur_path, 0, end);
         let n = api.read_file_at(path, st.preview_off, &mut st.preview);
         if n > 0 {
-            st.preview_len = (n as usize).min(64) as u8;
+            st.preview_len = (n as usize).min(160) as u8;
         }
     }
     1

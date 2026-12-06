@@ -8,8 +8,8 @@ pub use kern_sdk::util::{
 use kern_sdk::{div_rem_10_u16, icon};
 
 pub const MAX_ITEMS: usize = 24;
-pub const ROW_STEP_Y: i16 = 12;
-pub const WINDOW_ROWS: usize = 3;
+pub const ROW_STEP_Y: i16 = 11;
+pub const WINDOW_ROWS: usize = 4;
 
 pub const MODAL_ACTIONS: u8 = 1;
 pub const MODAL_DEL: u8 = 2;
@@ -40,7 +40,7 @@ pub struct FileEntry {
 #[repr(C, align(4))]
 pub struct State {
     pub items: [FileEntry; MAX_ITEMS],
-    pub preview: [u8; 64],
+    pub preview: [u8; 160],
     pub preview_len: u8,
     pub preview_mode: u8, // 0 = hex, 1 = text/ascii
     pub cur_dir: [u8; 40],

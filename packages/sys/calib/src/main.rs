@@ -181,7 +181,7 @@ fn handle_nav(api: &KrxApiTable, st: &mut CalibState, dir: i8) {
             step_sub_list(st, 7, 3, dir);
         }
     } else if st.view == VIEW_AUDIT {
-        step_sub_list(st, 5, 2, dir);
+        step_sub_list(st, 5, 3, dir);
     }
 }
 

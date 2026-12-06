@@ -5,45 +5,20 @@
 mod shared;
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB,
-    KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxWidget, Op, krx_entry,
+    ALIGN_CENTER, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KRX_WIDGET_MENU_ITEM, KrxApiTable,
+    KrxWidget, Op, krx_entry,
 };
 use shared::*;
 
 fn render_list(api: &KrxApiTable, st: &State) {
-    // Sleek borderless directory summary strip (y = 10..17)
-    let mut lbuf = [0u8; 20];
-    let p = push_u16_dec(&mut lbuf, 0, st.count as u16, 1);
-    let p = copy_bytes(
-        &mut lbuf,
-        p,
-        if st.cur_dir_len == 0 {
-            b" folders"
-        } else if st.count == 1 {
-            b" item"
-        } else {
-            b" items"
-        },
-    );
-    api.draw_text(4, 15, subslice(&lbuf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-
-    if st.cur_dir_len == 0 {
-        api.draw_text(124, 15, b"KernFS", FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-    } else if st.count > 0 {
-        let mut sbuf = [0u8; 10];
-        let sz = fmt_size(st.total_bytes, &mut sbuf);
-        api.draw_text(124, 15, sz, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-    }
-    api.draw_line(4, 17, 120, 17, COLOR_FILL);
-
     if st.count == 0 {
-        api.draw_text(64, 34, b"Folder is empty", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
-        api.draw_text(64, 43, b"Press EXIT to go up", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+        api.draw_text(64, 30, b"Folder is empty", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+        api.draw_text(64, 39, b"Press EXIT to go up", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
     } else {
         let mut i = 0u8;
         while i < st.count {
-            let y = 19 + (i as i16) * ROW_STEP_Y - st.cur_y;
-            if y >= 18 && y < 55 {
+            let y = 10 + (i as i16) * ROW_STEP_Y - st.cur_y;
+            if y >= 9 && y < 55 {
                 let ent = unsafe { st.items.get_unchecked(i as usize) };
                 let name = cstr(&ent.name);
                 let mut sbuf = [0u8; 10];
@@ -62,7 +37,7 @@ fn render_list(api: &KrxApiTable, st: &State) {
                     x: 2,
                     y,
                     w: 120,
-                    h: 12,
+                    h: 11,
                     a: flags,
                     b: ent.icon_id,
                     extra: 0,
@@ -89,11 +64,11 @@ fn render_list(api: &KrxApiTable, st: &State) {
     if st.count as usize > WINDOW_ROWS {
         api.draw_scrollbar(
             125,
-            19,
-            35,
+            10,
+            44,
             st.cur_y.max(0) as u16,
             (st.count as u16) * (ROW_STEP_Y as u16),
-            36,
+            44,
         );
     }
 

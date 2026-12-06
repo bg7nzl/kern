@@ -64,15 +64,9 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return prompt_action(api, st);
     }
 
-    // Top health & dirty status strip
-    api.draw_text(
-        4,
-        15,
-        if st.audit_mask == 0 { b"All tables valid" } else { b"Tables need repair" },
-        FONT_TOMTHUMB,
-        COLOR_FILL,
-        ALIGN_LEFT,
-    );
+    // Single-line contextual subtitle + save state (maximizes list to 3 full rows)
+    let sub = nth_packed_slice(ACT_SUBS, st.sub_sel.min(4));
+    api.draw_text(4, 15, sub, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     api.draw_text(
         124,
         15,
@@ -81,14 +75,10 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         COLOR_FILL,
         ALIGN_RIGHT,
     );
-
-    // Contextual human-language subtitle for the highlighted action
-    let sub = nth_packed_slice(ACT_SUBS, st.sub_sel.min(4));
-    api.draw_text(4, 23, sub, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    api.draw_line(4, 26, 120, 26, COLOR_FILL);
+    api.draw_line(4, 17, 120, 17, COLOR_FILL);
 
     let mut row = 0u8;
-    while row < 2 {
+    while row < 3 {
         let idx = st.sub_top + row;
         if idx >= 5 {
             break;
@@ -106,12 +96,12 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             p0: lbl.as_ptr(),
             p1: val.as_ptr(),
             x: 2,
-            y: 28 + (row as i16) * 13,
+            y: 19 + (row as i16) * 12,
             len0: lbl.len() as u16,
             len1: val.len() as u16,
             extra: 0,
             w: 120,
-            h: 13,
+            h: 12,
             a: u8::from(is_sel) | FLAG_CHEVRON,
             b: 0,
             _pad: [0; 2],
@@ -120,7 +110,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         row += 1;
     }
 
-    api.draw_scrollbar(125, 28, 26, st.sub_top as u16, 5, 2);
+    api.draw_scrollbar(125, 19, 36, st.sub_top as u16, 5, 3);
     draw_key_badge_right(api, 126, 56, b"M", b"Select");
     0
 }

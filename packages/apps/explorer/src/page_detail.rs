@@ -1,12 +1,12 @@
-//! P1 Block 1: Borderless File Detail Inspector + Scrollable Hex & ASCII Viewer for `explorer.krx`.
+//! P1 Block 2: Zero-Waste File Inspector + 5-Line Side-by-Side Hex/ASCII & Text Viewer.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable,
-    krx_entry, nth_packed_slice,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry,
+    nth_packed_slice,
 };
 use shared::*;
 
@@ -69,37 +69,33 @@ fn detect_format(prev: &[u8], icon_id: u8) -> &'static [u8] {
 
 fn render_detail(api: &KrxApiTable, st: &State) {
     let ent = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
-    let name = cstr(&ent.name);
     let prev = subslice(&st.preview, 0, st.preview_len as usize);
 
-    // Borderless editorial hero: icon + filename + format + size
-    api.draw_icon(4, 11, ent.icon_id, COLOR_FILL);
-    api.draw_text(15, 18, name, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
-
+    // Compact 1-line metadata strip (status bar already shows filename)
+    draw_small(api, 2, 15, detect_format(prev, ent.icon_id));
     let mut sbuf = [0u8; 10];
     let sz = fmt_size(st.detail_size, &mut sbuf);
-    api.draw_text(124, 26, sz, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-    draw_small(api, 4, 26, detect_format(prev, ent.icon_id));
-    api.draw_line(4, 28, 120, 28, COLOR_FILL);
+    api.draw_text(124, 15, sz, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    api.draw_line(2, 17, 123, 17, COLOR_FILL);
 
-    // Scrollable 3-line Hex or Text/ASCII preview (y = 35, 43, 51)
+    // Full 5-line Hex+ASCII or Text viewer (y = 24, 31, 38, 45, 52)
     if prev.is_empty() {
-        draw_small(api, 4, 39, b"(Empty file)");
+        draw_small(api, 2, 34, b"(Empty file)");
     } else if st.preview_mode == 0 {
-        // 3 rows x 8 bytes = 24 bytes per page
+        // 5 rows x 6 bytes = 30 bytes/page with side-by-side ASCII (fits 120 px cleanly)
         let mut row = 0usize;
-        while row < 3 {
-            let base = row * 8;
+        while row < 5 {
+            let base = row * 6;
             if base >= prev.len() {
                 break;
             }
-            let mut lbuf = [0u8; 32];
+            let y = 24 + (row as i16) * 7;
+            let mut lbuf = [0u8; 24];
             let mut p = push_hex4(&mut lbuf, 0, (st.preview_off + base as u32) as u16);
-            set_byte(&mut lbuf, p, b':');
-            set_byte(&mut lbuf, p + 1, b' ');
-            p += 2;
+            set_byte(&mut lbuf, p, b' ');
+            p += 1;
             let mut col = 0usize;
-            while col < 8 && base + col < prev.len() {
+            while col < 6 && base + col < prev.len() {
                 let b = byte_at(prev, base + col);
                 set_byte(&mut lbuf, p, hex_nibble(b >> 4));
                 set_byte(&mut lbuf, p + 1, hex_nibble(b));
@@ -107,37 +103,45 @@ fn render_detail(api: &KrxApiTable, st: &State) {
                 p += 3;
                 col += 1;
             }
-            draw_small(api, 4, 35 + (row as i16) * 8, subslice(&lbuf, 0, p.saturating_sub(1)));
+            draw_small(api, 2, y, subslice(&lbuf, 0, p.saturating_sub(1)));
+
+            // Side-by-side ASCII column aligned at x = 96
+            let mut abuf = [0u8; 6];
+            let mut ai = 0usize;
+            while ai < 6 && base + ai < prev.len() {
+                let b = byte_at(prev, base + ai);
+                set_byte(&mut abuf, ai, if b >= 0x20 && b <= 0x7E { b } else { b'.' });
+                ai += 1;
+            }
+            draw_small(api, 96, y, subslice(&abuf, 0, ai));
             row += 1;
         }
     } else {
-        // Text/ASCII mode: 3 rows x 20 printable characters = 60 bytes per page
+        // Text/ASCII mode: 5 rows x 28 chars = 140 chars/page
         let mut row = 0usize;
-        while row < 3 {
-            let base = row * 20;
+        while row < 5 {
+            let base = row * 28;
             if base >= prev.len() {
                 break;
             }
-            let mut lbuf = [0u8; 20];
+            let mut lbuf = [0u8; 28];
             let mut col = 0usize;
-            while col < 20 && base + col < prev.len() {
+            while col < 28 && base + col < prev.len() {
                 let b = byte_at(prev, base + col);
-                let ch = if b >= 0x20 && b <= 0x7E { b } else { b'.' };
-                set_byte(&mut lbuf, col, ch);
+                set_byte(&mut lbuf, col, if b >= 0x20 && b <= 0x7E { b } else { b'.' });
                 col += 1;
             }
-            draw_small(api, 4, 35 + (row as i16) * 8, subslice(&lbuf, 0, col));
+            draw_small(api, 2, 24 + (row as i16) * 7, subslice(&lbuf, 0, col));
             row += 1;
         }
     }
 
-    // Proportional file scroll indicator when file exceeds one page
-    let page_bytes: u32 = if st.preview_mode == 0 { 24 } else { 60 };
+    let page_bytes: u32 = if st.preview_mode == 0 { 30 } else { 140 };
     if st.detail_size > page_bytes {
         api.draw_scrollbar(
             125,
-            30,
-            23,
+            19,
+            34,
             (st.preview_off >> 3).min(65535) as u16,
             ((st.detail_size + 7) >> 3).min(65535) as u16,
             (page_bytes >> 3).max(1) as u16,

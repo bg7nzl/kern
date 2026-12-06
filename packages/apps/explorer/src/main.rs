@@ -72,7 +72,7 @@ fn step_list(api: &KrxApiTable, st: &mut State, dir: i8) {
 }
 
 fn step_preview(api: &KrxApiTable, st: &mut State, dir: i8) {
-    let step: u32 = if st.preview_mode == 0 { 24 } else { 60 };
+    let step: u32 = if st.preview_mode == 0 { 30 } else { 140 };
     if dir < 0 {
         st.preview_off = st.preview_off.saturating_sub(step);
     } else if st.preview_off + step < st.detail_size {
@@ -145,6 +145,11 @@ fn open_selected(api: &KrxApiTable, st: &mut State) {
 }
 
 #[inline(never)]
+fn toast(api: &KrxApiTable, s: &[u8]) {
+    api.show_toast(s, 900);
+}
+
+#[inline(never)]
 fn handle_action_pick(api: &KrxApiTable, st: &mut State, pick: u8) {
     let path = subslice(&st.cur_path, 0, st.cur_path_len as usize);
     let is_app = ends_with_ci(path, b".krx") || ends_with_ci(path, b".mod");
@@ -152,7 +157,7 @@ fn handle_action_pick(api: &KrxApiTable, st: &mut State, pick: u8) {
         0 => {
             if is_app {
                 if !api.launch_pkg(path) {
-                    api.show_toast(b"Launch failed", 1000);
+                    toast(api, b"Launch failed");
                 }
             } else {
                 open_selected(api, st);
@@ -174,7 +179,7 @@ fn handle_action_pick(api: &KrxApiTable, st: &mut State, pick: u8) {
         4 => {
             st.view = 0;
             scan_current_dir(api, st);
-            api.show_toast(b"Folder refreshed", 800);
+            toast(api, b"Folder refreshed");
         }
         _ => {}
     }
@@ -229,7 +234,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             let ok = api.remove_file(path);
             st.view = 0;
             scan_current_dir(api, st);
-            api.show_toast(if ok { b"File deleted" } else { b"Delete failed" }, 1000);
+            toast(api, if ok { b"File deleted" } else { b"Delete failed" });
             return 1;
         }
         return 0;
@@ -266,7 +271,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             if k == key::STAR {
                 if st.cur_dir_len == 0 {
                     scan_current_dir(api, st);
-                    api.show_toast(b"Folders rescanned", 800);
+                    toast(api, b"Folders rescanned");
                 } else if st.count > 0 {
                     let ent = unsafe { *st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
                     if ent.is_dir != 0 {
