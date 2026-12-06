@@ -40,8 +40,11 @@ pub const CAT_CALIB: u8 = 8;
 pub const CAT_SECURITY: u8 = 10;
 pub const CAT_INFO: u8 = 11;
 /// Top-level categories that directly invoke a registered `scope::HOOK` module.
-pub const DIRECT_HOOK_CATS: u16 =
-    (1 << CAT_BATTERY) | (1 << CAT_STORAGE) | (1 << CAT_CALIB) | (1 << CAT_INFO);
+pub const DIRECT_HOOK_CATS: u16 = (1 << CAT_BATTERY)
+    | (1 << CAT_STORAGE)
+    | (1 << CAT_CALIB)
+    | (1 << CAT_SECURITY)
+    | (1 << CAT_INFO);
 
 pub const CAT_NAMES: &[u8] =
     b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0Calibration\0System\0Security\0Information\0";

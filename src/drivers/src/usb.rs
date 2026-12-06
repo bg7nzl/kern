@@ -704,19 +704,6 @@ impl<B: UsbBus> UsbDriver<B> {
     }
 
     #[inline(never)]
-    fn ep0_start_telemetry_transfer(&mut self, max_len: u16) {
-        let mut buf = [0u8; 31];
-        let cv = ((self.battery_voltage_mv as u32 * 52429) >> 19).min(9999) as i32;
-        let sfx = if self.is_charging { "v [CHG]" } else { "v (" };
-        let mut pos = utils::format::format_int_fixed(cv, 2, "Supply: ", sfx, &mut buf).len();
-        if !self.is_charging {
-            let pct = self.battery_pct.min(100) as i32;
-            pos += utils::format::format_int_fixed(pct, 0, "", "%)", &mut buf[pos..]).len();
-        }
-        self.ep0_start_string_transfer(&buf[..pos], max_len);
-    }
-
-    #[inline(never)]
     fn ep0_start_identity_transfer(&mut self, is_mac: bool, max_len: u16) {
         if !is_mac {
             // SAFETY: `ep0_start_string_transfer` streams bytes directly into the EP0 FIFO
@@ -765,7 +752,7 @@ impl<B: UsbBus> UsbDriver<B> {
                     return;
                 }
                 5 => {
-                    self.ep0_start_telemetry_transfer(w_length);
+                    self.ep0_start_string_transfer(b"Kern USB", w_length);
                     return;
                 }
                 #[cfg(feature = "usb_msc")]

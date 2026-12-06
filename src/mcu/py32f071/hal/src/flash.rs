@@ -81,7 +81,7 @@ impl InternalFlash {
 
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     #[inline(never)]
-    unsafe fn erase_page_ram(aligned: u32) -> Result<(), FlashError> {
+    unsafe fn wait_bsy_and_unlock_ram(cr_bit: u32) -> Result<(), FlashError> {
         unsafe {
             let mut t = FLASH_WAIT_TIMEOUT;
             while (FLASH_SR.read_volatile() & SR_BSY) != 0 {
@@ -95,12 +95,28 @@ impl InternalFlash {
                 FLASH_KEYR.write_volatile(KEY2);
             }
             FLASH_SR.write_volatile(SR_EOP | SR_WRPERR | SR_PGERR);
-            FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_PER | CR_EOPIE);
-            (aligned as *mut u32).write_volatile(0xFFFF_FFFF);
+            FLASH_CR.write_volatile(FLASH_CR.read_volatile() | cr_bit | CR_EOPIE);
+            Ok(())
+        }
+    }
+
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[inline(never)]
+    unsafe fn finish_op_ram(cr_bit: u32) -> Result<(), FlashError> {
+        unsafe {
             let res = Self::wait_flash_done_ram();
-            FLASH_CR.write_volatile(FLASH_CR.read_volatile() & !(CR_PER | CR_EOPIE));
-            FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_LOCK);
+            FLASH_CR.write_volatile((FLASH_CR.read_volatile() & !(cr_bit | CR_EOPIE)) | CR_LOCK);
             res
+        }
+    }
+
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[inline(never)]
+    unsafe fn erase_page_ram(aligned: u32) -> Result<(), FlashError> {
+        unsafe {
+            Self::wait_bsy_and_unlock_ram(CR_PER)?;
+            (aligned as *mut u32).write_volatile(0xFFFF_FFFF);
+            Self::finish_op_ram(CR_PER)
         }
     }
 
@@ -111,20 +127,7 @@ impl InternalFlash {
         data: &[u8; FLASH_PAGE_SIZE],
     ) -> Result<(), FlashError> {
         unsafe {
-            let mut t = FLASH_WAIT_TIMEOUT;
-            while (FLASH_SR.read_volatile() & SR_BSY) != 0 {
-                t -= 1;
-                if t == 0 {
-                    return Err(FlashError::Timeout);
-                }
-            }
-            if (FLASH_CR.read_volatile() & CR_LOCK) != 0 {
-                FLASH_KEYR.write_volatile(KEY1);
-                FLASH_KEYR.write_volatile(KEY2);
-            }
-            FLASH_SR.write_volatile(SR_EOP | SR_WRPERR | SR_PGERR);
-            FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_PG | CR_EOPIE);
-
+            Self::wait_bsy_and_unlock_ram(CR_PG)?;
             let dest = aligned as *mut u32;
             let mut i = 0usize;
             while i < 63 {
@@ -137,11 +140,7 @@ impl InternalFlash {
             FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_PGSTRT);
             let last_w = u32::from_le_bytes([data[252], data[253], data[254], data[255]]);
             dest.add(63).write_volatile(last_w);
-
-            let res = Self::wait_flash_done_ram();
-            FLASH_CR.write_volatile(FLASH_CR.read_volatile() & !(CR_PG | CR_EOPIE));
-            FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_LOCK);
-            res
+            Self::finish_op_ram(CR_PG)
         }
     }
 

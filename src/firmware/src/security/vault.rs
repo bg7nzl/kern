@@ -120,6 +120,59 @@ impl SecVault {
         }
         diff == 0
     }
+
+    /// Derive a 32-byte PIN verifier bound to `MCU_UID` + `salt` via stretched Ascon-128.
+    #[inline(never)]
+    pub fn derive_pin_verifier(uid: &[u8; 12], salt: &[u8; 16], pin: &[u8]) -> [u8; 32] {
+        let mut k = Self::uid_key(uid, VAULT_DOMAIN);
+        let mut state = Ascon128::new(k).compute_mac(salt, pin, uid);
+        for round in 0u32..128 {
+            state = Ascon128::new(state).compute_mac(salt, &round.to_le_bytes(), pin);
+        }
+        let hi = Ascon128::new(state).compute_mac(MOD_DOMAIN, salt, uid);
+        k.fill(0);
+        let mut out = [0u8; 32];
+        out[..16].copy_from_slice(&state);
+        out[16..].copy_from_slice(&hi);
+        out
+    }
+
+    /// Constant-time PIN verification against `self.pin_verifier`.
+    #[inline(never)]
+    pub fn verify_pin(&self, uid: &[u8; 12], pin: &[u8]) -> bool {
+        if !self.is_armed() {
+            return true;
+        }
+        let got = Self::derive_pin_verifier(uid, &self.salt, pin);
+        let mut diff = 0u8;
+        for i in 0..32 {
+            diff |= got[i] ^ self.pin_verifier[i];
+        }
+        diff == 0
+    }
+}
+
+/// Stream-MAC `/apps/passcode.mod` directly from KernFS in 256 B chunks (zero heap, full-file MAC).
+#[cfg(feature = "filesystem")]
+#[inline(never)]
+pub fn compute_fs_mod_mac<D: kernfs::BlockDevice>(
+    fs: &mut kernfs::KernFS<'_, D>,
+    uid: &[u8; 12],
+) -> Option<[u8; 16]> {
+    let fd = fs.open("/apps/passcode.mod", false).ok()?;
+    let k = SecVault::uid_key(uid, MOD_DOMAIN);
+    let mut acc = *MOD_DOMAIN;
+    let mut buf = [0u8; 256];
+    let mut off = 0usize;
+    loop {
+        let n = fs.read_fd(fd, off, &mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        acc = Ascon128::new(k).compute_mac(&acc, &buf[..n], &(off as u32).to_le_bytes());
+        off += n;
+    }
+    if off == 0 { None } else { Some(acc) }
 }
 
 /// Select the newest authentic vault record from A/B ping-pong pages.
@@ -164,29 +217,42 @@ pub fn prepare_next(
 }
 
 /// Read the active authentic vault from PY32F071 internal Flash (`SECVAULT_PAGE_A`/`B`).
-#[cfg(all(not(test), target_arch = "arm"))]
 pub fn read_active() -> Option<(SecVault, u8)> {
-    let uid = bsp::uid::read_mcu_uid();
-    let page_a = unsafe { &*(py32_hal::flash::SECVAULT_PAGE_A as *const [u8; 128]) };
-    let page_b = unsafe { &*(py32_hal::flash::SECVAULT_PAGE_B as *const [u8; 128]) };
-    select_latest(page_a, page_b, &uid)
+    #[cfg(all(not(test), target_arch = "arm"))]
+    {
+        let uid = bsp::uid::read_mcu_uid();
+        let page_a = unsafe { &*(py32_hal::flash::SECVAULT_PAGE_A as *const [u8; 128]) };
+        let page_b = unsafe { &*(py32_hal::flash::SECVAULT_PAGE_B as *const [u8; 128]) };
+        select_latest(page_a, page_b, &uid)
+    }
+    #[cfg(not(all(not(test), target_arch = "arm")))]
+    {
+        None
+    }
 }
 
 /// Commit a new vault state to the opposite A/B internal Flash page with strict monotonic increment.
-#[cfg(all(not(test), target_arch = "arm"))]
 pub fn commit_next(next: SecVault) -> Result<SecVault, ()> {
-    let uid = bsp::uid::read_mcu_uid();
-    let cur = read_active();
-    let (sealed, target_slot) = prepare_next(cur, next, &uid).ok_or(())?;
-    let mut page = [0xFFu8; py32_hal::flash::FLASH_PAGE_SIZE];
-    page[..128].copy_from_slice(sealed.as_bytes());
-    let addr = if target_slot == 0 {
-        py32_hal::flash::SECVAULT_PAGE_A
-    } else {
-        py32_hal::flash::SECVAULT_PAGE_B
-    };
-    py32_hal::flash::InternalFlash::program_page(addr, &page).map_err(|_| ())?;
-    Ok(sealed)
+    #[cfg(all(not(test), target_arch = "arm"))]
+    {
+        let uid = bsp::uid::read_mcu_uid();
+        let cur = read_active();
+        let (sealed, target_slot) = prepare_next(cur, next, &uid).ok_or(())?;
+        let mut page = [0xFFu8; py32_hal::flash::FLASH_PAGE_SIZE];
+        page[..128].copy_from_slice(sealed.as_bytes());
+        let addr = if target_slot == 0 {
+            py32_hal::flash::SECVAULT_PAGE_A
+        } else {
+            py32_hal::flash::SECVAULT_PAGE_B
+        };
+        py32_hal::flash::InternalFlash::program_page(addr, &page).map_err(|_| ())?;
+        Ok(sealed)
+    }
+    #[cfg(not(all(not(test), target_arch = "arm")))]
+    {
+        let _ = next;
+        Err(())
+    }
 }
 
 #[cfg(test)]

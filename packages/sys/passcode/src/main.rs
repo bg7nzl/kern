@@ -1,51 +1,60 @@
-//! Hardened Passcode Unlock Module (`/apps/passcode.mod`).
+//! Hardened Passcode Security Module (`/apps/passcode.mod`, `P1 v2`).
 //!
 //! Pinned by its 16-byte Ascon-128 MAC inside the on-die MCU Monotonic Security Vault
-//! (`SECVAULT`, `0x0801_FE00..0x0802_0000`). Presents a clean, calm PIN entry UI and
-//! delegates all cryptographic verification & monotonic attempt tracking to `Op::SysSec`.
+//! (`SECVAULT`, `0x0801_FE00..0x0802_0000`) and hooked into `Settings -> Security`.
 #![no_std]
 #![no_main]
 
-use kern_sdk::util::{
-    byte_at, copy_bytes, draw_key_badge, draw_key_badge_right, fill_bytes, push_u16_dec, set_byte,
-    set_status_title, subslice,
-};
-use kern_sdk::{
-    ALIGN_CENTER, COLOR_FILL, FONT_TOMTHUMB, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, Op, SEC_FLAG_EXPOSE_LEN, SEC_FLAG_IS_SET,
-    SEC_FLAG_STEALTH, key, krx_entry, sub,
-};
+mod shared;
 
-#[repr(C, align(4))]
-struct State {
-    pin: [u8; 16],
-    len: u8,
-    max_len: u8,
-    expose_len: u8,
-    stealth: u8,
-    max_tries: u8,
-    failed: u8,
-    unlocked: u8,
-    err_ticks: u8,
-    lockout_ms: u16,
-    _pad: u16,
-    msg_buf: [u8; 32],
-}
+use kern_sdk::{
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED,
+    MODAL_RESULT_SHEET_SELECTED, Op, key, krx_entry, prop, sub,
+};
+use shared::*;
 
 static mut STATE: core::mem::MaybeUninit<State> = core::mem::MaybeUninit::uninit();
 
-fn refresh_status(api: &KrxApiTable, st: &mut State) {
-    let raw = api.call_op(Op::SysSec, sub::sys_sec::STATUS as usize, 0, 0) as u32;
-    let is_set = (raw & SEC_FLAG_IS_SET) != 0;
-    st.expose_len = u8::from((raw & SEC_FLAG_EXPOSE_LEN) != 0);
-    st.stealth = u8::from((raw & SEC_FLAG_STEALTH) != 0);
-    let plen = ((raw >> 8) & 0xFF) as u8;
-    st.max_len = if st.expose_len != 0 && plen > 0 { plen.min(16) } else { 16 };
-    st.max_tries = (((raw >> 16) & 0xFF) as u8).max(1);
-    st.failed = ((raw >> 24) & 0xFF) as u8;
-    if !is_set {
-        st.unlocked = 1;
+#[inline(never)]
+fn call_block(api: &KrxApiTable, blk: usize, cmd: u32, st: *const State) {
+    let addr = api.call_op(Op::ProcExec, sub::proc_exec::PAGED_FAULT as usize, blk, 0);
+    if addr != 0 {
+        let f: extern "C" fn(u32, &KrxApiTable, *const ()) -> u32 =
+            unsafe { core::mem::transmute(addr) };
+        let _ = f(cmd, api, st as *const ());
     }
+}
+
+fn sync_scroll(api: &KrxApiTable, st: &mut State, anim: bool) {
+    if st.sel < st.top {
+        st.top = st.sel;
+    } else if st.sel >= st.top + WINDOW_ROWS {
+        st.top = st.sel - (WINDOW_ROWS - 1);
+    }
+    st.target_y = (st.top as i16) * ROW_STEP_Y;
+    if !anim || api.prop_get(prop::UI_ANIMATIONS) == 0 {
+        st.cur_y = st.target_y;
+    }
+}
+
+fn enter_pin_mode(api: &KrxApiTable, st: &mut State, mode: u8) {
+    fill_bytes(&mut st.pin, 0);
+    st.len = 0;
+    st.err_ticks = 0;
+    st.pin_mode = mode;
+    st.view = VIEW_PIN;
+    set_title(api, if mode == PIN_MODE_UNLOCK { b"Passcode" } else { b"Security" });
+}
+
+fn enter_manage(api: &KrxApiTable, st: &mut State) {
+    fill_bytes(&mut st.pin, 0);
+    fill_bytes(&mut st.pin_first, 0);
+    st.len = 0;
+    st.first_len = 0;
+    st.view = VIEW_MANAGE;
+    refresh_status(api, st);
+    set_title(api, b"Security");
 }
 
 fn digit_for_key(k: u8) -> Option<u8> {
@@ -59,8 +68,43 @@ fn digit_for_key(k: u8) -> Option<u8> {
 }
 
 fn submit_pin(api: &KrxApiTable, st: &mut State) -> u32 {
+    if st.pin_mode == PIN_MODE_NEW_1 {
+        if st.len < 3 {
+            st.err_ticks = 45;
+            return 1;
+        }
+        let n = st.len as usize;
+        let _ = copy_bytes(&mut st.pin_first, 0, subslice(&st.pin, 0, n));
+        st.first_len = st.len;
+        enter_pin_mode(api, st, PIN_MODE_NEW_2);
+        return 1;
+    }
+    if st.pin_mode == PIN_MODE_NEW_2 {
+        let mut same = st.len == st.first_len;
+        let mut i = 0usize;
+        while same && i < st.len as usize {
+            if byte_at(&st.pin, i) != byte_at(&st.pin_first, i) {
+                same = false;
+            }
+            i += 1;
+        }
+        if !same {
+            fill_bytes(&mut st.pin, 0);
+            st.len = 0;
+            st.err_ticks = 45;
+            return 1;
+        }
+        let a2 = (st.len as usize)
+            | ((opt_flags_bits(st) as usize) << 16)
+            | ((st.max_tries as usize) << 24);
+        let rc = api.call_op(Op::SysSec, sub::sys_sec::SET as usize, st.pin.as_ptr() as usize, a2);
+        enter_manage(api, st);
+        api.show_toast(if rc == 0 { b"Passcode saved" } else { b"Vault save failed" }, 1200);
+        return 1;
+    }
+
     if st.len == 0 {
-        return 0;
+        return 1;
     }
     let rc = api.call_op(
         Op::SysSec,
@@ -71,8 +115,15 @@ fn submit_pin(api: &KrxApiTable, st: &mut State) -> u32 {
     fill_bytes(&mut st.pin, 0);
     st.len = 0;
     if rc == 0 {
-        st.unlocked = 1;
-        return 0;
+        if st.pin_mode == PIN_MODE_UNLOCK {
+            st.unlocked = 1;
+            return 0;
+        } else if st.pin_mode == PIN_MODE_VERIFY_CHG {
+            enter_pin_mode(api, st, PIN_MODE_NEW_1);
+        } else {
+            call_block(api, 0, CMD_OPEN_DISABLE, st as *const State);
+        }
+        return 1;
     }
     refresh_status(api, st);
     st.err_ticks = 45;
@@ -82,72 +133,54 @@ fn submit_pin(api: &KrxApiTable, st: &mut State) -> u32 {
     1
 }
 
-fn render(api: &KrxApiTable, st: &mut State) {
-    api.clear();
-    if st.lockout_ms > 0 {
-        api.draw_text(64, 24, b"Too many attempts", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
-        let secs = (st.lockout_ms + 999) / 1000;
-        let p = copy_bytes(&mut st.msg_buf, 0, b"Wait ");
-        let p = push_u16_dec(&mut st.msg_buf, p, secs, 1);
-        set_byte(&mut st.msg_buf, p, b's');
-        api.draw_text(
-            64,
-            35,
-            subslice(&st.msg_buf, 0, p + 1),
-            FONT_TOMTHUMB,
-            COLOR_FILL,
-            ALIGN_CENTER,
-        );
+fn on_manage_confirm(api: &KrxApiTable, st: &mut State) {
+    if st.available == 0 {
+        api.show_toast(b"Security vault unavailable", 1200);
         return;
     }
-
-    let slots = if st.expose_len != 0 {
-        st.max_len.min(12)
-    } else {
-        st.len.max(4).min(12)
-    };
-    let spacing: i16 = if slots > 8 { 9 } else { 12 };
-    let start_x = 61 - (((slots as i16) - 1) * spacing) / 2;
-    let mut i = 0u8;
-    while i < slots {
-        let x = start_x + (i as i16) * spacing;
-        api.draw_rect(x, 24, 6, 6, COLOR_FILL);
-        api.clear_corners(x, 24, 6, 6);
-        if i < st.len {
-            api.fill_rect(x + 1, 25, 4, 4, COLOR_FILL);
+    match st.sel {
+        0 => {
+            if st.is_set != 0 {
+                call_block(api, 0, CMD_OPEN_ACTION, st as *const State);
+            } else {
+                enter_pin_mode(api, st, PIN_MODE_NEW_1);
+            }
         }
-        i += 1;
-    }
-
-    if st.err_ticks > 0 {
-        if st.stealth != 0 {
-            api.draw_text(64, 42, b"Wrong passcode", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
-        } else {
-            let p = copy_bytes(&mut st.msg_buf, 0, b"Wrong PIN (");
-            let p = push_u16_dec(&mut st.msg_buf, p, st.failed as u16, 1);
-            set_byte(&mut st.msg_buf, p, b'/');
-            let p = push_u16_dec(&mut st.msg_buf, p + 1, st.max_tries as u16, 1);
-            set_byte(&mut st.msg_buf, p, b')');
-            api.draw_text(
-                64,
-                42,
-                subslice(&st.msg_buf, 0, p + 1),
-                FONT_TOMTHUMB,
-                COLOR_FILL,
-                ALIGN_CENTER,
-            );
+        1 => {
+            st.expose_len ^= 1;
+            save_opts(api, st);
         }
-    } else {
-        api.draw_text(64, 42, b"Enter PIN with 0-9", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+        2 => {
+            st.digits_only ^= 1;
+            save_opts(api, st);
+        }
+        3 => {
+            st.stealth ^= 1;
+            save_opts(api, st);
+        }
+        4 => {
+            call_block(api, 0, CMD_OPEN_TRIES, st as *const State);
+        }
+        5 => {
+            if st.is_set != 0 {
+                st.unlocked = 0;
+                enter_pin_mode(api, st, PIN_MODE_UNLOCK);
+            } else {
+                api.show_toast(b"Set a passcode first", 1100);
+            }
+        }
+        _ => {}
     }
-
-    draw_key_badge(api, 2, 56, b"EXIT", b"Del");
-    draw_key_badge_right(api, 126, 56, b"M", b"Unlock");
 }
 
 fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
     if ev.kind == KRX_EV_TICK {
         let mut redraw = false;
+        let d = st.target_y - st.cur_y;
+        if d != 0 {
+            st.cur_y += if d > 0 { (d + 1) >> 1 } else { (d - 1) >> 1 };
+            redraw = true;
+        }
         let dt = (ev.payload as u16).max(16);
         if st.lockout_ms > 0 {
             st.lockout_ms = st.lockout_ms.saturating_sub(dt);
@@ -161,35 +194,106 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         }
         return u32::from(redraw);
     }
+    if ev.kind == KRX_EV_MODAL {
+        if ev.key == MODAL_ACTION && ev.flags == MODAL_RESULT_SHEET_SELECTED {
+            enter_pin_mode(
+                api,
+                st,
+                if ev.payload == 0 { PIN_MODE_VERIFY_CHG } else { PIN_MODE_VERIFY_DIS },
+            );
+            return 1;
+        }
+        if ev.key == MODAL_TRIES && ev.flags == MODAL_RESULT_SHEET_SELECTED {
+            st.max_tries = if ev.payload == 0 { 3 } else if ev.payload == 1 { 5 } else { 10 };
+            save_opts(api, st);
+            return 1;
+        }
+        if ev.key == MODAL_DISABLE && ev.flags == MODAL_RESULT_CONFIRMED {
+            let a2 = ((opt_flags_bits(st) as usize) << 16) | ((st.max_tries as usize) << 24);
+            let rc = api.call_op(Op::SysSec, sub::sys_sec::SET as usize, 0, a2);
+            enter_manage(api, st);
+            api.show_toast(if rc == 0 { b"Passcode disabled" } else { b"Disable failed" }, 1200);
+            return 1;
+        }
+        return 0;
+    }
+    if ev.kind == KRX_EV_ENCODER && st.view == VIEW_MANAGE {
+        let dir = if (ev.payload as i32) < 0 { -1 } else { 1 };
+        st.sel = if dir < 0 {
+            if st.sel == 0 { MANAGE_ITEMS - 1 } else { st.sel - 1 }
+        } else if st.sel + 1 >= MANAGE_ITEMS {
+            0
+        } else {
+            st.sel + 1
+        };
+        sync_scroll(api, st, true);
+        return 1;
+    }
     if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_PRESSED {
-        if st.lockout_ms > 0 {
-            return 1;
-        }
         let k = ev.key;
-        if let Some(d) = digit_for_key(k) {
-            if st.len < st.max_len {
-                set_byte(&mut st.pin, st.len as usize, d);
-                st.len += 1;
-                st.err_ticks = 0;
-                if st.stealth == 0 {
-                    api.play_beep(1);
-                }
-                if st.expose_len != 0 && st.len == st.max_len {
-                    return submit_pin(api, st);
-                }
+        if st.view == VIEW_MANAGE {
+            if k == key::EXIT {
+                return 0;
             }
-            return 1;
-        }
-        if k == key::EXIT {
-            if st.len > 0 {
-                st.len -= 1;
+            let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
+            let dir: i8 = if k == key::UP {
+                if flip { 1 } else { -1 }
+            } else if k == key::DOWN {
+                if flip { -1 } else { 1 }
+            } else if k == key::KEY2 {
+                -1
+            } else if k == key::KEY8 {
+                1
+            } else {
+                0
+            };
+            if dir != 0 {
+                st.sel = if dir < 0 {
+                    if st.sel == 0 { MANAGE_ITEMS - 1 } else { st.sel - 1 }
+                } else if st.sel + 1 >= MANAGE_ITEMS {
+                    0
+                } else {
+                    st.sel + 1
+                };
+                sync_scroll(api, st, true);
                 return 1;
             }
-            // Only allow exiting when unlocked; while locked, EXIT never bypasses the gate!
-            return u32::from(st.unlocked == 0);
-        }
-        if k == key::MENU || k == key::KEY5 {
-            return submit_pin(api, st);
+            if k == key::MENU || k == key::KEY5 {
+                on_manage_confirm(api, st);
+                return 1;
+            }
+        } else {
+            if st.lockout_ms > 0 {
+                return 1;
+            }
+            if let Some(d) = digit_for_key(k) {
+                if st.len < st.max_len {
+                    set_byte(&mut st.pin, st.len as usize, d);
+                    st.len += 1;
+                    st.err_ticks = 0;
+                    if st.stealth == 0 {
+                        api.play_beep(1);
+                    }
+                    if st.pin_mode == PIN_MODE_UNLOCK && st.expose_len != 0 && st.len == st.max_len {
+                        return submit_pin(api, st);
+                    }
+                }
+                return 1;
+            }
+            if k == key::EXIT {
+                if st.len > 0 {
+                    st.len -= 1;
+                    return 1;
+                }
+                if st.pin_mode == PIN_MODE_UNLOCK {
+                    return u32::from(st.unlocked == 0);
+                }
+                enter_manage(api, st);
+                return 1;
+            }
+            if k == key::MENU || k == key::KEY5 {
+                return submit_pin(api, st);
+            }
         }
     }
     0
@@ -209,7 +313,14 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 0,
             );
             refresh_status(api, st);
-            set_status_title(api, b"Passcode");
+            // Boot unlock passes start_arg == 1; Settings -> Security passes 0
+            if (param as usize) == 1 && st.is_set != 0 {
+                st.unlocked = 0;
+                enter_pin_mode(api, st, PIN_MODE_UNLOCK);
+            } else {
+                st.unlocked = 1;
+                enter_manage(api, st);
+            }
             1
         }
         KRX_OP_EVENT => {
@@ -220,12 +331,12 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             }
         }
         KRX_OP_RENDER => {
-            render(api, st);
+            call_block(api, if st.view == VIEW_MANAGE { 0 } else { 1 }, CMD_RENDER, st as *const State);
             1
         }
         KRX_OP_EXIT => {
             fill_bytes(&mut st.pin, 0);
-            let _ = byte_at(&st.pin, 0);
+            fill_bytes(&mut st.pin_first, 0);
             1
         }
         _ => 0,

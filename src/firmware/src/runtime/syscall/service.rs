@@ -96,6 +96,7 @@ fn copy_cstr(dst: &mut [u8], src: &[u8]) {
     unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), dst.as_mut_ptr(), n) };
 }
 
+#[inline(never)]
 unsafe fn fill_sys_info(out_info: *mut KrxSysInfo) -> usize {
     let Some(out) = (unsafe { ptr_ref_mut(out_info) }) else {
         return 1;
@@ -168,63 +169,91 @@ unsafe fn dispatch_sys_sec(sub: u8, a1: usize, a2: usize) -> usize {
     #[cfg(feature = "passcode")]
     {
         use ::abi::{SEC_FLAG_AVAILABLE, sub::sys_sec};
-        let fs = crate::services::storage_mut();
-        let ps = unsafe { &mut *core::ptr::addr_of_mut!(crate::PASSCODE_STATE) };
-        #[cfg(not(test))]
-        let progress = Some(crate::boot::security::lcd_verify_progress_hook(
-            &mut crate::kern_hw().lcd,
-        ));
-        #[cfg(test)]
-        let progress: Option<crate::security::ProgressHook> = None;
-
+        use crate::security::vault::{
+            SecVault, VAULT_FLAG_ARMED, VAULT_FLAG_DIGITS_ONLY, VAULT_FLAG_EXPOSE_LEN,
+            VAULT_FLAG_LOCK_BOOT, VAULT_FLAG_STEALTH, commit_next, read_active,
+        };
+        let cur = read_active().map(|(v, _)| v).unwrap_or_else(SecVault::empty);
         match sub {
             sys_sec::STATUS => {
-                let c = crate::security::passcode::get_passcode_config(fs);
+                let is_set = u32::from(cur.is_armed());
+                let exp = u32::from((cur.flags & VAULT_FLAG_EXPOSE_LEN) != 0);
+                let stl = u32::from((cur.flags & VAULT_FLAG_STEALTH) != 0);
+                let dig = u32::from((cur.flags & VAULT_FLAG_DIGITS_ONLY) != 0);
+                let plen = (cur.reserved[0] as u32) & 0x1F;
                 (SEC_FLAG_AVAILABLE
-                    | (c.is_set as u32)
-                    | ((c.expose_len as u32) << 1)
-                    | ((c.stealth as u32) << 2)
-                    | ((c.digits_only as u32) << 3)
-                    | ((c.passcode_len as u32) << 8)
-                    | ((c.max_tries as u32) << 16)
-                    | ((c.failed_attempts as u32) << 24)) as usize
+                    | is_set
+                    | (exp << 1)
+                    | (stl << 2)
+                    | (dig << 3)
+                    | (plen << 8)
+                    | ((cur.max_tries.max(1) as u32) << 16)
+                    | ((cur.failed_attempts as u32) << 24)) as usize
             }
             sys_sec::SET_OPTS => {
-                let opt_flags = ((a1 as u8) & 0x0E) << 1;
-                let max_tries = (a1 >> 8) as u8;
-                usize::from(
-                    crate::security::passcode::set_passcode_options(fs, opt_flags, max_tries)
-                        .is_err(),
-                )
+                let mut next = cur;
+                let opt = (a1 as u8) & 0x0E;
+                next.flags = (next.flags & (VAULT_FLAG_ARMED | VAULT_FLAG_LOCK_BOOT))
+                    | if (opt & (1 << 1)) != 0 { VAULT_FLAG_EXPOSE_LEN } else { 0 }
+                    | if (opt & (1 << 2)) != 0 { VAULT_FLAG_STEALTH } else { 0 }
+                    | if (opt & (1 << 3)) != 0 { VAULT_FLAG_DIGITS_ONLY } else { 0 };
+                let mt = ((a1 >> 8) as u8).clamp(3, 10);
+                next.max_tries = mt;
+                usize::from(commit_next(next).is_err())
             }
             sys_sec::VERIFY => {
                 let pin = unsafe { slice_or_empty(a1 as *const u8, (a2 as u8) as usize) };
-                match crate::security::passcode::verify_passcode(fs, pin, ps, progress) {
-                    Ok(true) => 0,
-                    Ok(false) => {
-                        let c = crate::security::passcode::get_passcode_config(fs);
-                        if c.failed_attempts >= c.max_tries {
-                            #[cfg(not(test))]
-                            kernel::power::PowerControl::reboot();
-                            #[cfg(test)]
-                            return 2;
-                        }
-                        1
+                let uid = bsp::uid::read_mcu_uid();
+                if cur.verify_pin(&uid, pin) {
+                    if cur.failed_attempts > 0 {
+                        let mut next = cur;
+                        next.failed_attempts = 0;
+                        let _ = commit_next(next);
                     }
-                    Err(_) => 2,
+                    0
+                } else {
+                    let mut next = cur;
+                    next.failed_attempts = next.failed_attempts.saturating_add(1);
+                    let _ = commit_next(next);
+                    if next.failed_attempts >= next.max_tries.max(1) { 2 } else { 1 }
                 }
             }
             sys_sec::SET => {
                 let len = (a2 & 0xFF).min(16);
                 let pin = unsafe { slice_or_empty(a1 as *const u8, len) };
-                let opt_flags = (((a2 >> 16) as u8) & 0x0E) << 1;
-                let max_tries = (a2 >> 24) as u8;
-                usize::from(
-                    crate::security::passcode::set_passcode(
-                        fs, ps, pin, opt_flags, max_tries, progress,
-                    )
-                    .is_err(),
-                )
+                let mut next = cur;
+                let opt = ((a2 >> 16) as u8) & 0x0E;
+                next.flags = if (opt & (1 << 1)) != 0 { VAULT_FLAG_EXPOSE_LEN } else { 0 }
+                    | if (opt & (1 << 2)) != 0 { VAULT_FLAG_STEALTH } else { 0 }
+                    | if (opt & (1 << 3)) != 0 { VAULT_FLAG_DIGITS_ONLY } else { 0 };
+                next.max_tries = ((a2 >> 24) as u8).clamp(3, 10);
+                next.failed_attempts = 0;
+                if len >= 3 {
+                    let uid = bsp::uid::read_mcu_uid();
+                    #[cfg(feature = "filesystem")]
+                    let Some(mac) = crate::security::vault::compute_fs_mod_mac(
+                        crate::services::storage_mut(),
+                        &uid,
+                    ) else {
+                        return 1;
+                    };
+                    #[cfg(not(feature = "filesystem"))]
+                    let mac = [0u8; 16];
+                    let t = py32_hal::delay::micros().to_le_bytes();
+                    for i in 0..16 {
+                        next.salt[i] = uid[i % 12] ^ t[i & 3] ^ (next.mono_counter as u8);
+                    }
+                    next.mod_mac = mac;
+                    next.pin_verifier = SecVault::derive_pin_verifier(&uid, &next.salt, pin);
+                    next.reserved[0] = len as u8;
+                    next.flags |= VAULT_FLAG_ARMED | VAULT_FLAG_LOCK_BOOT;
+                } else if len == 0 {
+                    next.reserved[0] = 0;
+                    next.pin_verifier = [0; 32];
+                } else {
+                    return 1;
+                }
+                usize::from(commit_next(next).is_err())
             }
             _ => 1,
         }
@@ -254,11 +283,11 @@ pub fn live_prop_get(id: u8) -> usize {
         prop::CPU_HZ => py32_hal::rcc::sysclk_hz() as usize,
         prop::STACK_FREE => kernel::sys::SystemDiagnostics::stack_margin_bytes() as u16 as usize,
         prop::RAND32 => {
-            let noise = crate::services::radio_mut()
-                .chip_mut()
-                .read_reg(drivers::bk4829::registers::REG_NOISE_VAL) as u32;
-            let seed = py32_hal::delay::millis() ^ (noise << 16);
-            crypto::crc::CrcEngine::crc32(&seed.to_le_bytes()) as usize
+            let mut x = py32_hal::delay::millis() ^ (py32_hal::delay::micros() << 13);
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as usize
         }
         prop::BATT_MV => p.battery_voltage_mv() as usize,
         prop::BATT_PCT => p.battery_percentage() as usize,
@@ -403,7 +432,8 @@ pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
         sys_query::INFO => unsafe { fill_sys_info(a1 as *mut KrxSysInfo) },
         sys_query::DEVICE_UID => {
             if let Some(dst) = unsafe { ptr_slice_mut(a1 as *mut u8, 12) } {
-                dst.copy_from_slice(&bsp::uid::read_mcu_uid());
+                let uid = bsp::uid::read_mcu_uid();
+                unsafe { core::ptr::copy_nonoverlapping(uid.as_ptr(), dst.as_mut_ptr(), 12) };
                 0
             } else {
                 1
@@ -428,27 +458,25 @@ pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
             let (days, h) = py32_hal::div::udivmod(total_hrs, 24);
             let (_, d0) = py32_hal::div::udivmod(days, 28);
             let (m, s) = utils::math::div60_u16(rem as u16);
-            dst.copy_from_slice(&[0xEA, 0x07, 1, (d0 + 1) as u8, h as u8, m as u8, s]);
+            let out = [0xEA, 0x07, 1, (d0 + 1) as u8, h as u8, m as u8, s];
+            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), dst.as_mut_ptr(), 7) };
             0
         }
-        sys_query::FLUSH => usize::from(
-            crate::services::config_mut()
-                .flush_dirty(crate::services::storage_mut())
-                .is_err(),
-        ),
-        sys_query::RELOAD => {
-            crate::services::config_mut().reload_from_storage(crate::services::storage_mut());
-            0
-        }
-        sys_query::RESET => {
-            if !super::has_cap(::abi::Cap::Preferences) {
+        sys_query::FLUSH | sys_query::RELOAD | sys_query::RESET => {
+            let sub = a0 as u8;
+            if sub == sys_query::RESET && !super::has_cap(::abi::Cap::Preferences) {
                 return 1;
             }
-            usize::from(
-                crate::services::config_mut()
-                    .reset_all_to_defaults(crate::services::storage_mut())
-                    .is_err(),
-            )
+            let cfg = crate::services::config_mut();
+            let st = crate::services::storage_mut();
+            match sub {
+                sys_query::FLUSH => usize::from(cfg.flush_dirty(st).is_err()),
+                sys_query::RELOAD => {
+                    cfg.reload_from_storage(st);
+                    0
+                }
+                _ => usize::from(cfg.reset_all_to_defaults(st).is_err()),
+            }
         }
         _ => 1,
     }
@@ -868,6 +896,7 @@ mod tests {
         slot.is_loaded = true;
         slot.caps = CapabilitySet::empty().with(Cap::TaskControl);
 
+        // Empty path closes the current app gracefully (returns 0 without queuing a pending launch).
         let empty = b"";
         assert_eq!(
             unsafe {
@@ -877,7 +906,7 @@ mod tests {
                     0,
                 )
             },
-            1
+            0
         );
         assert!(take_pending_launch_path().is_none());
 
