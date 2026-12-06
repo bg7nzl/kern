@@ -1,0 +1,66 @@
+# Backup-only build for a brand-new UV-K10 Pro.
+#
+# Purpose: flash ONLY the internal application region (stock bootloader and the
+# external 2 MB SPI flash are untouched), then boot with storage unmounted and
+# dump the raw stock SPI flash over RigWire before anything formats it.
+#
+# Features:
+#   wire = true              -> RigWire `dump flash/mem` is available
+#   filesystem = true        -> PY25Q16 driver exists (`hw.filesystem.dev`)
+#   no_storage_format = true -> storage mount/format is skipped entirely
+#   krx_* = false            -> no app runtime / no launcher workload
+#
+# Flash this with the stock serial bootloader (hold PTT + power on, 38400).
+
+[project]
+name = "kern-backup"
+version = "0.1.0"
+authors = ["kern-team"]
+edition_string = "Kern OS backup"
+chip = "PY32F071xB"
+flash_budget = 120832
+flash_ceiling = 120832
+ram_budget = 16384
+
+[target]
+device = "UV-K10Pro"
+cpu_clock = 48
+nav_layout = "k1"
+
+[features.hardware]
+radio = true
+fm_radio = true
+uart = true
+usb = true
+usb_cdc = true
+wire = true
+usb_msc = false
+usb_msc_fat = false
+
+[features.storage_security]
+filesystem = true
+secure_fs = false
+passcode = false
+app_hibernation = false
+
+[features.runtime]
+krx_native = true
+krx_paged = false
+
+[features.provisioning]
+provision_apps = false
+provision_rogers = false
+extra_rogers = false
+boot_assets = false
+boot_jingle = false
+
+[features.display]
+animations = false
+i18n = false
+grayscale = false
+
+[features.diagnostics]
+overclock_72mhz = false
+
+[features.backup]
+no_storage_format = true

@@ -22,6 +22,8 @@ use py32_pac as pac;
 
 pub mod apps;
 pub mod boot;
+#[cfg(all(feature = "bringup", not(test)))]
+pub mod bringup;
 pub mod build_info;
 pub mod config;
 pub mod data;
@@ -412,8 +414,15 @@ fn init_subsystems() -> (&'static mut SystemHardware<'static>, u32) {
 #[entry]
 fn main() -> ! {
     let (hw, boot_start_ms) = init_subsystems();
-    let adc = boot::run(hw);
-    handoff(hw);
 
-    system::run_system_loop(hw, adc, boot_start_ms);
+    #[cfg(feature = "bringup")]
+    bringup::run(hw, boot_start_ms);
+
+    #[cfg(not(feature = "bringup"))]
+    {
+        let adc = boot::run(hw);
+        handoff(hw);
+
+        system::run_system_loop(hw, adc, boot_start_ms);
+    }
 }

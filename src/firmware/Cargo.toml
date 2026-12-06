@@ -16,6 +16,7 @@ gfx = { path = "../gfx", default-features = false }
 cortex-m = { workspace = true }
 cortex-m-rt = { workspace = true }
 heapless = { workspace = true }
+embedded-hal = { workspace = true }
 kernfs = { path = "../fs" }
 crypto = { path = "../crypto" }
 utils = { path = "../util" }
@@ -84,3 +85,11 @@ swd_debug = ["bsp/swd_debug", "drivers/swd_debug"]
 full = ["default", "passcode"]
 security = ["filesystem", "secure_fs", "passcode"]
 lean = ["radio"]
+
+# 🔧 Bring-up harness: every K10 Pro peripheral driver instantiated and initialized,
+# no orchestrator/apps/runtime. UART command loop for one-at-a-time validation.
+bringup = ["radio", "fm_radio", "filesystem", "uart", "usb", "usb_cdc", "target_k10pro"]
+
+# 🔒 Backup-only build: never mount or format the stock SPI flash. Boots unmounted
+# so RigWire FACET_SYS_DEBUG can dump the raw 2 MB (and 0x010000 calibration) first.
+no_storage_format = []

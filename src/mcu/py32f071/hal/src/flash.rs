@@ -58,15 +58,11 @@ impl InternalFlash {
                 FLASH_SR.write_volatile(SR_WRPERR);
                 return Err(FlashError::WriteProtected);
             }
-            if (sr & SR_PGERR) != 0 {
-                FLASH_SR.write_volatile(SR_PGERR);
-                return Err(FlashError::ProgramError);
-            }
             let mut eop_t = FLASH_WAIT_TIMEOUT;
             while (FLASH_SR.read_volatile() & SR_EOP) == 0 {
                 eop_t -= 1;
                 if eop_t == 0 {
-                    break;
+                    return Err(FlashError::Timeout);
                 }
             }
             FLASH_SR.write_volatile(SR_EOP);
@@ -89,7 +85,7 @@ impl InternalFlash {
                 FLASH_KEYR.write_volatile(KEY1);
                 FLASH_KEYR.write_volatile(KEY2);
             }
-            FLASH_SR.write_volatile(SR_EOP | SR_WRPERR | SR_PGERR);
+            FLASH_SR.write_volatile(SR_EOP | SR_WRPERR);
             FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_PER | CR_EOPIE);
             (aligned as *mut u32).write_volatile(0xFFFF_FFFF);
             let res = Self::wait_flash_done_ram();
@@ -117,7 +113,7 @@ impl InternalFlash {
                 FLASH_KEYR.write_volatile(KEY1);
                 FLASH_KEYR.write_volatile(KEY2);
             }
-            FLASH_SR.write_volatile(SR_EOP | SR_WRPERR | SR_PGERR);
+            FLASH_SR.write_volatile(SR_EOP | SR_WRPERR);
             FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_PG | CR_EOPIE);
 
             let dest = aligned as *mut u32;
@@ -136,7 +132,21 @@ impl InternalFlash {
             let res = Self::wait_flash_done_ram();
             FLASH_CR.write_volatile(FLASH_CR.read_volatile() & !(CR_PG | CR_EOPIE));
             FLASH_CR.write_volatile(FLASH_CR.read_volatile() | CR_LOCK);
-            res
+            res?;
+
+            // Read the page back: a program that did not start is otherwise
+            // indistinguishable from success on PY32.
+            let mut j = 0usize;
+            while j < FLASH_PAGE_SIZE / 4 {
+                let off = j * 4;
+                let expect =
+                    u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
+                if dest.add(j).read_volatile() != expect {
+                    return Err(FlashError::ProgramError);
+                }
+                j += 1;
+            }
+            Ok(())
         }
     }
 
@@ -226,6 +236,53 @@ impl InternalFlash {
             }
             Self::program_page_ram(aligned, data)
         })
+    }
+
+    /// Copies a staged image from `src` to `dst` (both on-chip flash), erasing
+    /// each destination page first, then resets the MCU.
+    ///
+    /// The copy loop runs entirely from `.data.ramfunc` in SRAM, so the pages
+    /// the running application executes from can be erased safely. `src` must
+    /// not overlap `dst` and `len` must be a multiple of [`FLASH_PAGE_SIZE`].
+    ///
+    /// # Safety
+    ///
+    /// The caller must have validated the staged image. After this call the
+    /// previous application image is gone; the only exit is a full MCU reset.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
+    #[inline(never)]
+    pub unsafe fn copy_and_reset(src: u32, dst: u32, len: u32) -> ! {
+        unsafe {
+            core::arch::asm!("cpsid i", options(nomem, nostack, preserves_flags));
+
+            let mut off = 0u32;
+            while off < len {
+                // Snapshot the source page before the destination is touched.
+                let mut page = core::mem::MaybeUninit::<[u8; FLASH_PAGE_SIZE]>::uninit();
+                let ptr = page.as_mut_ptr() as *mut u8;
+                let src_words = (src + off) as *const u32;
+                let mut word = 0usize;
+                while word < FLASH_PAGE_SIZE / 4 {
+                    let value = src_words.add(word).read_volatile().to_le_bytes();
+                    core::ptr::write_volatile(ptr.add(word * 4), value[0]);
+                    core::ptr::write_volatile(ptr.add(word * 4 + 1), value[1]);
+                    core::ptr::write_volatile(ptr.add(word * 4 + 2), value[2]);
+                    core::ptr::write_volatile(ptr.add(word * 4 + 3), value[3]);
+                    word += 1;
+                }
+                let page = page.assume_init();
+
+                let _ = Self::erase_page_ram(dst + off);
+                let _ = Self::program_page_ram(dst + off, &page);
+                off += FLASH_PAGE_SIZE as u32;
+            }
+
+            // Reset through AIRCR and keep executing from SRAM until it lands.
+            core::ptr::write_volatile(0xE000_ED0C as *mut u32, 0x05FA_0004);
+            loop {
+                core::arch::asm!("wfi");
+            }
+        }
     }
 
     /// Reads raw 32-bit `FLASH_OPTR` register from Flash controller.

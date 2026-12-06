@@ -149,6 +149,7 @@ dependencies = [
  "cortex-m-rt",
  "crypto",
  "drivers",
+ "embedded-hal 1.0.0",
  "gfx",
  "heapless",
  "kernel",

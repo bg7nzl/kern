@@ -7,14 +7,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
     let is_k10pro = env::var_os("CARGO_FEATURE_TARGET_K10PRO").is_some();
-    let (flash_origin, flash_len, target_label) = if is_k10pro {
-        ("0x08002000", "120K", "UV-K10 Pro / PY32")
+    // K10 Pro stock bootloader requires the application SP to stay below
+    // 0x2000_4000 (the top 0x100 bytes are the bootloader's mailbox), so the
+    // K10 linker region ends at 0x2000_3F00. UV-K1/K5v3 keep the full 16K.
+    let (flash_origin, flash_len, ram_len, target_label) = if is_k10pro {
+        ("0x08002000", "120K", "0x3F00", "UV-K10 Pro / PY32")
     } else {
-        ("0x08002800", "118K", "UV-K1 / PY32")
+        ("0x08002800", "118K", "16K", "UV-K1 / PY32")
     };
     let memory_x = format!(
-        "MEMORY\n{{\n  FLASH (rx) : ORIGIN = {}, LENGTH = {}\n  RAM (rwx)  : ORIGIN = 0x20000000, LENGTH = 16K\n}}\n",
-        flash_origin, flash_len
+        "MEMORY\n{{\n  FLASH (rx) : ORIGIN = {}, LENGTH = {}\n  RAM (rwx)  : ORIGIN = 0x20000000, LENGTH = {}\n}}\n",
+        flash_origin, flash_len, ram_len
     );
 
     // Put `memory.x` in our output directory and ensure it's

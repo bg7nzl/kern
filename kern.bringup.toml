@@ -1,0 +1,68 @@
+# Bring-up baseline: every K10 Pro peripheral driver compiled and linked,
+# but no runtime / apps / protocol / UI features. Add features one at a time.
+#
+# Drivers pulled in by this profile:
+#   radio        -> BK4829
+#   fm_radio     -> BK1080
+#   target_k10pro-> Si4732 + GNSS (ATGM336H) + RGB backlight
+#   filesystem   -> PY25Q16 + KernFS
+#   uart/usb     -> USART / USB FS
+#   display      -> ST7565 (firmware links drivers with `display` always on)
+#   audio/backlight/battery/keyboard -> unconditional drivers
+#
+# Deliberately OFF: krx_native/krx_paged, wire, animations, provisioning,
+# secure_fs/passcode, usb_msc, i18n, grayscale, overclock menu.
+
+[project]
+name = "kern-bringup"
+version = "0.1.0"
+authors = ["kern-team"]
+edition_string = "Kern OS bring-up"
+chip = "PY32F071xB"
+flash_budget = 120832
+flash_ceiling = 120832
+ram_budget = 16384
+
+[target]
+device = "UV-K10Pro"
+cpu_clock = 48
+nav_layout = "k1"
+
+[features.hardware]
+radio = true
+fm_radio = true
+uart = true
+usb = true
+usb_cdc = true
+wire = false
+usb_msc = false
+usb_msc_fat = false
+
+[features.storage_security]
+filesystem = true
+secure_fs = false
+passcode = false
+app_hibernation = false
+
+[features.runtime]
+krx_native = false
+krx_paged = false
+
+[features.provisioning]
+provision_apps = false
+provision_rogers = false
+extra_rogers = false
+boot_assets = false
+boot_jingle = false
+
+[features.display]
+animations = false
+i18n = false
+grayscale = false
+
+[features.diagnostics]
+overclock_72mhz = false
+
+# Harness: instantiate/init every K10 Pro driver and run the UART self-test loop.
+[features.bringup]
+bringup = true

@@ -72,16 +72,16 @@ pub const FLASH_OPTR_IWDG_STOP: u32 = 1 << 15;
 
 // ── SR / CR Bit Definitions ────────────────────────────────────────────────
 
-pub const SR_BSY: u32 = 1 << 0;
-pub const SR_EOP: u32 = 1 << 1;
+pub const SR_EOP: u32 = 1 << 0;
 pub const SR_WRPERR: u32 = 1 << 4;
-pub const SR_PGERR: u32 = 1 << 5;
-pub const SR_ERR_MASK: u32 = SR_WRPERR | SR_PGERR;
+pub const SR_OPTVERR: u32 = 1 << 15;
+pub const SR_BSY: u32 = 1 << 16;
+pub const SR_ERR_MASK: u32 = SR_WRPERR | SR_OPTVERR;
 
 pub const CR_PG: u32 = 1 << 0;
 pub const CR_PER: u32 = 1 << 1;
 pub const CR_MER: u32 = 1 << 2;
-pub const CR_PGSTRT: u32 = 1 << 16;
+pub const CR_PGSTRT: u32 = 1 << 19;
 pub const CR_EOPIE: u32 = 1 << 24;
 pub const CR_LOCK: u32 = 1 << 31;
 

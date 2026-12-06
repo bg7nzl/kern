@@ -235,7 +235,11 @@ pub fn mount_or_format<'a>(
         let blank = is_superblocks_blank(filesystem);
         let raw_calib = crate::services::staging_buf();
         let has_hw_calib = rescue_raw_calibration(filesystem, raw_calib);
-        let do_format = if blank {
+        let do_format = if cfg!(feature = "no_storage_format") {
+            // Backup build: never format/erase the stock SPI flash. Boot with storage
+            // unmounted so RigWire FACET_SYS_DEBUG can dump the raw 2 MB first.
+            false
+        } else if blank {
             true
         } else if crate::system::admits_physical_input() {
             confirm_corrupt_format(lcd, key_scanner, radio, has_hw_calib)
