@@ -37,7 +37,6 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
         if st.scanned != 0 {
             api.draw_text(64, 39, b"Bind Screenshot in Buttons", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
         }
-        dither_rect(api, 0, 53, 128, 1, 8);
         draw_key_badge_right(api, 125, 55, b"E", b"Back");
         return;
     }
@@ -74,17 +73,20 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
             if ty + 12 > 8 && ty < 53 {
                 let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
                 let name = unsafe { st.names.get_unchecked(i as usize) };
-                let nlen = cstr_len(name).min(20);
-                if multi {
+                let nlen = cstr_len(name).min(18);
+                let tx_lbl = if multi {
                     if checked {
                         api.fill_rect(5, ty + 2, 5, 5, fg);
                     } else {
                         api.draw_rect(5, ty + 2, 5, 5, fg);
                     }
-                    api.draw_text(13, ty + 7, subslice(name, 0, nlen), FONT_TOMTHUMB, fg, ALIGN_LEFT);
+                    13
                 } else {
-                    api.draw_text(6, ty + 7, subslice(name, 0, nlen), FONT_TOMTHUMB, fg, ALIGN_LEFT);
-                }
+                    api.draw_rect(5, ty + 1, 8, 7, fg);
+                    api.fill_rect(7, ty + 5, 4, 2, fg);
+                    16
+                };
+                api.draw_text(tx_lbl, ty + 7, subslice(name, 0, nlen), FONT_TOMTHUMB, fg, ALIGN_LEFT);
             }
         } else if layout == LAYOUT_LARGE {
             let col = (i & 1) as i16;

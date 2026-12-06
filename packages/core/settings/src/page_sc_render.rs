@@ -37,6 +37,9 @@ fn push_sc_entry(
         *sc.app_hashes.get_unchecked_mut(idx) = hash_app_action(full, aid);
         *sc.app_icons.get_unchecked_mut(idx) = aicon;
     }
+    if aid != 0 {
+        sc.app_is_action |= 1u16 << idx;
+    }
     let dst = unsafe { sc.app_names.get_unchecked_mut(idx) };
     fill_bytes(dst, 0);
     let _ = copy_bytes(dst, 0, subslice(label, 0, label.len().min(11)));
@@ -50,6 +53,7 @@ fn push_sc_entry(
 #[inline(never)]
 fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
     let _ = api.read_file(b"/pref/keys.cfg", &mut st.sc_mut().keys_cfg);
+    st.sc_mut().app_is_action = 0;
     let mut ent_slot = core::mem::MaybeUninit::<KrxDirEntry>::uninit();
     let ent = unsafe { ent_slot.assume_init_mut() };
     let mut pbuf_slot = core::mem::MaybeUninit::<[u8; 32]>::uninit();
@@ -90,7 +94,7 @@ fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
                 }
                 s += 1;
             }
-            if act_off > 0 && act_sz >= 20 {
+            if act_sz >= 20 {
                 let abuf = subslice_mut(&mut st.sheet_buf, 0, act_sz.min(196));
                 let alen = api.read_file_at(full, act_off, abuf) as usize;
                 if alen >= 20 {
@@ -109,19 +113,13 @@ fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
                 }
             }
         }
-        if !found_act && !is_mod_name(short) && n < MAX_SC_APPS {
-            let stem = if short.len() > 4 && byte_at(short, short.len() - 4) == b'.' {
-                short.len() - 4
-            } else {
-                short.len()
-            };
+        if !found_act && !is_mod_name(short) {
             let sc = unsafe { &mut st.cache.sc };
-            push_sc_entry(sc, &mut n, full, 0, aicon, subslice(short, 0, stem));
+            push_sc_entry(sc, &mut n, full, 0, aicon, subslice(short, 0, short.len().saturating_sub(4)));
         }
     }
     st.sc_mut().app_n = n as u8;
     st.sc_scope = 0;
-    st.top_row = 0;
     enter_view(api, st, VIEW_SHORTCUTS, b"Shortcuts", 16);
 }
 

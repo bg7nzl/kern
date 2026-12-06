@@ -38,6 +38,7 @@ fn cur_count(st: &SharedState) -> u8 {
         VIEW_SUBMENU => st.slice_count,
         VIEW_SHORTCUTS => 21,
         VIEW_BANDPLANS => st.bp_count,
+        VIEW_SC_PICK => st.sc_target_count,
         _ => 0,
     }
 }
@@ -228,13 +229,14 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
         finish_list_frame(api, st.cur_y, count);
     } else {
         // Table-driven subview render dispatch `(page_id, cmd)`
-        const VIEW_PAGES: [(u8, u8); 4] = [
+        const VIEW_PAGES: [(u8, u8); 5] = [
             (PAGE_CAT_RENDER, CMD_CAT_RENDER),
             (PAGE_SUB_RENDER, CMD_CAT_RENDER),
             (PAGE_SC_RENDER, CMD_SC_RENDER),
             (PAGE_BANDPLANS, CMD_BP_RENDER),
+            (PAGE_SC_OPS, CMD_SC_PICK_RENDER),
         ];
-        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(3)) };
+        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(4)) };
         run_page(api, pg, st, cmd, 0);
         finish_list_frame(api, st.cur_y, cur_count(st));
     }

@@ -143,6 +143,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                 chain_page(PAGE_SC_OPS, CMD_SC_OPEN, st.sel)
             }
         }
+        VIEW_SC_PICK => chain_page(PAGE_SC_OPS, CMD_SC_APPLY_PICK, st.sel),
         VIEW_BANDPLANS => {
             if st.bp_count > 0 {
                 chain_page(PAGE_BANDPLANS, CMD_BP_TOGGLE, st.bp_sel)
@@ -162,6 +163,12 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
     }
     match st.view {
         VIEW_HOME => 0,
+        VIEW_SC_PICK => {
+            st.sel = st.sc_slot.saturating_add(2);
+            scroll_adjust(st, st.sel, 21, false);
+            enter_view(api, st, VIEW_SHORTCUTS, b"Shortcuts", -16);
+            1
+        }
         VIEW_CATEGORY => {
             st.sel = st.saved_home_sel;
             st.top_row = st.saved_home_top;

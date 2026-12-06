@@ -72,16 +72,12 @@ fn sync_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
     } else {
         21
     };
+    // Center-biased look-ahead scrolling so upcoming rows/tiles are always visible ahead of focus
     let row_y = ty_raw - 10;
-    let mut ty = st.target_y;
-    if row_y < ty {
-        ty = row_y;
-    } else if row_y + item_h > ty + 42 {
-        ty = row_y + item_h - 42;
-    }
+    let ideal = row_y + (item_h >> 1) - 21;
     let last_y = tile_coords(st.count.saturating_sub(1), st.layout_mode).1 - 10;
     let max_scroll = (last_y + item_h - 42).max(0);
-    st.target_y = ty.clamp(0, max_scroll);
+    st.target_y = ideal.clamp(0, max_scroll);
     st.target_sx = tx;
     st.target_sy = ty_raw;
     if !anim || api.prop_get(kern_sdk::prop::UI_ANIMATIONS) == 0 {

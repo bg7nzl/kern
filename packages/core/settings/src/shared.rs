@@ -30,6 +30,7 @@ pub const VIEW_CATEGORY: u8 = 1;
 pub const VIEW_SUBMENU: u8 = 2;
 pub const VIEW_SHORTCUTS: u8 = 3;
 pub const VIEW_BANDPLANS: u8 = 4;
+pub const VIEW_SC_PICK: u8 = 5;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
 pub const CAT_COUNT: u8 = 12;
@@ -173,6 +174,7 @@ pub const CMD_SC_LOAD: u8 = 0;
 pub const CMD_SC_OPEN: u8 = 1;
 pub const CMD_SC_APPLY_PICK: u8 = 2;
 pub const CMD_SC_TOGGLE_DRAWER: u8 = 3;
+pub const CMD_SC_PICK_RENDER: u8 = 4;
 
 // Page 8: Bandplans
 pub const CMD_BP_LOAD: u8 = 0;
@@ -258,6 +260,7 @@ pub struct ShortcutCache {
     pub app_hashes: [u16; MAX_SC_APPS],
     pub app_names: [[u8; 12]; MAX_SC_APPS],
     pub app_icons: [u8; MAX_SC_APPS],
+    pub app_is_action: u16,
     pub app_n: u8,
 }
 
