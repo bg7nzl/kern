@@ -142,16 +142,20 @@ impl ResolvedStatusPlan {
             }
         };
 
-        // P0: Active TX pill is always surfaced across every visible context
-        if (ind.rf_flags & SystemIndicators::RF_TX_ACTIVE) != 0 {
+        // P0: Active TX (↑) / RX (↓) arrows; both close together when full-duplex/dual.
+        // No idle Antenna glyph is shown by default when merely tuned.
+        let tx = (ind.rf_flags & SystemIndicators::RF_TX_ACTIVE) != 0;
+        let rx = (ind.rf_flags & SystemIndicators::RF_RX_OPEN) != 0;
+        if tx {
             push(&mut plan, Icon::Tx);
+            if rx {
+                push(&mut plan, Icon::Rx);
+            }
         } else if ctx != StatusBarContext::IconicRadio && ctx != StatusBarContext::MinimalOverlay {
             // Outside VFO/Radio canvas: show live iconic RF state (never text!)
-            if (ind.rf_flags & SystemIndicators::RF_RX_OPEN) != 0 {
+            if rx {
                 plan.signal_level = Some(ind.rssi_bars.clamp(1, 4));
-                push(&mut plan, Icon::Antenna);
-            } else if (ind.rf_flags & SystemIndicators::RF_TUNED) != 0 {
-                push(&mut plan, Icon::Antenna);
+                push(&mut plan, Icon::Rx);
             }
             if (ind.rf_flags & SystemIndicators::RF_SCANNING) != 0 {
                 push(&mut plan, Icon::Scan);
@@ -238,14 +242,33 @@ mod tests {
         assert!(home.visible);
         assert!(!home.show_title);
         assert_eq!(home.signal_level, Some(3));
-        assert!(home.icons().contains(&Icon::Antenna));
+        assert!(home.icons().contains(&Icon::Rx));
+        assert!(!home.icons().contains(&Icon::Antenna));
         assert!(home.icons().contains(&Icon::Flashlight));
 
-        // Radio canvas suppresses duplicate RSSI/Antenna but preserves Torch!
+        // Idle tuned (no RX/TX active) must not show a default Antenna icon
+        let idle_ind = SystemIndicators {
+            rf_flags: SystemIndicators::RF_TUNED,
+            ..Default::default()
+        };
+        let idle = ResolvedStatusPlan::resolve(StatusBarContext::IconicHome, &idle_ind);
+        assert!(!idle.icons().contains(&Icon::Antenna));
+        assert!(!idle.icons().contains(&Icon::Rx));
+        assert!(!idle.icons().contains(&Icon::Tx));
+
+        // Simultaneous TX + RX shows both up and down arrows adjacent
+        let duplex_ind = SystemIndicators {
+            rf_flags: SystemIndicators::RF_TX_ACTIVE | SystemIndicators::RF_RX_OPEN,
+            ..Default::default()
+        };
+        let duplex = ResolvedStatusPlan::resolve(StatusBarContext::IconicHome, &duplex_ind);
+        assert_eq!(duplex.icons(), &[Icon::Tx, Icon::Rx]);
+
+        // Radio canvas suppresses duplicate RSSI/Rx but preserves Torch!
         let radio = ResolvedStatusPlan::resolve(StatusBarContext::IconicRadio, &ind);
         assert!(!radio.show_title);
         assert_eq!(radio.signal_level, None);
-        assert!(!radio.icons().contains(&Icon::Antenna));
+        assert!(!radio.icons().contains(&Icon::Rx));
         assert!(radio.icons().contains(&Icon::Flashlight));
 
         // TitledApp shows title AND live background RF/RSSI + Torch

@@ -754,7 +754,7 @@ impl Orchestrator {
             }
             Event::Key {
                 code: KeyCode::Exit,
-                state: KeyState::Pressed,
+                state: KeyState::Released,
             } => {
                 if self.active_app_id != APP_ID_LAUNCHER {
                     self.pop_active_app();

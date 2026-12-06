@@ -384,13 +384,13 @@ impl BatteryDriver {
                     }
                     // Allow slow downward IR-compensated OCV tracking during long TX so a dying
                     // pack still triggers low/critical protection instead of freezing forever.
-                    let i_est_ma: u32 = match periph.tx_power_level {
-                        0 => 500,
-                        1 => 1000,
-                        _ => 1500,
-                    };
                     let r_mohm = self.internal_res_m_ohm.max(100) as u32;
-                    let ir_comp_mv = raw_mv.saturating_add(((i_est_ma * r_mohm) / 1000) as u16);
+                    let sag_comp = match periph.tx_power_level {
+                        0 => r_mohm >> 1,              // 0.5 A * R
+                        1 => r_mohm,                   // 1.0 A * R
+                        _ => r_mohm + (r_mohm >> 1),   // 1.5 A * R
+                    };
+                    let ir_comp_mv = raw_mv.saturating_add(sag_comp as u16);
                     if ir_comp_mv < self.pre_tx_ocv {
                         self.pre_tx_ocv = Self::ema_u16(self.pre_tx_ocv, ir_comp_mv, 4);
                     }
@@ -398,35 +398,41 @@ impl BatteryDriver {
                 self.tx_recovery_ticks = 125;
             } else {
                 self.tx_recovery_ticks -= 1;
-                if sm + 15 >= self.pre_tx_ocv {
-                    self.tx_recovery_ticks = 0;
+                // Track rebounding terminal voltage upward across the full recovery window so
+                // electrochemical relaxation after PA/BK4829 release never trips charging.
+                if sm > self.base_mv {
                     self.base_mv = sm;
                 }
             }
             self.charge_counter = 0;
             self.ocv_mv = self.pre_tx_ocv;
         } else if !self.is_charging {
-            if sm >= self.base_mv + 35 {
+            // Require a sustained charger jump above BOTH the tracked floor (+60 mV) AND
+            // resting open-circuit voltage (+35 mV) for 8 consecutive ticks. Rebounding
+            // after PA, speaker, backlight, or BK4829 load removal only returns toward
+            // resting OCV and will never falsely register as charging.
+            if sm >= self.base_mv.saturating_add(60) && sm >= self.ocv_mv.saturating_add(35) {
                 self.charge_counter = self.charge_counter.saturating_add(1);
-                if self.charge_counter >= 3 {
+                if self.charge_counter >= 8 {
                     self.is_charging = true;
                     self.base_mv = sm;
                     self.ocv_mv = sm;
                 }
             } else {
                 self.charge_counter = self.charge_counter.saturating_sub(1);
-                if sm < self.base_mv {
+                if sm < self.base_mv || sm <= self.ocv_mv {
                     self.base_mv = sm;
+                    self.drift_counter = 0;
                 } else {
                     self.drift_counter = self.drift_counter.saturating_add(1);
-                    if self.drift_counter >= 25 {
+                    if self.drift_counter >= 15 {
                         self.base_mv += 1;
                         self.drift_counter = 0;
                     }
                 }
                 let shift = if sm <= self.ocv_mv && self.ocv_mv - sm <= 25 {
                     5
-                } else if sm > self.ocv_mv && sm < self.base_mv + 35 {
+                } else if sm > self.ocv_mv && sm < self.base_mv.saturating_add(60) {
                     6
                 } else {
                     0
@@ -659,5 +665,68 @@ mod tests {
             bat2.ocv_mv < start_ocv,
             "long TX on dying pack must pull OCV downward"
         );
+    }
+
+    #[test]
+    fn test_pa_release_rebound_never_triggers_false_charging() {
+        let mut bat = BatteryDriver::new();
+        let rx = PeripheralState::default();
+        let tx = PeripheralState {
+            tx_active: true,
+            tx_power_level: 2,
+            ..Default::default()
+        };
+
+        let mv_to_adc = |mv: u32| ((mv * 2227) / 7600) as u16;
+
+        // Resting at 7800 mV
+        for _ in 0..5 {
+            let s = bat.sample(mv_to_adc(7800), 3300, 250, &rx, PowerProfile::Balanced);
+            assert!(!s.is_charging);
+        }
+
+        // Key down TX PA: voltage sags 350 mV to 7450 mV
+        for _ in 0..10 {
+            let s = bat.sample(mv_to_adc(7450), 3300, 250, &tx, PowerProfile::Balanced);
+            assert!(!s.is_charging);
+        }
+
+        // Release PTT: voltage rebounds from 7450 -> 7780 -> 7810 mV over recovery
+        for mv in [7550u32, 7650, 7720, 7770, 7790, 7800, 7805, 7805, 7805, 7805] {
+            let s = bat.sample(mv_to_adc(mv), 3300, 250, &rx, PowerProfile::Balanced);
+            assert!(
+                !s.is_charging,
+                "TX rebound to {} mV falsely triggered charging!",
+                mv
+            );
+        }
+
+        // Non-TX load sag (e.g. speaker PA / BK4829 burst) to 7650 mV then rebound to 7800 mV
+        for _ in 0..6 {
+            let s = bat.sample(mv_to_adc(7650), 3300, 250, &rx, PowerProfile::Balanced);
+            assert!(!s.is_charging);
+        }
+        for _ in 0..12 {
+            let s = bat.sample(mv_to_adc(7800), 3300, 250, &rx, PowerProfile::Balanced);
+            assert!(
+                !s.is_charging,
+                "Non-TX load rebound falsely triggered charging!"
+            );
+        }
+
+        // Genuine charger plugged in (+200 mV sustained above OCV -> 8000 mV)
+        // First finish any remaining TX recovery ticks
+        for _ in 0..130 {
+            bat.sample(mv_to_adc(7800), 3300, 250, &rx, PowerProfile::Balanced);
+        }
+        let mut charged = false;
+        for _ in 0..20 {
+            let s = bat.sample(mv_to_adc(8050), 3300, 250, &rx, PowerProfile::Balanced);
+            if s.is_charging {
+                charged = true;
+                break;
+            }
+        }
+        assert!(charged, "Genuine +250 mV charger voltage must detect charging");
     }
 }
