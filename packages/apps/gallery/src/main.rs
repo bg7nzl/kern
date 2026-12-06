@@ -1,4 +1,4 @@
-//! `gallery.krx` — Screenshot Capture, Multi-Layout Animated Gallery & Media Hub (`P1 v2`).
+//! `gallery.krx` — Zero-Lag Multi-Layout Animated Gallery, Hold-M Options & Media Hub (`P1 v2`).
 #![no_std]
 #![no_main]
 
@@ -16,6 +16,16 @@ static mut STATE: core::mem::MaybeUninit<GalleryState> = core::mem::MaybeUninit:
 #[inline(never)]
 fn run_pg(api: &KrxApiTable, st: &mut GalleryState, pg: u8, cmd: u8) -> u32 {
     call_paged(api, pg, st, cmd)
+}
+
+#[inline(never)]
+fn ease(cur: &mut i16, target: i16) -> bool {
+    let d = target - *cur;
+    if d == 0 {
+        return false;
+    }
+    *cur += if d > 0 { (d + 3) >> 2 } else { (d - 3) >> 2 };
+    true
 }
 
 #[inline(never)]
@@ -87,41 +97,34 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
     if ev.kind == KRX_EV_TICK {
         let mut dirty = false;
         let dt = (ev.payload as u16).max(16);
-        if st.held_key != 0 {
-            if st.repeat_ms > dt {
-                st.repeat_ms -= dt;
-            } else {
-                let d = nav_delta(
-                    st.held_key - 1,
-                    api.prop_get(prop::NAV_LAYOUT) != 0,
-                    st.layout_mode,
-                    st.view == VIEW_GRID,
-                );
-                if d != 0 {
-                    step_sel(api, st, d);
+
+        // Defer initial scan by 1 tick so open key-beep finishes cleanly with zero lag!
+        if st.view == VIEW_GRID {
+            if st.scanned < 2 {
+                st.scanned += 1;
+                if st.scanned == 2 {
+                    let _ = run_pg(api, st, PAGE_SCAN, 0);
                     dirty = true;
                 }
-                st.repeat_ms = 55 + (api.prop_get(prop::REPEAT_RATE).min(3) as u16) * 25;
-            }
-        }
-        if st.view == VIEW_GRID {
-            if st.scanned == 0 {
-                st.scanned = 1;
-                let _ = run_pg(api, st, PAGE_SCAN, 0);
-                dirty = true;
             } else if st.thumb_cursor < st.count {
-                let idx = st.thumb_cursor;
-                st.thumb_cursor += 1;
-                let _ = run_pg(api, st, PAGE_DECODE, idx.wrapping_add(1));
-                dirty = true;
+                // Pace thumbnail decoding (1 every 2 ticks) so navigation never lags!
+                st.hud_div = st.hud_div.wrapping_add(1);
+                if (st.hud_div & 1) == 0 {
+                    let idx = st.thumb_cursor;
+                    st.thumb_cursor += 1;
+                    let _ = run_pg(api, st, PAGE_DECODE, idx.wrapping_add(1));
+                    dirty = true;
+                }
             }
-            if run_pg(api, st, PAGE_SCAN, 2) != 0 {
+            // Pure-RAM ease animations (ZERO SPI page swaps on idle ticks!)
+            if ease(&mut st.cur_y, st.target_y)
+                | ease(&mut st.sel_x, st.target_sx)
+                | ease(&mut st.sel_y, st.target_sy)
+            {
                 dirty = true;
             }
         } else {
-            if st.slide_x != 0 {
-                let sx = st.slide_x;
-                st.slide_x -= if sx > 0 { (sx + 3) >> 2 } else { (sx - 3) >> 2 };
+            if ease(&mut st.slide_x, 0) {
                 dirty = true;
             }
             if st.hud_target == 0 && st.hud_timer_ms > 0 {
@@ -174,7 +177,7 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             st.sel_mask = 0;
             st.view = VIEW_GRID;
             st.from_intent = 0;
-            st.scanned = 0;
+            st.scanned = 1;
             st.thumb_cursor = 0;
             set_fullscreen_bar(api, st, false);
             return 1;
@@ -183,8 +186,31 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
     }
     if ev.kind == KRX_EV_KEY {
         let k = ev.key;
+        if ev.payload == key::STATE_HELD {
+            if (k == key::MENU || k == key::KEY5) && st.view == VIEW_GRID && st.m_down != 0 {
+                st.m_down = 0;
+                let _ = run_pg(api, st, PAGE_SCAN, 20);
+                return 1;
+            }
+            return 0;
+        }
         if ev.payload == key::STATE_RELEASED {
             st.held_key = 0;
+            if (k == key::MENU || k == key::KEY5) && st.m_down != 0 {
+                st.m_down = 0;
+                if st.view == VIEW_GRID && st.count > 0 {
+                    if st.pick_mode != 0 {
+                        let _ = run_pg(api, st, PAGE_SCAN, 22);
+                        return 0;
+                    }
+                    if st.sel_mask != 0 {
+                        st.sel_mask ^= 1u8 << (st.sel & 7);
+                        return 1;
+                    }
+                    enter_viewer(api, st);
+                    return 1;
+                }
+            }
             if k == key::EXIT {
                 if st.view == VIEW_IMAGE && st.from_intent == 0 {
                     st.view = VIEW_GRID;
@@ -206,6 +232,7 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
         }
         if k == key::EXIT {
             st.held_key = 0;
+            st.m_down = 0;
             return 1;
         }
         let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
@@ -220,24 +247,17 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             return 1;
         }
         if st.view == VIEW_GRID {
+            if k == key::MENU || k == key::KEY5 {
+                st.m_down = 1;
+                return 1;
+            }
             if k == key::STAR {
-                let _ = run_pg(api, st, PAGE_SCAN, 20);
+                st.layout_mode = if st.layout_mode >= 2 { 0 } else { st.layout_mode + 1 };
+                let _ = run_pg(api, st, PAGE_SCAN, 1);
                 return 1;
             }
             if k == key::KEY0 && st.count > 0 {
                 st.sel_mask ^= 1u8 << (st.sel & 7);
-                return 1;
-            }
-            if (k == key::MENU || k == key::KEY5) && st.count > 0 {
-                if st.pick_mode != 0 {
-                    let _ = run_pg(api, st, PAGE_SCAN, 22);
-                    return 0;
-                }
-                if st.sel_mask != 0 {
-                    st.sel_mask ^= 1u8 << (st.sel & 7);
-                    return 1;
-                }
-                enter_viewer(api, st);
                 return 1;
             }
             return 0;
@@ -272,6 +292,8 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             fill_bytes(raw, 0);
             st.sel_x = 4;
             st.sel_y = 10;
+            st.target_sx = 4;
+            st.target_sy = 10;
             if (param as usize) == 1 {
                 let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);
                 return 0;

@@ -48,9 +48,9 @@ fn scan_one_dir(api: &KrxApiTable, st: &mut GalleryState, dir: &[u8], dir_id: u8
 
 fn tile_coords(idx: u8, layout: u8) -> (i16, i16) {
     if layout == LAYOUT_LIST {
-        (3, 10 + (idx as i16) * 14)
+        (3, 10 + (idx as i16) * 13)
     } else if layout == LAYOUT_LARGE {
-        (5 + ((idx & 1) as i16) * 60, 10 + ((idx >> 1) as i16) * 40)
+        (5 + ((idx & 1) as i16) * 60, 10 + ((idx >> 1) as i16) * 38)
     } else {
         let (col, row): (i16, i16) = if idx < 3 {
             (idx as i16, 0)
@@ -66,9 +66,9 @@ fn tile_coords(idx: u8, layout: u8) -> (i16, i16) {
 fn sync_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
     let (tx, ty_raw) = tile_coords(st.sel, st.layout_mode);
     let item_h: i16 = if st.layout_mode == LAYOUT_LIST {
-        14
+        13
     } else if st.layout_mode == LAYOUT_LARGE {
-        40
+        38
     } else {
         21
     };
@@ -82,6 +82,8 @@ fn sync_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
     let last_y = tile_coords(st.count.saturating_sub(1), st.layout_mode).1 - 10;
     let max_scroll = (last_y + item_h - 42).max(0);
     st.target_y = ty.clamp(0, max_scroll);
+    st.target_sx = tx;
+    st.target_sy = ty_raw;
     if !anim || api.prop_get(kern_sdk::prop::UI_ANIMATIONS) == 0 {
         st.cur_y = st.target_y;
         st.sel_x = tx;
@@ -143,12 +145,13 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return u32::from(dirty);
     }
     if cmd == 20 {
-        let tlen = copy_bytes(&mut st.io_buf, 0, b"Gallery");
-        let oend = copy_bytes(
-            &mut st.io_buf,
-            12,
-            b"Switch Layout\0Select Item\0Select All\0Delete\0Refresh\0",
-        );
+        let tlen = copy_bytes(&mut st.io_buf, 0, b"Options");
+        let opts: &[u8] = if st.sel_mask != 0 {
+            b"Delete Selected\0Select All\0Clear Selection\0Switch View\0Refresh\0"
+        } else {
+            b"Select\0Delete\0Switch View\0Refresh\0"
+        };
+        let oend = copy_bytes(&mut st.io_buf, 12, opts);
         api.show_sheet(
             MODAL_GRID_OPTS,
             subslice(&st.io_buf, 0, tlen),
@@ -177,30 +180,41 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     // cmd 10..14: MODAL_GRID_OPTS pick handler (returns 1 if caller should open delete confirm)
     if cmd >= 10 {
-        match cmd - 10 {
-            0 => {
-                st.layout_mode = if st.layout_mode >= 2 { 0 } else { st.layout_mode + 1 };
-                sync_scroll(api, st, true);
-            }
-            1 => {
-                if st.count > 0 {
-                    st.sel_mask ^= 1u8 << (st.sel & 7);
+        let pick = cmd - 10;
+        if st.sel_mask != 0 {
+            match pick {
+                0 => return 1, // Delete Selected
+                1 => st.sel_mask = (1u8 << st.count.min(8)).wrapping_sub(1),
+                2 => st.sel_mask = 0,
+                3 => {
+                    st.layout_mode = if st.layout_mode >= 2 { 0 } else { st.layout_mode + 1 };
+                    sync_scroll(api, st, true);
                 }
+                4 => {
+                    st.sel_mask = 0;
+                    st.scanned = 1;
+                    st.thumb_cursor = 0;
+                }
+                _ => {}
             }
-            2 => {
-                st.sel_mask = if st.sel_mask != 0 {
-                    0
-                } else {
-                    (1u8 << st.count.min(8)).wrapping_sub(1)
-                };
+        } else {
+            match pick {
+                0 => {
+                    if st.count > 0 {
+                        st.sel_mask = 1u8 << (st.sel & 7);
+                    }
+                }
+                1 => return u32::from(st.count > 0), // Delete
+                2 => {
+                    st.layout_mode = if st.layout_mode >= 2 { 0 } else { st.layout_mode + 1 };
+                    sync_scroll(api, st, true);
+                }
+                3 => {
+                    st.scanned = 1;
+                    st.thumb_cursor = 0;
+                }
+                _ => {}
             }
-            3 => return u32::from(st.count > 0),
-            4 => {
-                st.sel_mask = 0;
-                st.scanned = 0;
-                st.thumb_cursor = 0;
-            }
-            _ => {}
         }
     }
     0

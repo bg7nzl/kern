@@ -411,16 +411,19 @@ pub struct GalleryState {
     pub intent_fmt: u8,
     pub hud_div: u8,
     pub held_key: u8,
+    pub m_down: u8,
     pub repeat_ms: u16,
     pub cur_y: i16,
     pub target_y: i16,
     pub sel_x: i16,
     pub sel_y: i16,
+    pub target_sx: i16,
+    pub target_sy: i16,
     pub slide_x: i16,
     pub hud_y: i16,      // 0 = visible at y=53, 12 = slid smoothly off-screen
     pub hud_target: i16, // 0 or 12
     pub hud_timer_ms: u16,
-    pub path_buf: [u8; 40],
+    pub path_buf: [u8; 36],
     pub fmt_buf: [u8; 20],
-    pub io_buf: [u8; 1032],
+    pub io_buf: [u8; 1024],
 }

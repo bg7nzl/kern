@@ -23,7 +23,7 @@ fn load_and_decode(api: &KrxApiTable, st: &mut GalleryState, idx: usize, for_thu
         }
         return 0;
     }
-    let slen = (n as usize).min(1032);
+    let slen = (n as usize).min(1024);
     let fmt = if !for_thumb && st.from_intent != 0 {
         st.intent_fmt
     } else {

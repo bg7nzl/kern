@@ -10,7 +10,7 @@ use shared::*;
 /// Encode a 1024 B ST7565 framebuffer into Kern native headerless PackBits RLE.
 /// Directly readable by BOTH Gallery AND Kern's <10ms boot splash engine!
 #[inline(never)]
-fn encode_packbits_rle(fb: &[u8], out: &mut [u8; 1032]) -> usize {
+fn encode_packbits_rle(fb: &[u8], out: &mut [u8; 1024]) -> usize {
     let mut si = 0usize;
     let mut di = 0usize;
     while si < 1024 && di + 2 < out.len() {
