@@ -186,6 +186,41 @@ impl ResolvedStatusPlan {
     }
 }
 
+/// Stateful 64-bit digest gate for skipping unchanged status-bar renders and page-0 SPI blits
+/// (Overhaul Plan §5.2).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StatusBarDirtyTracker {
+    last_digest: u64,
+    valid: bool,
+}
+
+impl StatusBarDirtyTracker {
+    pub const fn new() -> Self {
+        Self {
+            last_digest: 0,
+            valid: false,
+        }
+    }
+
+    /// Force the next frame to redraw page 0 (e.g. after full-screen modal dismissal).
+    #[inline(always)]
+    pub fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
+    /// Returns `true` if `(ind, ctx)` changed since the last committed render, updating the cached digest.
+    #[inline]
+    pub fn check_and_commit(&mut self, ind: &SystemIndicators, ctx: StatusBarContext) -> bool {
+        let d = ind.dirty_digest(ctx);
+        if self.valid && self.last_digest == d {
+            return false;
+        }
+        self.last_digest = d;
+        self.valid = true;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +262,26 @@ mod tests {
         // Immediate drop holds at 4 until 150ms elapses
         assert_eq!(f.update(-115, true, 200), 4);
         assert_eq!(f.update(-115, true, 260), 3);
+    }
+
+    #[test]
+    fn status_bar_dirty_tracker_skips_unchanged_frames() {
+        let mut tracker = StatusBarDirtyTracker::new();
+        let mut ind = SystemIndicators {
+            batt_pct: 80,
+            rssi_bars: 2,
+            ..Default::default()
+        };
+        assert!(tracker.check_and_commit(&ind, StatusBarContext::IconicHome));
+        // Unchanged -> skip redraw!
+        assert!(!tracker.check_and_commit(&ind, StatusBarContext::IconicHome));
+        // Context or indicator change -> redraw
+        assert!(tracker.check_and_commit(&ind, StatusBarContext::TitledApp));
+        assert!(!tracker.check_and_commit(&ind, StatusBarContext::TitledApp));
+        ind.batt_pct = 79;
+        assert!(tracker.check_and_commit(&ind, StatusBarContext::TitledApp));
+        // Explicit invalidation forces redraw even if state unchanged
+        tracker.invalidate();
+        assert!(tracker.check_and_commit(&ind, StatusBarContext::TitledApp));
     }
 }
