@@ -114,30 +114,6 @@ impl SystemConfig {
         field_str(&self.custom_model, "Custom", true)
     }
 
-    pub fn set_custom_model(&mut self, s: &str) {
-        self.custom_model = [b' '; 12];
-        let bytes = utils::format::trim_ascii_bytes(s.as_bytes());
-        let l = bytes.len().min(12);
-        self.custom_model[..l].copy_from_slice(&bytes[..l]);
-        let trimmed = unsafe { core::str::from_utf8_unchecked(bytes) };
-
-        const KNOWN: [(&str, u8); 6] = [
-            ("UV-K1", 0),
-            ("K1", 0),
-            ("UV-K5 V3", 1),
-            ("k5v3", 1),
-            ("UV-K5", 1),
-            ("K5", 1),
-        ];
-        self.model = 2;
-        for &(pat, id) in &KNOWN {
-            if utils::format::ascii_eq_ignore_case(trimmed, pat) {
-                self.model = id;
-                break;
-            }
-        }
-    }
-
     pub fn init_default_tag(&mut self) {
         let tag4 = bsp::uid::get_mac_tag();
         self.tag = [tag4[0], tag4[1], tag4[2], tag4[3], b' ', b' ', b' ', b' '];

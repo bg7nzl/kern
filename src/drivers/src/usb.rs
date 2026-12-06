@@ -959,33 +959,6 @@ impl<B: UsbBus> UsbDriver<B> {
         }
     }
 
-    #[inline(always)]
-    pub fn set_dtr(&mut self, _dtr: bool) {
-        #[cfg(feature = "usb_cdc")]
-        {
-            self.cdc
-                .set_control_line_state(if _dtr { 0x01 } else { 0x00 });
-        }
-    }
-
-    #[inline(always)]
-    pub fn frame_number(&self) -> u16 {
-        self.rd16(0x0C)
-    }
-
-    /// Whether the device is configured and active in USB Mass Storage Class mode.
-    #[inline(always)]
-    pub fn msc_active(&self) -> bool {
-        #[cfg(feature = "usb_msc")]
-        {
-            self.configured
-        }
-        #[cfg(not(feature = "usb_msc"))]
-        {
-            false
-        }
-    }
-
     #[cfg(feature = "usb_cdc")]
     fn cdc_write_packet(&mut self, in_ep: u8, chunk: &[u8]) -> bool {
         let start = self.bus.millis();

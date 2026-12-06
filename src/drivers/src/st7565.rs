@@ -89,12 +89,6 @@ impl<B: CommandDisplayBus> St7565<B> {
         self.panel_synced = false;
     }
 
-    /// Force a full 8-page resynchronization on the next `blit()`.
-    #[inline(always)]
-    pub fn invalidate_sync(&mut self) {
-        self.panel_synced = false;
-    }
-
     /// Turn on the LCD panel output (0xAF) cleanly
     pub fn turn_on(&mut self) {
         self.send_cmds(&[0x40, 0xAF]);
@@ -131,19 +125,6 @@ impl<B: CommandDisplayBus> St7565<B> {
 
     pub fn set_inverted(&mut self, inverted: bool) {
         self.send_cmds(&[if inverted { 0xA7 } else { 0xA6 }]);
-    }
-
-    /// Dynamically enable or disable motion bypass.
-    /// When true (e.g. during kinetic list scrolling or lateral transitions),
-    /// the driver switches to Turbo SPI (12 MHz) and transmits crisp 1-bit high-contrast
-    /// frames to prevent STN liquid crystal ghosting and smearing.
-    pub fn set_motion_bypass(&mut self, bypass: bool) {
-        self.motion_bypass = bypass;
-        self.bus.set_speed(if bypass {
-            SpiSpeed::Turbo
-        } else {
-            SpiSpeed::Standard
-        });
     }
 
     /// Explicitly set the SPI interface speed profile.

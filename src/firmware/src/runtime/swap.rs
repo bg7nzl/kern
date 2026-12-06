@@ -248,16 +248,6 @@ impl AppSwapManager {
             false
         }
     }
-
-    /// Total bytes currently occupied by Tier-1 hibernated swap payloads.
-    pub fn total_swap_bytes_used() -> usize {
-        let slots = unsafe { &*core::ptr::addr_of!(SWAP_SLOTS) };
-        slots
-            .iter()
-            .filter(|s| s.is_in_use())
-            .map(|s| s.header.compressed_len as usize)
-            .sum()
-    }
 }
 
 #[cfg(test)]

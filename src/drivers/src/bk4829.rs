@@ -229,11 +229,6 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.read_reg(REG_CHIP_ID)
     }
 
-    /// Soft Reset: Clears RF core configuration.
-    pub fn soft_reset(&mut self) {
-        self.sleep();
-    }
-
     pub fn set_crystal_trim(&mut self, trim: i16) {
         self.cur_xtal_trim = trim;
         let val = tuning::calculate_xtal_freq_low(trim);
@@ -413,17 +408,6 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     #[inline(always)]
     pub fn mute_mic(&mut self, mute: bool) {
         self.write_reg(REG_TX_MUTE, if mute { 0xBB18 } else { 0x3B18 });
-    }
-
-    /// Set PA bias/gain (REG_36). Only touches the PA register — never the
-    /// power-enable (0x30) or bandgap/LDO (0x37) registers.
-    pub fn set_rf_power(&mut self, level: u8) {
-        let bias: u8 = match level {
-            0 => 0x20, // Low
-            1 => 0x60, // Medium
-            _ => 0xA0, // High
-        };
-        self.set_rf_power_bias(bias);
     }
 
     /// Set calibrated PA bias directly into REG_36.
@@ -676,18 +660,6 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         for (i, &val) in table.iter().enumerate() {
             self.write_reg(0x10 + i as u8, val);
         }
-    }
-
-    /// Select external VHF vs UHF front-end bandpass and LNA path on REG_33.
-    pub fn set_filter_path(&mut self, freq_hz: u32) {
-        self.update_gpio_reg(
-            0x000C,
-            if freq_hz < 280_000_000 {
-                0x0004
-            } else {
-                0x0008
-            },
-        );
     }
 
     pub fn set_frequency(&mut self, freq: Frequency<Hertz>) {

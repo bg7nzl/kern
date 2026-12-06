@@ -409,36 +409,9 @@ pub fn lines(s: &str) -> Lines<'_> {
     }
 }
 
-/// Safe ASCII-only string slice conversion avoiding full UTF-8 table validation.
-#[inline(always)]
-pub fn from_ascii_bytes(bytes: &[u8]) -> Option<&str> {
-    if bytes.iter().all(|&b| b < 128) {
-        Some(unsafe { core::str::from_utf8_unchecked(bytes) })
-    } else {
-        None
-    }
-}
-
 /// Format a message with prefix, number, and suffix without heap or formatting machinery.
 pub fn format_num_msg<'a>(buf: &'a mut [u8], prefix: &str, val: u32, suffix: &str) -> &'a str {
     format_int_fixed(val as i32, 0, prefix, suffix, buf)
-}
-
-/// Format voltage in millivolts with 1 or 2 decimal digits (e.g. "8.24v" or "8.2v").
-pub fn format_voltage(mv: u16, digits: u8, buf: &mut [u8; 12]) -> &str {
-    let val = if digits == 2 {
-        utils::math::div10_u16(mv).0
-    } else {
-        utils::math::div100_u16(mv).0
-    };
-    format_int_fixed(val as i32, digits, "", "v", buf)
-}
-
-/// Format a u32 with a single-byte suffix (e.g. "85%", "24C").
-pub fn format_suffix_u32(val: u32, suffix: u8, buf: &mut [u8; 12]) -> &str {
-    let s = [suffix];
-    let s_str = unsafe { core::str::from_utf8_unchecked(&s) };
-    format_int_fixed(val as i32, 0, "", s_str, buf)
 }
 
 /// Format a fraction (e.g. "0/16", "5/12").

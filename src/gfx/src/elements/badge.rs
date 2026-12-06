@@ -2,7 +2,6 @@
 
 use crate::fonts::mumatrix_regular::FONT as MUMATRIX;
 use crate::fonts::tomthumb::FONT as TOMTHUMB;
-use crate::icons;
 use crate::text;
 use crate::{Canvas, Color};
 
@@ -120,23 +119,6 @@ pub fn draw_tag_badge_sized(
     text::draw_str(canvas, x + 3, text_y, text, font, tc);
 }
 
-pub fn draw_tag_badge_with_icon(
-    canvas: &mut Canvas,
-    x: i16,
-    y: i16,
-    icon: &[u8; 8],
-    text: &str,
-    style: BadgeStyle,
-) {
-    let text_w = text::str_width(text, &TOMTHUMB) as u8;
-    let w = text_w + 16;
-    let xu = x.max(0) as u8;
-    let yu = y.max(0) as u8;
-    let tc = render_badge_box(canvas, xu, yu, w, 10, style, true);
-    icons::draw_icon_8(canvas, (xu + 2) as i16, (yu + 1) as i16, icon, tc);
-    text::draw_str(canvas, x + 12, y + 7, text, &TOMTHUMB, tc);
-}
-
 pub fn draw_capsule_button(
     canvas: &mut Canvas,
     x: i16,
@@ -158,28 +140,6 @@ pub fn draw_capsule_button(
         tc,
         text::Align::Center,
     );
-}
-
-pub fn draw_toggle_tag_badge(
-    canvas: &mut Canvas,
-    x: i16,
-    y: i16,
-    label: &str,
-    is_active: bool,
-    dither_progress: u8,
-) {
-    let style = if is_active {
-        if dither_progress >= 16 {
-            BadgeStyle::Filled
-        } else {
-            BadgeStyle::Dither(dither_progress)
-        }
-    } else if dither_progress == 0 {
-        BadgeStyle::Empty
-    } else {
-        BadgeStyle::Dither(16 - dither_progress)
-    };
-    draw_tag_badge(canvas, x, y, label, style);
 }
 
 pub const CAPSULE_FILL: u8 = 1;

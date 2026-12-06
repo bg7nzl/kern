@@ -101,11 +101,6 @@ impl<P: AudioPa> AudioAmplifier<P> {
     }
 
     /// Immediately cancel any active hangover and shut down the LN4898 amplifier.
-    pub fn cancel_hangover(&mut self) {
-        HANGOVER_MS.store(0, Ordering::Relaxed);
-        self.pa.disable();
-    }
-
     /// Periodic system tick to step hangover shutdown timer (called every 16ms).
     pub fn tick(&mut self, elapsed_ms: u16) {
         if !self.enabled {

@@ -29,10 +29,3 @@ pub fn set_swd_enabled(enabled: bool) {
         moder_reg.write_volatile(next);
     });
 }
-
-/// Queries current SWD debug port lock status (PA13/PA14 pins).
-/// Returns true only if both PA13 (SWDIO) and PA14 (SWCLK) are in Alternate Function mode.
-pub fn is_swd_enabled() -> bool {
-    let moder_reg = (GPIOA_BASE + MODER_OFFSET) as *const u32;
-    unsafe { (moder_reg.read_volatile() & SWD_MODER_MASK) == SWD_MODER_AF }
-}

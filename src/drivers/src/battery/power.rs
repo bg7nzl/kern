@@ -115,12 +115,6 @@ impl SystemPower {
         }
     }
 
-    pub fn set_standby(&mut self) {
-        if self.state != PowerState::DeepSleep {
-            self.state = PowerState::Standby;
-        }
-    }
-
     fn apply_state(&mut self, state: &BatteryState) {
         let prev_charging = self.is_charging;
         let prev_low = self.is_low;
@@ -218,12 +212,6 @@ impl SystemPower {
                 self.apo_warning_active = true;
             }
         }
-    }
-
-    /// Trigger Cortex-M0+ Wait-For-Interrupt (WFI) standby idle.
-    pub fn enter_standby(&self) {
-        #[cfg(target_arch = "arm")]
-        asm::wfi();
     }
 
     /// Transition to Deep Sleep power saving state.
