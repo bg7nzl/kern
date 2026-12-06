@@ -1,11 +1,33 @@
 name = "Calibration"
 output = "calib.mod"
-author = "OpenTaiko"
+author = "KERN-SYS"
 type = "module"
-profile = "n1"
+profile = "p1"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
 icon = "SYSTEM"
-caps = ["DISPLAY_DIRECT", "KEYPAD", "FACTORY_CALIB", "STORAGE_READ"]
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "FACTORY_CALIB",
+    "RADIO_RX",
+    "BUS_ACCESS",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+]
 root = "main.rs"
+blocks = [
+    "page_home.rs",
+    "page_autosql.rs",
+    "page_xtal.rs",
+    "page_txpa.rs",
+    "page_audio.rs",
+    "page_thermal.rs",
+    "page_ops.rs",
+    "page_battery.rs",
+    "page_audit.rs",
+]
 
 [[action]]
 scope = ["SYSTEM_PAGE"]
@@ -13,12 +35,31 @@ hook = "settings.calibration"
 label = "Calibration"
 
 icon_8 = """
-..####..
-.#....#.
-#.#..#.#
-#..##..#
-#..##..#
-#.#..#.#
-.#....#.
-..####..
+...###..
+..###..#
+..##..##
+..#####.
+.###....
+###.....
+##......
+........
+"""
+
+icon_16 = """
+................
+.......#####....
+.....#######..#.
+.....#####...###
+.....####...####
+.....###########
+.....#########..
+....########....
+...#######......
+..#######.......
+.#######........
+.######.........
+.#####..........
+..###...........
+................
+................
 """

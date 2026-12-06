@@ -1,212 +1,390 @@
-//! Kern Factory Calibration Inspector (`calib.mod` — External System Module).
+//! `calib.mod` — Precision RF, Thermal, Audio & Hardware Calibration Workbench (`P1 v2`).
 //!
-//! Reads `/sys/calib.dat` (512-byte factory RF/battery calibration block) and
-//! presents XTAL trim, LNA/Mixer masks, audio gains, and battery ADC curves
-//! using native OS `KRX_WIDGET_MENU_ITEM` widgets.
+//! Manages the 512 B factory `/sys/calib.dat` (atomic Ascon-128 MAC signed commits +
+//! `/sys/calib.bak` rollback) alongside the 256 B extended `/pref/calib_ext.dat` (thermal
+//! observer, 8-point XTAL temp LUT, FM deviation, subaudible/DTMF gains, VDDA/VOP trims)
+//! and autonomous self-calibration routines (Auto-SQL, AFC XTAL Auto-Zero, Auto-VOX,
+//! Room-Temp Thermal Self-Cal, 6-Pt Battery Curve Auto-Fit, and Safety Sanitizer).
 #![no_std]
 #![no_main]
 
+mod shared;
+
 use kern_sdk::{
-    COLOR_CLEAR, KRX_EV_ENCODER, KRX_EV_KEY, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE,
-    KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxEvent, KrxStatusBar, KrxWidget, Op, format_u16_into, key,
-    krx_entry, nth_packed_slice,
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
+    KRX_OP_START, KrxApiTable, KrxEvent, Op, key, krx_entry, nth_packed_slice, prop,
 };
+use shared::*;
 
-const ROWS: u8 = 11;
-const VISIBLE: u8 = 4;
-const LABELS: &[u8] = concat!(
-    "Status\0",
-    "XTAL Trim\0",
-    "LNA Mask\0",
-    "Mix Mask\0",
-    "Vol Gain\0",
-    "DAC Gain\0",
-    "Batt W0\0",
-    "Batt W1\0",
-    "Batt W2\0",
-    "Batt W3 (7.6V)\0",
-    "Batt W4\0",
-)
-.as_bytes();
+static mut STATE: core::mem::MaybeUninit<CalibState> = core::mem::MaybeUninit::uninit();
 
-struct CalibState {
-    sel: u8,
-    loaded: bool,
-    raw: [u8; 512],
+#[inline(never)]
+fn update_title(api: &KrxApiTable, view: u8) {
+    let t = nth_packed_slice(
+        b"Calibration\0Auto-SQL & RSSI\0XTAL & AFC\0TX PA Power\0Audio & Mod\0Thermal & VREF\0Battery Curve\0Audit & Commit\0",
+        view.min(7),
+    );
+    set_title(api, t);
 }
 
-impl CalibState {
-    const fn new() -> Self {
-        Self {
-            sel: 0,
-            loaded: false,
-            raw: [0u8; 512],
+#[inline(never)]
+fn adjust_home_scroll(st: &mut CalibState, animate: bool) {
+    let target = if st.home_sel == 0 {
+        0
+    } else {
+        let row_y = ROW_START_Y + (st.home_sel as i16) * ROW_STEP_Y;
+        let mut ty = st.target_y;
+        if row_y - ty < 11 {
+            ty = row_y - 11;
+        } else if row_y + ROW_STEP_Y - ty > 62 {
+            ty = row_y + ROW_STEP_Y - 62;
         }
+        clamp_i16(ty, 0, MAX_HOME_SCROLL)
+    };
+    st.target_y = target;
+    if !animate {
+        st.cur_y = target;
     }
+}
 
-    #[inline(always)]
-    fn rd_u16(&self, off: usize) -> u16 {
-        let lo = unsafe { *self.raw.get_unchecked(off) };
-        let hi = unsafe { *self.raw.get_unchecked(off + 1) };
-        u16::from_le_bytes([lo, hi])
-    }
+#[inline(never)]
+fn sample_live(api: &KrxApiTable, st: &mut CalibState) {
+    st.rssi_dbm = api.prop_get32(prop::RF_RSSI) as i32 as i16;
+    st.rssi_raw = rf_reg_read(api, 0x67) & 0x01FF;
+    st.noise = api.prop_get(prop::RF_NOISE);
+    st.glitch = api.prop_get(prop::RF_GLITCH);
+    st.carrier = api.prop_get(prop::RF_CARRIER);
+    st.afc_raw = (api.prop_get32(prop::RF_AFC) as u16) as i16;
+    st.mic_lvl = api.prop_get32(prop::AUD_MIC_LEVEL) as u16;
+    st.batt_adc = api.prop_get32(prop::BATT_ADC) as u16;
+    st.batt_mv = api.prop_get32(prop::BATT_MV) as u16;
+    st.freq_hz = api.prop_get32(prop::RF_FREQ);
+    let t = api.prop_get32(prop::MCU_TEMP) as i16;
+    st.temp_stable = u8::from((t - st.prev_temp_dc).unsigned_abs() <= 2);
+    st.prev_temp_dc = st.temp_dc;
+    st.temp_dc = t;
+}
 
-    #[inline(never)]
-    fn set_title(api: &KrxApiTable) {
-        let mut words = [0u32; 16];
-        let ptr = words.as_mut_ptr() as *mut u8;
-        let title = b"Calibration";
-        unsafe {
-            *ptr = KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE;
-            let mut i = 0usize;
-            while i < title.len() {
-                *ptr.add(12 + i) = *title.get_unchecked(i);
-                i += 1;
+#[inline(never)]
+fn tick_capture(api: &KrxApiTable, st: &mut CalibState) -> bool {
+    if st.cap_mode == 1 {
+        // Auto-SQL: 24 samples @ ~120ms cadence
+        let idx = st.cap_cnt as usize;
+        if idx < 24 {
+            unsafe {
+                *st.cap_rssi.get_unchecked_mut(idx) = st.rssi_raw;
+                *st.cap_noise.get_unchecked_mut(idx) = st.noise;
+                *st.cap_glitch.get_unchecked_mut(idx) = st.glitch;
             }
-            api.set_status_bar(&*(ptr as *const KrxStatusBar));
+            st.cap_cnt += 1;
         }
+        if st.cap_cnt >= 24 {
+            st.cap_mode = 0;
+            let _ = call_page(api, PAGE_AUTOSQL, st, 2);
+        }
+        return true;
     }
-
-    #[inline(never)]
-    fn on_start(&mut self, api: &KrxApiTable) {
-        self.sel = 0;
-        let n = api.read_file(b"/sys/calib.dat", &mut self.raw);
-        self.loaded = n == 512;
-        Self::set_title(api);
+    if st.cap_mode == 2 {
+        // AFC Auto-Zero: 12 samples
+        let idx = st.cap_cnt as usize;
+        if idx < 12 {
+            unsafe { *st.cap_afc.get_unchecked_mut(idx) = st.afc_raw };
+            st.cap_cnt += 1;
+        }
+        if st.cap_cnt >= 12 {
+            st.cap_mode = 0;
+            let _ = call_page(api, PAGE_XTAL, st, 2);
+        }
+        return true;
     }
+    if st.cap_mode == 3 {
+        // Auto-VOX: 16 mic ambient floor samples stored in cap_rssi[0..16]
+        let idx = st.cap_cnt as usize;
+        if idx < 16 {
+            unsafe { *st.cap_rssi.get_unchecked_mut(idx) = st.mic_lvl };
+            st.cap_cnt += 1;
+        }
+        if st.cap_cnt >= 16 {
+            st.cap_mode = 0;
+            let _ = call_page(api, PAGE_AUDIO, st, 2);
+        }
+        return true;
+    }
+    false
+}
 
-    #[inline(never)]
-    fn step(&mut self, up: bool) {
-        self.sel = if up {
-            if self.sel > 0 { self.sel - 1 } else { ROWS - 1 }
-        } else if self.sel + 1 < ROWS {
-            self.sel + 1
-        } else {
+#[inline(never)]
+fn step_sub_list(st: &mut CalibState, count: u8, vis: u8, dir: i8) {
+    st.sub_sel = if dir < 0 {
+        if st.sub_sel == 0 { count - 1 } else { st.sub_sel - 1 }
+    } else if st.sub_sel + 1 >= count {
+        0
+    } else {
+        st.sub_sel + 1
+    };
+    if st.sub_sel < st.sub_top {
+        st.sub_top = st.sub_sel;
+    } else if st.sub_sel >= st.sub_top + vis {
+        st.sub_top = st.sub_sel - (vis - 1);
+    }
+}
+
+#[inline(never)]
+fn handle_nav(api: &KrxApiTable, st: &mut CalibState, dir: i8) {
+    st.adj_dir = dir;
+    if st.view == VIEW_HOME {
+        st.home_sel = if dir < 0 {
+            if st.home_sel == 0 { HOME_ITEMS - 1 } else { st.home_sel - 1 }
+        } else if st.home_sel + 1 >= HOME_ITEMS {
             0
-        };
-    }
-
-    #[inline(never)]
-    fn render(&self, api: &KrxApiTable) {
-        api.clear();
-        let top = if self.sel >= VISIBLE {
-            self.sel - (VISIBLE - 1)
         } else {
-            0
+            st.home_sel + 1
         };
-        let mut buf = [0u8; 16];
-        let mut vis = 0u8;
-        while vis < VISIBLE {
-            let idx = top + vis;
-            if idx >= ROWS {
-                break;
-            }
-            let val: &[u8] = if !self.loaded {
-                if idx == 0 { b"Missing" } else { b"-" }
+        adjust_home_scroll(st, api.prop_get(prop::UI_ANIMATIONS) != 0);
+    } else if st.view == VIEW_AUTOSQL {
+        if st.editing != 0 {
+            let _ = call_page(api, PAGE_AUTOSQL, st, 3);
+        } else {
+            st.sql_lvl = clamp_i16(st.sql_lvl as i16 + dir as i16, 1, 9) as u8;
+        }
+    } else if st.view == VIEW_XTAL {
+        let _ = call_page(api, PAGE_XTAL, st, 1);
+    } else if st.view == VIEW_TXPA {
+        if st.editing != 0 {
+            let _ = call_page(api, PAGE_TXPA, st, 1);
+        } else {
+            st.sub_sel = if dir < 0 {
+                if st.sub_sel == 0 { 2 } else { st.sub_sel - 1 }
+            } else if st.sub_sel >= 2 {
+                0
             } else {
-                match idx {
-                    0 => b"Valid 512B",
-                    1 => {
-                        let v = self.rd_u16(0x188) as i16;
-                        if v < 0 {
-                            let abs = (-v) as u16;
-                            let s = format_u16_into(abs, 0, b"", &mut buf);
-                            let slen = s.len().min(14);
-                            let mut j = slen;
-                            while j > 0 {
-                                unsafe { *buf.get_unchecked_mut(j) = *buf.get_unchecked(j - 1) };
-                                j -= 1;
-                            }
-                            unsafe {
-                                *buf.get_unchecked_mut(0) = b'-';
-                                core::slice::from_raw_parts(buf.as_ptr(), slen + 1)
-                            }
-                        } else {
-                            format_u16_into(v as u16, 0, b"", &mut buf)
-                        }
-                    }
-                    2 => format_u16_into(self.rd_u16(0x18A), 0, b"", &mut buf),
-                    3 => format_u16_into(self.rd_u16(0x18C), 0, b"", &mut buf),
-                    4 => format_u16_into(unsafe { *self.raw.get_unchecked(0x18E) } as u16, 0, b"", &mut buf),
-                    5 => format_u16_into(unsafe { *self.raw.get_unchecked(0x18F) } as u16, 0, b"", &mut buf),
-                    6 => format_u16_into(self.rd_u16(0x140), 0, b"", &mut buf),
-                    7 => format_u16_into(self.rd_u16(0x142), 0, b"", &mut buf),
-                    8 => format_u16_into(self.rd_u16(0x144), 0, b"", &mut buf),
-                    9 => format_u16_into(self.rd_u16(0x146), 0, b"", &mut buf),
-                    _ => format_u16_into(self.rd_u16(0x148), 0, b"", &mut buf),
-                }
+                st.sub_sel + 1
             };
-            let label = nth_packed_slice(LABELS, idx);
-            let y = 9 + (vis as i16) * 13;
-            let desc = KrxWidget {
-                p0: label.as_ptr(),
-                p1: val.as_ptr(),
-                x: 2,
-                y,
-                len0: label.len() as u16,
-                len1: val.len() as u16,
-                extra: 0,
-                w: 120,
-                h: 13,
-                a: u8::from(idx == self.sel),
-                b: 0,
-                _pad: [0; 2],
-            };
-            let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const desc as usize, 0);
-            vis += 1;
         }
-        api.fill_rect(0, 0, 128, 8, COLOR_CLEAR);
-        api.draw_scrollbar(125, 9, 52, top as u16, ROWS as u16, VISIBLE as u16);
-        api.commit();
+    } else if st.view == VIEW_AUDIO {
+        if st.editing != 0 {
+            let _ = call_page(api, PAGE_AUDIO, st, 1);
+        } else {
+            step_sub_list(st, 15, 3, dir);
+        }
+    } else if st.view == VIEW_THERMAL {
+        if st.editing != 0 {
+            let _ = call_page(api, PAGE_THERMAL, st, 1);
+        } else {
+            step_sub_list(st, 6, 3, dir);
+        }
+    } else if st.view == VIEW_BATTERY {
+        if st.editing != 0 {
+            let _ = call_page(api, PAGE_BATTERY, st, 1);
+        } else {
+            step_sub_list(st, 7, 3, dir);
+        }
+    } else if st.view == VIEW_AUDIT {
+        step_sub_list(st, 5, 3, dir);
     }
 }
 
-static mut STATE: CalibState = CalibState::new();
-
-fn app_entry(op: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
-    let state = unsafe { &mut *core::ptr::addr_of_mut!(STATE) };
-    match op {
-        KRX_OP_START => {
-            state.on_start(api);
-            1
+#[inline(never)]
+fn on_confirm(api: &KrxApiTable, st: &mut CalibState) {
+    if st.view == VIEW_HOME {
+        st.view = st.home_sel + 1;
+        st.sub_sel = 0;
+        st.sub_top = 0;
+        st.editing = 0;
+        if st.view == VIEW_AUTOSQL && st.sql_lvl == 0 {
+            st.sql_lvl = 3;
         }
-        KRX_OP_EVENT => {
-            if arg.is_null() {
-                return 0;
-            }
-            let ev = unsafe { &*(arg as *const KrxEvent) };
-            match ev.kind {
-                KRX_EV_ENCODER => {
-                    let d = ev.payload as i32;
-                    if d != 0 {
-                        state.step(d < 0);
-                        return 1;
-                    }
-                    0
-                }
-                KRX_EV_KEY if ev.payload == key::STATE_PRESSED => match ev.key {
-                    key::UP | key::KEY2 => {
-                        state.step(true);
-                        1
-                    }
-                    key::DOWN | key::KEY8 => {
-                        state.step(false);
-                        1
-                    }
-                    key::EXIT => 0,
-                    _ => 0,
-                },
-                _ => 0,
-            }
+        update_title(api, st.view);
+    } else if st.view == VIEW_AUTOSQL {
+        if st.cap_mode == 0 {
+            st.cap_mode = 1;
+            st.cap_cnt = 0;
+            api.show_toast(b"Sampling noise...", 1200);
         }
-        KRX_OP_RENDER => {
-            state.render(api);
-            1
-        }
-        KRX_OP_EXIT => 0,
-        _ => 0,
+    } else if st.view == VIEW_XTAL {
+        let _ = call_page(api, PAGE_XTAL, st, 3); // Log (T_die, xtal) to LUT
+    } else if st.view == VIEW_TXPA {
+        st.editing = u8::from(st.editing == 0);
+    } else if st.view == VIEW_AUDIO || st.view == VIEW_THERMAL || st.view == VIEW_BATTERY {
+        st.editing = u8::from(st.editing == 0);
+    } else if st.view == VIEW_AUDIT {
+        let _ = call_page(api, PAGE_OPS, st, 2);
     }
+}
+
+#[inline(never)]
+fn on_star(api: &KrxApiTable, st: &mut CalibState) {
+    if st.view == VIEW_AUTOSQL {
+        if st.cap_mode == 0 {
+            st.band_idx = u8::from(st.band_idx == 0);
+            let f = if st.band_idx == 0 { 145_500_000 } else { 435_000_000 };
+            let _ = api.call_op(Op::RfTune, f as usize, 0, 12_500);
+        }
+    } else if st.view == VIEW_XTAL {
+        if st.cap_mode == 0 {
+            st.cap_mode = 2;
+            st.cap_cnt = 0;
+            api.show_toast(b"AFC Auto-Zero...", 1000);
+        }
+    } else if st.view == VIEW_TXPA {
+        st.editing = 0;
+        st.pwr_idx = if st.pwr_idx >= 2 { 0 } else { st.pwr_idx + 1 };
+    } else if st.view == VIEW_AUDIO {
+        if st.cap_mode == 0 {
+            st.cap_mode = 3;
+            st.cap_cnt = 0;
+            api.show_toast(b"Quiet room VOX...", 1200);
+        }
+    } else if st.view == VIEW_THERMAL {
+        let _ = call_page(api, PAGE_THERMAL, st, 2); // Self-cal Room Temp
+    } else if st.view == VIEW_BATTERY {
+        let _ = call_page(api, PAGE_BATTERY, st, 2); // Auto-Fit 6-Pt Curve
+    }
+}
+
+#[inline(never)]
+fn on_event(api: &KrxApiTable, st: &mut CalibState, ev: &KrxEvent) -> u32 {
+    if ev.kind == KRX_EV_TICK {
+        let mut redraw = false;
+        let diff = st.target_y - st.cur_y;
+        if diff != 0 {
+            st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
+            redraw = true;
+        }
+        let dt = (ev.payload as u16).max(16);
+        st.sample_ms = st.sample_ms.saturating_add(dt);
+        let period = if st.cap_mode != 0 { 100 } else { 250 };
+        if st.sample_ms >= period {
+            st.sample_ms = 0;
+            sample_live(api, st);
+            if tick_capture(api, st) || st.view != VIEW_HOME {
+                redraw = true;
+            }
+        }
+        return u32::from(redraw);
+    }
+    if ev.kind == KRX_EV_ENCODER {
+        handle_nav(api, st, if (ev.payload as i32) < 0 { -1 } else { 1 });
+        return 1;
+    }
+    if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_PRESSED {
+        let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
+        let is_adj = st.editing != 0 || st.view == VIEW_XTAL;
+        let k = ev.key;
+        if k == key::EXIT {
+            if st.cap_mode != 0 {
+                st.cap_mode = 0;
+                return 1;
+            }
+            if st.editing != 0 {
+                st.editing = 0;
+                return 1;
+            }
+            if st.view != VIEW_HOME {
+                st.view = VIEW_HOME;
+                update_title(api, VIEW_HOME);
+                return 1;
+            }
+            return 0;
+        }
+        if k == key::UP {
+            handle_nav(api, st, if is_adj ^ flip { 1 } else { -1 });
+            return 1;
+        }
+        if k == key::DOWN {
+            handle_nav(api, st, if is_adj ^ flip { -1 } else { 1 });
+            return 1;
+        }
+        if k == key::KEY2 {
+            handle_nav(api, st, if is_adj { 1 } else { -1 });
+            return 1;
+        }
+        if k == key::KEY8 {
+            handle_nav(api, st, if is_adj { -1 } else { 1 });
+            return 1;
+        }
+        if k == key::KEY4 || k == key::SIDE1 {
+            if st.view == VIEW_TXPA && st.editing == 0 {
+                st.band_idx = if st.band_idx == 0 { 6 } else { st.band_idx - 1 };
+            } else if st.view == VIEW_AUTOSQL && st.editing == 0 {
+                st.editing = 1;
+                handle_nav(api, st, -1);
+                st.editing = 0;
+            } else {
+                handle_nav(api, st, if is_adj { -5 } else { -1 });
+            }
+            return 1;
+        }
+        if k == key::KEY6 || k == key::SIDE2 {
+            if st.view == VIEW_TXPA && st.editing == 0 {
+                st.band_idx = if st.band_idx >= 6 { 0 } else { st.band_idx + 1 };
+            } else if st.view == VIEW_AUTOSQL && st.editing == 0 {
+                st.editing = 1;
+                handle_nav(api, st, 1);
+                st.editing = 0;
+            } else {
+                handle_nav(api, st, if is_adj { 5 } else { 1 });
+            }
+            return 1;
+        }
+        if k == key::STAR {
+            on_star(api, st);
+            return 1;
+        }
+        if k == key::MENU || k == key::KEY5 {
+            on_confirm(api, st);
+            return 1;
+        }
+    }
+    0
+}
+
+fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
+    let st = unsafe { (*core::ptr::addr_of_mut!(STATE)).assume_init_mut() };
+    if op == KRX_OP_START {
+        let raw = unsafe {
+            core::slice::from_raw_parts_mut(
+                st as *mut CalibState as *mut u8,
+                core::mem::size_of::<CalibState>(),
+            )
+        };
+        fill_bytes(raw, 0);
+        st.sql_lvl = 3;
+        st.band_idx = 2; // VHF 137-174 default for TX PA
+        let _ = call_page(api, PAGE_OPS, st, 0);
+        sample_live(api, st);
+        update_title(api, VIEW_HOME);
+        return 1;
+    }
+    if op == KRX_OP_EVENT {
+        return if param.is_null() { 0 } else { on_event(api, st, unsafe { &*(param as *const KrxEvent) }) };
+    }
+    if op == KRX_OP_RENDER {
+        api.clear();
+        let (pg, cmd) = if st.view == VIEW_HOME {
+            (PAGE_HOME, 0)
+        } else if st.view == VIEW_AUTOSQL {
+            (PAGE_AUTOSQL, 0)
+        } else if st.view == VIEW_XTAL {
+            (PAGE_XTAL, 0)
+        } else if st.view == VIEW_TXPA {
+            (PAGE_TXPA, 0)
+        } else if st.view == VIEW_AUDIO {
+            (PAGE_AUDIO, 0)
+        } else if st.view == VIEW_THERMAL {
+            (PAGE_THERMAL, 0)
+        } else if st.view == VIEW_BATTERY {
+            (PAGE_BATTERY, 0)
+        } else {
+            (PAGE_AUDIT, 0)
+        };
+        let _ = call_page(api, pg, st, cmd);
+        return 1;
+    }
+    if op == KRX_OP_EXIT {
+        return 1;
+    }
+    0
 }
 
 krx_entry!(app_entry);
