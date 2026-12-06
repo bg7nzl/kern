@@ -74,14 +74,15 @@ fn draw_row_right_value(
     let arrow_left = (s.flags & ROW_ARROW_LEFT) != 0;
     let arrow_right = (s.flags & ROW_ARROW_RIGHT) != 0;
     let val_right = if is_outline && (arrow_left || arrow_right) {
+        let arrow_y = s.y + i16::from(s.h >= 12) * 2 + i16::from(s.h < 12);
         if arrow_right {
-            icons::draw_icon_8(canvas, right_edge - 8, s.y + 3, icons::ARROW_RIGHT, tc);
+            icons::draw_icon_8(canvas, right_edge - 8, arrow_y, icons::ARROW_RIGHT, tc);
         }
         if arrow_left {
             icons::draw_icon_8(
                 canvas,
                 (right_edge - 18 - sw).max(40),
-                s.y + 3,
+                arrow_y,
                 icons::ARROW_LEFT,
                 tc,
             );
@@ -247,7 +248,9 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
     } else {
         text::str_width(s.value, &TOMTHUMB)
     };
-    let title_max = if is_toggle || has_chevron {
+    let title_max = if is_toggle {
+        right_edge - 19
+    } else if has_chevron {
         right_edge - 14
     } else if sw > 0 {
         let pad = if is_outline && (s.flags & (ROW_ARROW_LEFT | ROW_ARROW_RIGHT)) != 0 {
@@ -262,22 +265,36 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
 
     let overflow = draw_row_title(canvas, s, sw > 0, tx, title_max, text_dy, is_sel, tc);
 
-    if is_toggle || (sw == 0 && has_chevron) {
-        let (rx, ry, bmp) = if is_toggle {
-            let b = if toggle_on {
-                icons::CHECKBOX_ON
+    if is_toggle {
+        // Modern 14x7 pill toggle switch: crisp rounded track + sliding thumb
+        let tx0 = (right_edge - 17).max(0);
+        let ty0 = s.y + if comfortable { 3 } else { 2 };
+        if ty0 >= 0 && ty0 + 7 <= 64 {
+            let x0 = tx0 as u8;
+            let y0 = ty0 as u8;
+            let bg = if tc == Color::Clear { Color::Fill } else { Color::Clear };
+            if toggle_on {
+                // Solid rounded pill with right-aligned cutout thumb
+                canvas.fill_rect(x0 + 1, y0, 12, 7, tc);
+                canvas.fill_rect(x0, y0 + 1, 14, 5, tc);
+                canvas.fill_rect(x0 + 9, y0 + 2, 3, 3, bg);
             } else {
-                icons::CHECKBOX_OFF
-            };
-            (right_edge - 10, s.y + icon_dy, b)
-        } else {
-            (
-                right_edge - 10 + (s.chevron_dx as i16),
-                s.y + icon_dy + i16::from(comfortable),
-                icons::ARROW_RIGHT,
-            )
-        };
-        icons::draw_icon_8(canvas, rx, ry, bmp, tc);
+                // Hollow rounded pill track with left-aligned thumb
+                canvas.fill_rect(x0 + 1, y0, 12, 1, tc);
+                canvas.fill_rect(x0 + 1, y0 + 6, 12, 1, tc);
+                canvas.fill_rect(x0, y0 + 1, 1, 5, tc);
+                canvas.fill_rect(x0 + 13, y0 + 1, 1, 5, tc);
+                canvas.fill_rect(x0 + 2, y0 + 2, 3, 3, tc);
+            }
+        }
+    } else if sw == 0 && has_chevron {
+        icons::draw_icon_8(
+            canvas,
+            right_edge - 10 + (s.chevron_dx as i16),
+            s.y + icon_dy + i16::from(comfortable),
+            icons::ARROW_RIGHT,
+            tc,
+        );
     } else if sw > 0 {
         draw_row_right_value(canvas, s, right_edge, text_dy, sw, tc);
     }

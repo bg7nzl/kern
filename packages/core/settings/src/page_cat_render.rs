@@ -213,7 +213,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize).min(MAX_CAT_HOOKS - 1);
                 let hook = unsafe { st.hooks.get_unchecked(h) };
                 let is_sel = idx == sel;
-                let flags = u8::from(is_sel) | if is_sel { FLAG_CHEVRON } else { 0 };
+                let flags = u8::from(is_sel) | FLAG_CHEVRON;
                 draw_row(
                     api,
                     y,
@@ -252,7 +252,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     | if (sec & (1u32 << (p_or_a - ACT_SEC_PASSCODE))) != 0 { FLAG_TOGGLE_ON } else { 0 };
                 b""
             } else {
-                if is_sel && p_or_a <= ACT_SUB_SYS_TWEAKS {
+                if p_or_a <= ACT_SUB_SYS_TWEAKS {
                     flags |= FLAG_CHEVRON;
                 }
                 if p_or_a >= ACT_ASSET_SPLASH && p_or_a <= ACT_DEV_RADIO_ID {

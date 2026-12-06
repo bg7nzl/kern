@@ -70,7 +70,7 @@ const NUM_BOUNDS: [[u8; 4]; 5] = {
     let mut i = 0usize;
     while i < SUB_ITEMS.len() {
         let [pid, km] = SUB_ITEMS[i];
-        if (km >> 6) == KIND_NUM && pid < PROP_BATT_TWEAK {
+        if (km >> 6) == KIND_NUM {
             let Some((min, max, step)) = prop::lookup_bounds(pid) else {
                 panic!("missing Num prop bounds");
             };
@@ -129,7 +129,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         st.sel_kind = kind;
         st.sel_prop = p_or_a;
         st.sel_meta = if kind == KIND_ACTION { p_or_a } else { meta };
-        if kind == KIND_NUM && p_or_a < PROP_BATT_TWEAK {
+        if kind == KIND_NUM {
             let (lo, hi, step) = num_bounds_u8(p_or_a);
             st.sel_lo = lo;
             st.sel_hi = hi;

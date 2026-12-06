@@ -184,8 +184,7 @@ pub const CMD_DEV_MODEL_SHEET: u8 = 0;
 pub const CMD_DEV_TEXT_PROMPT: u8 = 1;
 pub const CMD_DEV_MODEL_PICK: u8 = 2;
 pub const CMD_DEV_TEXT_APPLY: u8 = 3;
-pub const CMD_DEV_BATT_TWEAK_SAVE: u8 = 4;
-pub const CMD_DEV_VOICE_PROMPT_TOGGLE: u8 = 5;
+pub const CMD_DEV_VOICE_PROMPT_TOGGLE: u8 = 4;
 
 // Page 12: Live Telemetry (Battery Info + System Info)
 pub const CMD_INFO_BATT: u8 = 0;
@@ -227,10 +226,6 @@ pub const ASSET_SPLASH: u8 = 0;
 pub const ASSET_ROGER: u8 = 1;
 pub const ASSET_JINGLE: u8 = 2;
 pub const ASSET_LANG: u8 = 3;
-
-pub const PROP_BATT_TWEAK: u8 = 0xFD;
-pub const PROP_BATT_WARN: u8 = 0xFE;
-pub const PROP_BATT_SHUT: u8 = 0xFF;
 
 pub const VISIBLE_ROWS: u8 = 4;
 pub const ROW_START_Y: i16 = 10;
@@ -277,9 +272,6 @@ pub struct SharedState {
     pub sec_status: u32,
     pub cur_y: i16,
     pub target_y: i16,
-    pub batt_tweak_mv: i16,
-    pub batt_warn_mv: u16,
-    pub batt_shut_mv: u16,
     pub anim_tick: u16,
     pub repeat_ms: u16,
     pub view: u8,
@@ -345,9 +337,6 @@ impl SharedState {
             sec_status: 0,
             cur_y: 0,
             target_y: 0,
-            batt_tweak_mv: 0,
-            batt_warn_mv: 6800,
-            batt_shut_mv: 6300,
             anim_tick: 0,
             repeat_ms: 0,
             view: VIEW_HOME,

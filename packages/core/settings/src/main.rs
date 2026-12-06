@@ -23,10 +23,10 @@ const CAT_ICONS: [u8; 12] = [
     icon::DEVICE,
     icon::APPS,
     icon::GLOBE,
-    icon::SYSTEM,       // Calibration (wrench)
-    icon::APP_SETTINGS, // System (gear)
+    icon::SYSTEM,    // Calibration (wrench)
+    icon::GEAR,      // System (dual interlocking cogs)
     icon::SECURITY,
-    icon::APP_ABOUT,    // Information (info, always last)
+    icon::APP_ABOUT, // Information (info, always last)
 ];
 
 static mut STATE: core::mem::MaybeUninit<SharedState> = core::mem::MaybeUninit::uninit();
@@ -207,7 +207,7 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
             let val: &[u8] = if cid == CAT_LANGUAGE {
                 cstr_slice(&st.str_fields[3])
             } else {
-                if is_sel { flags |= FLAG_CHEVRON; }
+                flags |= FLAG_CHEVRON;
                 b""
             };
             let ic = unsafe { *CAT_ICONS.get_unchecked((cid as usize).min(11)) };
