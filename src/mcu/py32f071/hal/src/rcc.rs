@@ -342,6 +342,10 @@ unsafe fn set_hsi_fs_code(target_fs: u32) {
     unsafe {
         let icscr = rcc::RCC_ICSCR.read_volatile();
         if ((icscr >> 13) & 0x07) == target_fs {
+            // The stock bootloader may already leave HSI at the requested
+            // frequency, but the flash erase/program timing registers are not
+            // part of the HSI switch. Re-apply them unconditionally.
+            crate::flash::InternalFlash::sync_timing_for_hsi(target_fs >= 3);
             return;
         }
 

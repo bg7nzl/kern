@@ -77,6 +77,26 @@ impl RealTimeClock {
         Self::write_pair(RTC_CNTH, RTC_CNTL, secs);
     }
 
+    /// Tenths of the current RTC second (`0..=9`), derived from the prescaler divider.
+    ///
+    /// `RTC_DIV` counts down from `PRL` to zero, so the elapsed fraction is
+    /// `(PRL - DIV) / (PRL + 1)`. Writing `RTC_CNT` reloads the divider with `PRL`,
+    /// which is what the GPS sync uses to align the sub-second phase.
+    pub fn get_tenths() -> u8 {
+        crate::rcc::enable_rtc_lsi();
+        Self::wait_rsf();
+        const PRL: u32 = 32_767;
+        unsafe {
+            let hi = RTC_DIVH.read_volatile() & 0xF;
+            let lo = RTC_DIVL.read_volatile() & 0xFFFF;
+            let div = (hi << 16) | lo;
+            if div > PRL {
+                return 0;
+            }
+            (((PRL - div) * 10) / (PRL + 1)) as u8
+        }
+    }
+
     /// Reads the 32-bit RTC alarm register (`ALRH/ALRL`) retained in the backup domain.
     pub fn read_alarm_raw() -> u32 {
         crate::rcc::enable_pwr();
@@ -89,10 +109,22 @@ impl RealTimeClock {
         Self::write_pair(RTC_ALRH, RTC_ALRL, val);
     }
 
+    /// Reads the counter and sub-second tenths from one synchronization point.
+    pub fn get_seconds_and_tenths() -> (u32, u8) {
+        let secs = Self::get_seconds();
+        (secs, Self::get_tenths())
+    }
+
     /// Decodes the 32-bit counter (seconds since 2000-01-01 00:00:00) into UTC `DateTime`.
     pub fn get_time() -> DateTime {
+        DateTime::from_seconds(Self::get_seconds())
+    }
+}
+
+impl DateTime {
+    /// Decodes seconds since 2000-01-01 00:00:00 UTC into a calendar date.
+    pub fn from_seconds(mut s: u32) -> Self {
         static DAYS_IN_MONTH: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-        let mut s = Self::get_seconds();
         let sec = (s % 60) as u8;
         s /= 60;
         let min = (s % 60) as u8;

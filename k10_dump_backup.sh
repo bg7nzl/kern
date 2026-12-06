@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PORT="${PORT:-/dev/ttyUSB0}"
+PORT="${PORT:-/dev/ttyACM1}"
 BAUD="${BAUD:-115200}"
 OUT="${OUT:-backup}"
 

@@ -17,6 +17,10 @@ pub struct GnssFix {
     pub utc_hhmmss: u32,
     /// UTC date encoded as `DD * 10000 + MM * 100 + YY`.
     pub date_ddmmyy: u32,
+    /// UTC fractional second in centiseconds (`0..=99`).
+    pub utc_centis: u8,
+    /// Estimated sentence transmission latency in centiseconds at 9600 baud.
+    pub utc_latency_cs: u8,
     /// Ground speed in cm/s (converted from knots when parsed from RMC).
     pub speed_cms: u16,
     /// Course over ground in 0.01 degrees (`0..35999`).
@@ -50,6 +54,9 @@ pub struct NmeaParser {
     line: [u8; 96],
     len: usize,
     in_sentence: bool,
+    /// Increments for every CRC-valid RMC/GGA sentence; lets a caller react to
+    /// fresh UTC fields instead of re-reading the same solution forever.
+    pub time_seq: u8,
     pub fix: GnssFix,
 }
 
@@ -59,12 +66,15 @@ impl NmeaParser {
             line: [0u8; 96],
             len: 0,
             in_sentence: false,
+            time_seq: 0,
             fix: GnssFix {
                 lat_e7: 0,
                 lon_e7: 0,
                 alt_dm: 0,
                 utc_hhmmss: 0,
                 date_ddmmyy: 0,
+                utc_centis: 0,
+                utc_latency_cs: 0,
                 speed_cms: 0,
                 course_cdeg: 0,
                 sats: 0,
@@ -111,8 +121,10 @@ impl NmeaParser {
         }
         let kind = &body[2..5];
         if kind == b"RMC" {
+            self.time_seq = self.time_seq.wrapping_add(1);
             Self::parse_rmc(body, &mut self.fix)
         } else if kind == b"GGA" {
+            self.time_seq = self.time_seq.wrapping_add(1);
             Self::parse_gga(body, &mut self.fix)
         } else {
             false
@@ -134,6 +146,8 @@ impl NmeaParser {
 
         if let Some(t) = parse_u32_prefix(time_s, 6) {
             fix.utc_hhmmss = t;
+            fix.utc_centis = parse_centis(time_s);
+            fix.utc_latency_cs = sentence_latency_cs(body.len());
         }
         if let Some(d) = parse_u32_prefix(date_s, 6) {
             fix.date_ddmmyy = d;
@@ -174,6 +188,8 @@ impl NmeaParser {
 
         if let Some(t) = parse_u32_prefix(time_s, 6) {
             fix.utc_hhmmss = t;
+            fix.utc_centis = parse_centis(time_s);
+            fix.utc_latency_cs = sentence_latency_cs(body.len());
         }
         let qual = qual_s
             .first()
@@ -243,6 +259,84 @@ fn parse_u32_prefix(s: &[u8], digits: usize) -> Option<u32> {
         return None;
     }
     parse_uint(&s[..digits])
+}
+
+/// Parse the fractional part of an NMEA `hhmmss.ss` time into centiseconds.
+fn parse_centis(s: &[u8]) -> u8 {
+    let Some(dot) = s.iter().position(|&c| c == b'.') else {
+        return 0;
+    };
+    let mut value = 0u8;
+    let mut digits = 0usize;
+    for &b in &s[dot + 1..] {
+        if !b.is_ascii_digit() || digits >= 2 {
+            break;
+        }
+        value = value * 10 + (b - b'0');
+        digits += 1;
+    }
+    while digits < 2 {
+        value *= 10;
+        digits += 1;
+    }
+    value
+}
+
+/// Estimate how long the rest of the sentence took to arrive at 9600 baud.
+///
+/// NMEA latches the time field when the sentence is produced, so the parse
+/// completes roughly one sentence transmission later (`10` bits per byte,
+/// including `$` and the `*XX\r\n` trailer).
+fn sentence_latency_cs(body_len: usize) -> u8 {
+    (((body_len as u32 + 6) * 1000) / 9600).min(255) as u8
+}
+
+impl GnssFix {
+    /// Convert the parsed UTC date/time to seconds since 2000-01-01, plus the
+    /// centisecond fraction corrected for sentence latency.
+    ///
+    /// Returns `None` until the receiver has produced both a time and a date;
+    /// a position fix is not required.
+    pub fn utc_seconds_since_2000(&self) -> Option<(u32, u8)> {
+        static DAYS_IN_MONTH: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        // `utc_hhmmss == 0` is a legitimate midnight; the date is the marker
+        // that a full UTC solution (time + date) has been received.
+        if self.date_ddmmyy == 0 {
+            return None;
+        }
+        let hour = (self.utc_hhmmss / 10_000) as u8;
+        let min = ((self.utc_hhmmss / 100) % 100) as u8;
+        let sec = (self.utc_hhmmss % 100) as u8;
+        let day = (self.date_ddmmyy / 10_000) as u8;
+        let month = ((self.date_ddmmyy / 100) % 100) as u8;
+        let year = 2000 + (self.date_ddmmyy % 100) as u16;
+        if !(1..=12).contains(&month) || hour > 23 || min > 59 || sec > 59 {
+            return None;
+        }
+        let leap = u32::from(year % 4 == 0);
+        let month_days = DAYS_IN_MONTH[(month - 1) as usize] as u32
+            + u32::from(month == 2 && leap == 1);
+        if day == 0 || day as u32 > month_days {
+            return None;
+        }
+
+        let mut days = 0u32;
+        let mut y = 2000u16;
+        while y < year {
+            days += 365 + u32::from(y % 4 == 0);
+            y += 1;
+        }
+        let mut m = 1u8;
+        while m < month {
+            days += DAYS_IN_MONTH[(m - 1) as usize] as u32 + u32::from(m == 2 && leap == 1);
+            m += 1;
+        }
+        days += (day - 1) as u32;
+
+        let seconds = days * 86_400 + hour as u32 * 3_600 + min as u32 * 60 + sec as u32;
+        let centis = self.utc_centis as u32 + self.utc_latency_cs as u32;
+        Some((seconds + centis / 100, (centis % 100) as u8))
+    }
 }
 
 fn parse_scaled_u32(s: &[u8], scale: usize) -> Option<u32> {
@@ -365,6 +459,24 @@ mod tests {
         assert_eq!(parser.fix.sats, 9);
         assert_eq!(parser.fix.alt_dm, 5454);
         assert!(parser.fix.lon_e7 < 0);
+    }
+
+    #[test]
+    fn utc_conversion_without_fix() {
+        let fix = GnssFix {
+            date_ddmmyy: 10124, // 2024-01-01
+            utc_centis: 50,
+            ..GnssFix::default()
+        };
+        assert_eq!(fix.utc_seconds_since_2000(), Some((757_382_400, 50)));
+
+        let carried = GnssFix {
+            date_ddmmyy: 10124,
+            utc_centis: 95,
+            utc_latency_cs: 7,
+            ..GnssFix::default()
+        };
+        assert_eq!(carried.utc_seconds_since_2000(), Some((757_382_401, 2)));
     }
 
     #[test]

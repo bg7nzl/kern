@@ -180,13 +180,18 @@ impl InternalFlash {
                 OTP_FLASH_TIMING_16M
             };
             let w0 = (base as *const u32).read_volatile();
-            if w0 == 0xFFFF_FFFF || w0 == 0 {
-                return;
-            }
             let w1 = ((base + 0x08) as *const u32).read_volatile();
             let w2 = ((base + 0x10) as *const u32).read_volatile();
             let w3 = ((base + 0x18) as *const u32).read_volatile();
             let w4 = ((base + 0x20) as *const u32).read_volatile();
+            // A partially blank OTP block must not program zero timing values:
+            // PERTPE/PRETPE of zero can stall a page erase indefinitely.
+            if [w0, w1, w2, w3, w4]
+                .iter()
+                .any(|&w| w == 0xFFFF_FFFF || w == 0)
+            {
+                return;
+            }
 
             let was_locked = (FLASH_CR.read_volatile() & CR_LOCK) != 0;
             if was_locked {
@@ -252,6 +257,13 @@ impl InternalFlash {
     #[cfg_attr(target_os = "none", unsafe(link_section = ".data.ramfunc"))]
     #[inline(never)]
     pub unsafe fn copy_and_reset(src: u32, dst: u32, len: u32) -> ! {
+        #[cfg(not(target_arch = "arm"))]
+        {
+            let _ = (src, dst, len);
+            panic!("copy_and_reset is only available on ARM");
+        }
+
+        #[cfg(target_arch = "arm")]
         unsafe {
             core::arch::asm!("cpsid i", options(nomem, nostack, preserves_flags));
 

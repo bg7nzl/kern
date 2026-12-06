@@ -6,7 +6,7 @@
 //! still accepted as a fallback, but nothing depends on a serial console.
 //!
 //! USART1 letters: h help, r BK4829, f BK1080, s Si4732, g GNSS, m flash,
-//! l LCD, k keypad, b battery, a audio, u USB, i info.
+//! l LCD, k keypad, b battery, a audio, u USB, i info, t clock, Y resync.
 
 use core::fmt::Write as _;
 
@@ -15,6 +15,8 @@ use heapless::String;
 use py32_hal as hal;
 use py32_hal::flash::InternalFlash;
 use py32_hal::gpio::Pin;
+use py32_hal::rtc::{DateTime, RealTimeClock};
+use py32_pac::flash as pflash;
 
 use crate::hardware::SystemHardware;
 use drivers::bk1080::Bk1080;
@@ -23,12 +25,15 @@ use drivers::py25q16::Py25q16FlashDriver;
 use drivers::si4732::{Si4732, Si4732Bus, Si4732Mode};
 use drivers::st7565::St7565;
 use gfx::assets::fonts::tomthumb::FONT;
-use gfx::text::draw_str;
+use gfx::text::{draw_str, draw_str_align, Align};
 use gfx::Color;
 use kernel::event::{KeyCode, KeyState};
 
 const CONSOLE_BAUD: u32 = 115_200;
 const GNSS_BAUD: u32 = 9_600;
+
+/// Earliest plausible UTC time (2024-01-01 00:00:00) for a valid RTC value.
+const RTC_VALID_MIN: u32 = 757_382_400;
 
 const ITEMS: usize = 10;
 const VISIBLE: usize = 7;
@@ -91,6 +96,7 @@ struct Ui {
     selected: usize,
     top: usize,
     rows: [Row; ITEMS],
+    clock: String<32>,
 }
 
 impl Ui {
@@ -99,6 +105,7 @@ impl Ui {
             selected: 0,
             top: 0,
             rows: core::array::from_fn(|_| Row::new()),
+            clock: String::new(),
         }
     }
 
@@ -127,7 +134,15 @@ impl Ui {
         let canvas = crate::system_canvas();
         canvas.clear();
 
-        draw_str(canvas, 0, 6, "K10 BRINGUP", &FONT, Color::Fill);
+        draw_str_align(
+            canvas,
+            64,
+            6,
+            self.clock.as_str(),
+            &FONT,
+            Color::Fill,
+            Align::Center,
+        );
         draw_str(canvas, 0, 12, "UP/DN OK=run EXIT=all", &FONT, Color::Fill);
 
         for slot in 0..VISIBLE {
@@ -167,6 +182,22 @@ impl Ui {
         draw_str(canvas, 104, 63, page.as_str(), &FONT, Color::Fill);
 
         canvas.mark_all_dirty();
+        lcd.blit(canvas);
+    }
+
+    /// Repaint only the top-row clock; the dirty-span blitter touches just page 0.
+    fn render_clock(&mut self, lcd: &mut St7565<bsp::LcdBus>) {
+        let canvas = crate::system_canvas();
+        canvas.fill_rect(0, 0, 128, 8, Color::Clear);
+        draw_str_align(
+            canvas,
+            64,
+            6,
+            self.clock.as_str(),
+            &FONT,
+            Color::Fill,
+            Align::Center,
+        );
         lcd.blit(canvas);
     }
 }
@@ -261,6 +292,9 @@ struct Harness {
     ui: Ui,
     usb_line: String<40>,
     upload: UploadState,
+    gps_sync: bool,
+    last_clock_ms: u32,
+    last_gnss_seq: u8,
 }
 
 impl Harness {
@@ -277,6 +311,9 @@ impl Harness {
             ui: Ui::new(),
             usb_line: String::new(),
             upload: UploadState::new(),
+            gps_sync: false,
+            last_clock_ms: 0,
+            last_gnss_seq: 0,
         }
     }
 
@@ -308,12 +345,219 @@ impl Harness {
         let usb = self.cmd_usb();
         self.ui.set(9, usb);
 
+        let need_gps = RealTimeClock::get_seconds() < RTC_VALID_MIN;
+        if need_gps {
+            RealTimeClock::init();
+        }
+        self.sync_clock_text();
         self.redraw();
+        if need_gps {
+            self.start_gps_sync();
+        }
     }
 
     fn redraw(&mut self) {
         let (ui, hw) = (&mut self.ui, &mut self.hw);
         ui.render(&mut hw.lcd);
+    }
+
+    // ── RTC & GNSS time ─────────────────────────────────────────────────────
+
+    fn clock_text(&self) -> String<32> {
+        let mut text: String<32> = String::new();
+        let (secs, tenths) = RealTimeClock::get_seconds_and_tenths();
+        if secs >= RTC_VALID_MIN {
+            let dt = DateTime::from_seconds(secs);
+            let _ = write!(
+                text,
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{} UTC",
+                dt.year, dt.month, dt.day, dt.hour, dt.min, dt.sec, tenths
+            );
+        } else {
+            let _ = text.push_str("NO TIME");
+        }
+        text
+    }
+
+    fn sync_clock_text(&mut self) {
+        self.ui.clock = self.clock_text();
+    }
+
+    fn refresh_clock(&mut self, force: bool) {
+        let text = self.clock_text();
+        if force || text != self.ui.clock {
+            self.ui.clock = text;
+            self.ui.render_clock(&mut self.hw.lcd);
+        }
+    }
+
+    /// Enable the GNSS LDO/mux and listen for UTC date/time without requiring a fix.
+    fn start_gps_sync(&mut self) {
+        if self.gps_sync {
+            return;
+        }
+        say("RTC invalid: enabling GNSS time sync");
+        self.hw.radio.chip_mut().set_gpio_pin(6, true);
+        bsp::Board::uart_set_baud(GNSS_BAUD);
+        while bsp::Board::uart_try_read_byte().is_some() {}
+        self.gnss = NmeaParser::new();
+        self.last_gnss_seq = 0;
+        self.gps_sync = true;
+    }
+
+    fn stop_gps(&mut self) {
+        while bsp::Board::uart_try_read_byte().is_some() {}
+        self.hw.radio.chip_mut().set_gpio_pin(6, false);
+        bsp::Board::uart_set_baud(CONSOLE_BAUD);
+        while bsp::Board::uart_try_read_byte().is_some() {}
+        self.gps_sync = false;
+        say("GNSS UTC acquired: GPS off");
+    }
+
+    fn gps_poll(&mut self) {
+        while let Some(b) = bsp::Board::uart_try_read_byte() {
+            self.gnss.push_byte(b);
+        }
+        if self.gnss.time_seq != self.last_gnss_seq {
+            self.last_gnss_seq = self.gnss.time_seq;
+            self.try_sync_time();
+        }
+    }
+
+    fn try_sync_time(&mut self) {
+        let Some((mut secs, centis)) = self.gnss.fix.utc_seconds_since_2000() else {
+            return;
+        };
+        if secs < RTC_VALID_MIN {
+            return;
+        }
+
+        // The NMEA time is latched when the sentence is produced. Wait for the
+        // next whole UTC second, then write CNT: the hardware reloads the
+        // prescaler with PRL, so the sub-second phase starts at zero exactly on
+        // that boundary. This gives 0.1 s display alignment without a PPS line.
+        let wait_cs = 100 - centis as u32;
+        bsp::Board::wdt_feed();
+        hal::delay::delay_ms(wait_cs * 10);
+        secs += 1;
+        RealTimeClock::set_seconds(secs);
+        self.stop_gps();
+        self.refresh_clock(true);
+    }
+
+    fn send_line(&mut self, text: &str) {
+        // While the GNSS owns USART1, never send diagnostics into the module.
+        if !self.gps_sync {
+            sayln!("{}", text);
+        }
+        self.reply(text.as_bytes());
+        self.reply(b"\n");
+    }
+
+    /// `F`: dump the flash timing/protection state without touching any page.
+    fn flash_diag(&mut self) {
+        let mut line: String<96> = String::new();
+        line.clear();
+        let _ = write!(
+            line,
+            "OTP {:08X} {:08X} {:08X} {:08X} {:08X}",
+            unsafe { (0x1FFF_3288 as *const u32).read_volatile() },
+            unsafe { (0x1FFF_3290 as *const u32).read_volatile() },
+            unsafe { (0x1FFF_3298 as *const u32).read_volatile() },
+            unsafe { (0x1FFF_32A0 as *const u32).read_volatile() },
+            unsafe { (0x1FFF_32A8 as *const u32).read_volatile() },
+        );
+        self.send_line(line.as_str());
+
+        line.clear();
+        let _ = write!(
+            line,
+            "TIM TS0={} TS1={} TS2P={} TPS3={} TS3={}",
+            unsafe { pflash::FLASH_TS0.read_volatile() },
+            unsafe { pflash::FLASH_TS1.read_volatile() },
+            unsafe { pflash::FLASH_TS2P.read_volatile() },
+            unsafe { pflash::FLASH_TPS3.read_volatile() },
+            unsafe { pflash::FLASH_TS3.read_volatile() },
+        );
+        self.send_line(line.as_str());
+
+        line.clear();
+        let _ = write!(
+            line,
+            "TIM PERTPE={} SMERTPE={} PRGTPE={} PRETPE={}",
+            unsafe { pflash::FLASH_PERTPE.read_volatile() },
+            unsafe { pflash::FLASH_SMERTPE.read_volatile() },
+            unsafe { pflash::FLASH_PRGTPE.read_volatile() },
+            unsafe { pflash::FLASH_PRETPE.read_volatile() },
+        );
+        self.send_line(line.as_str());
+
+        line.clear();
+        let _ = write!(
+            line,
+            "WRP {:08X} SDKR {:08X} OPTR {:08X} ICSCR {:08X}",
+            unsafe { pflash::FLASH_WRPR.read_volatile() },
+            unsafe { (0x4002_2024 as *const u32).read_volatile() },
+            unsafe { pflash::FLASH_OPTR.read_volatile() },
+            unsafe { (0x4002_1004 as *const u32).read_volatile() },
+        );
+        self.send_line(line.as_str());
+    }
+
+    /// `E`: program, erase and verify one scratch page (`0x08010000`).
+    fn flash_erase_test(&mut self) {
+        const SCRATCH: u32 = 0x0801_0000;
+        let mut page = [0u8; 256];
+        for (i, slot) in page.iter_mut().enumerate() {
+            *slot = (i as u8) ^ 0x5A;
+        }
+        self.send_line("ERASE TEST @08010000");
+        if InternalFlash::program_page(SCRATCH, &page).is_err() {
+            self.send_line("PROGRAM ERR");
+            return;
+        }
+        if InternalFlash::erase_page(SCRATCH).is_err() {
+            self.send_line("ERASE ERR");
+            return;
+        }
+        let mut blank = true;
+        unsafe {
+            let ptr = SCRATCH as *const u32;
+            for i in 0..64 {
+                if ptr.add(i).read_volatile() != 0xFFFF_FFFF {
+                    blank = false;
+                    break;
+                }
+            }
+        }
+        self.send_line(if blank { "ERASE OK" } else { "ERASE FAIL" });
+    }
+
+    /// `G`: dump the current NMEA/UTC sync state without touching the UART.
+    fn gnss_diag(&mut self) {
+        let mut line: String<96> = String::new();
+        let _ = write!(
+            line,
+            "GNSS seq={} utc={:06} date={:06} cs={} lat={}",
+            self.gnss.time_seq,
+            self.gnss.fix.utc_hhmmss,
+            self.gnss.fix.date_ddmmyy,
+            self.gnss.fix.utc_centis,
+            self.gnss.fix.lat_e7,
+        );
+        self.send_line(line.as_str());
+        line.clear();
+        let _ = write!(
+            line,
+            "GNSS lon={} sats={} fixq={} valid={} sync={} rtc={}",
+            self.gnss.fix.lon_e7,
+            self.gnss.fix.sats,
+            self.gnss.fix.fix_quality,
+            self.gnss.fix.valid as u8,
+            self.gps_sync as u8,
+            RealTimeClock::get_seconds(),
+        );
+        self.send_line(line.as_str());
     }
 
     #[cfg(feature = "usb")]
@@ -539,6 +783,9 @@ impl Harness {
     }
 
     fn cmd_gnss(&mut self) -> Outcome {
+        if self.gps_sync {
+            return outcome!(false, "sync active");
+        }
         // BK4829 GPIO6 = GNSS LDO enable + BL1551B mux select.
         self.hw.radio.chip_mut().set_gpio_pin(6, true);
         bsp::Board::uart_set_baud(GNSS_BAUD);
@@ -700,6 +947,22 @@ impl Harness {
             b'b' => self.run_test(7),
             b'a' => self.run_test(8),
             b'u' => self.run_test(9),
+            b't' => {
+                let text = self.clock_text();
+                if !self.gps_sync {
+                    sayln!("{}", text.as_str());
+                }
+                let mut line: String<40> = String::new();
+                let _ = write!(line, "{}\n", text.as_str());
+                self.reply(line.as_bytes());
+            }
+            b'G' => self.gnss_diag(),
+            b'y' | b'Y' => {
+                sayln!("GNSS re-sync requested");
+                self.start_gps_sync();
+            }
+            b'F' => self.flash_diag(),
+            b'E' => self.flash_erase_test(),
             b'd' | b'D' => self.enter_bootloader(),
             _ => {}
         }
@@ -780,11 +1043,26 @@ pub fn run(hw: &'static mut SystemHardware<'static>, _boot_start_ms: u32) -> ! {
         #[cfg(feature = "usb")]
         harness.poll_usb();
 
-        while let Some(b) = bsp::Board::uart_try_read_byte() {
-            harness.handle_uart(b);
+        if harness.gps_sync {
+            harness.gps_poll();
+        } else {
+            while let Some(b) = bsp::Board::uart_try_read_byte() {
+                harness.handle_uart(b);
+            }
         }
 
-        // Keep the USB receive path responsive while an image is streaming in.
-        hal::delay::delay_ms(if harness.upload.active { 0 } else { 10 });
+        let now = hal::delay::millis();
+        if now.wrapping_sub(harness.last_clock_ms) >= 100 {
+            harness.last_clock_ms = now;
+            harness.refresh_clock(false);
+        }
+
+        // Keep UART/USB responsive while syncing time or streaming an image.
+        let idle_ms = if harness.gps_sync || harness.upload.active {
+            1
+        } else {
+            10
+        };
+        hal::delay::delay_ms(idle_ms);
     }
 }

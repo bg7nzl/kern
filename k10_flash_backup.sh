@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PORT="${PORT:-/dev/ttyUSB0}"
+PORT="${PORT:-/dev/ttyACM1}"
 
 echo "=== K10 Pro backup firmware flash ==="
 echo "1) Power the radio OFF."
