@@ -13,28 +13,38 @@ const HW_GPIO_PINS: [py32_hal::gpio::Pin; 4] = [
 
 #[inline(never)]
 fn hw_spi_transfer(cs_pin: u8, tx: &[u8], rx: &mut [u8]) -> Result<(), ()> {
-    let is_flash = cs_pin == 0;
-    let cs = if is_flash { bsp::pins::FLASH_CS } else { bsp::pins::LCD_CS };
+    let (cs, xfer, wait): (
+        py32_hal::gpio::Pin,
+        fn(u8) -> Result<u8, py32_hal::spi::SpiError>,
+        fn() -> Result<(), py32_hal::spi::SpiError>,
+    ) = if cs_pin == 0 {
+        (
+            bsp::pins::FLASH_CS,
+            py32_hal::spi::spi2_transfer,
+            py32_hal::spi::spi2_wait_idle,
+        )
+    } else {
+        (
+            bsp::pins::LCD_CS,
+            py32_hal::spi::transfer_byte,
+            py32_hal::spi::wait_idle,
+        )
+    };
     cs.set_low();
     let count = tx.len().max(rx.len());
     let mut ok = true;
     for i in 0..count {
-        let out_b = if i < tx.len() { tx[i] } else { 0 };
-        let res = if is_flash {
-            py32_hal::spi::spi2_transfer(out_b)
-        } else {
-            py32_hal::spi::transfer_byte(out_b)
-        };
-        if let Ok(in_b) = res {
-            if i < rx.len() {
-                rx[i] = in_b;
+        let out_b = tx.get(i).copied().unwrap_or(0);
+        if let Ok(in_b) = xfer(out_b) {
+            if let Some(slot) = rx.get_mut(i) {
+                *slot = in_b;
             }
         } else {
             ok = false;
             break;
         }
     }
-    let _ = if is_flash { py32_hal::spi::spi2_wait_idle() } else { py32_hal::spi::wait_idle() };
+    let _ = wait();
     cs.set_high();
     if ok { Ok(()) } else { Err(()) }
 }
@@ -44,6 +54,11 @@ fn hw_gpio_read(pin: u8) -> bool {
         p.is_high() ^ (pin == 1)
     } else if pin == 4 {
         crate::services::power().is_charging()
+    } else if pin == 5 || pin == 6 {
+        let p = py32_hal::gpio::Pin::new(0x5000_0000, pin + 6);
+        p.set_mode(0);
+        p.set_pull(1);
+        p.is_high()
     } else {
         false
     }
@@ -52,6 +67,14 @@ fn hw_gpio_read(pin: u8) -> bool {
 fn hw_gpio_write(pin: u8, high: bool) {
     if matches!(pin, 0 | 2 | 3) {
         let p = HW_GPIO_PINS[pin as usize];
+        if high {
+            p.set_high();
+        } else {
+            p.set_low();
+        }
+    } else if pin == 5 || pin == 6 {
+        let p = py32_hal::gpio::Pin::new(0x5000_0000, pin + 6);
+        p.set_mode(1);
         if high {
             p.set_high();
         } else {
@@ -131,15 +154,7 @@ unsafe fn serial_xfer(is_write: bool, ptr: usize, len: usize) -> usize {
     }
     #[cfg(feature = "uart")]
     {
-        let mut n = 0;
-        for b in dst {
-            let Some(rx) = bsp::Board::uart_try_read_byte() else {
-                break;
-            };
-            *b = rx;
-            n += 1;
-        }
-        n
+        bsp::Board::uart_read_bytes(dst)
     }
     #[cfg(not(feature = "uart"))]
     0
