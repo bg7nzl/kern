@@ -95,14 +95,7 @@ fn draw_row_right_value(
         right_edge - 3
     };
     let _ = text_dy;
-    text::draw_str(
-        canvas,
-        val_right - sw,
-        center_y + 2,
-        val_str,
-        &TOMTHUMB,
-        tc,
-    );
+    text::draw_str(canvas, val_right - sw, center_y + 2, val_str, &TOMTHUMB, tc);
 }
 
 fn draw_shortcut_row(

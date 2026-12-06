@@ -191,7 +191,7 @@ def inspect_krx_binary(source: Path | bytes, filename: str = "") -> dict[str, An
 
     out["valid_krx"] = True
     out["class_name"] = CLASS_NAMES.get(app_class, f"Class {app_class}")
-    out["profile_label"] = "Paged (P0)" if app_class == 1 else ("Native (N1)" if app_class == 0 else out["class_name"])
+    out["profile_label"] = "Paged" if app_class == 1 else ("Resident" if app_class == 0 else out["class_name"])
     out["header_len"] = min(len(data), max(24, hdr_len))
     out["bitmap"] = _find_krx_icon_asset(data, hdr_len)
 
@@ -261,7 +261,7 @@ def inspect_krx_manifest(toml_path: Path, *, group: str = "", pkg_id: str = "") 
     built_path = pkg_dir / output_name
     built_exists = built_path.is_file()
 
-    profile_raw = str(m.get("profile", "n1")).lower()
+    profile_raw = str(m.get("runtime", m.get("profile", "resident"))).lower()
     exec_type_raw = str(m.get("type", "app")).lower()
     exec_type = exec_type_raw.capitalize()
     caps_mask = encode_cap_names(m.get("caps", []))
@@ -307,8 +307,8 @@ def inspect_krx_manifest(toml_path: Path, *, group: str = "", pkg_id: str = "") 
         "min_abi": 0,
         "author": str(m.get("author", "KERN-TEAM")),
         "exec_type": exec_type,
-        "class_name": "Paged" if profile_raw.startswith("p") else "Native",
-        "profile_label": PROFILE_LABELS.get(profile_raw, profile_raw.upper()),
+        "class_name": "Paged" if profile_raw in ("paged", "p1", "p0") else "Native",
+        "profile_label": PROFILE_LABELS.get(profile_raw, profile_raw.capitalize()),
         "lifecycle": lifecycle,
         "caps": caps_mask,
         "cap_list": decode_caps_mask(caps_mask),

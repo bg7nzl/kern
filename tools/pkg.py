@@ -66,8 +66,14 @@ def objcopy(elf: str) -> bytes:
         return f.read()
 
 
+_RUST_SDK_CACHE: tuple[str, str, str] | None = None
+
+
 def ensure_rust_sdk_rlibs() -> tuple[str, str, str]:
     """Compile cached `libabi.rlib` and `libkern_sdk.rlib` for thumbv6m-none-eabi PIC packages."""
+    global _RUST_SDK_CACHE
+    if _RUST_SDK_CACHE is not None:
+        return _RUST_SDK_CACHE
     sdk_out = os.path.join(BUILD_ROOT, "_rust_sdk")
     os.makedirs(sdk_out, exist_ok=True)
     abi_rlib = os.path.join(sdk_out, "libabi.rlib")
@@ -75,12 +81,14 @@ def ensure_rust_sdk_rlibs() -> tuple[str, str, str]:
     common = [
         "rustc", "--edition", "2024", "--target", "thumbv6m-none-eabi",
         "-C", "opt-level=z", "-C", "panic=abort", "-C", "relocation-model=pic",
-        "-C", "codegen-units=1", "-C", "debuginfo=0", "--crate-type", "rlib",
+        "-C", "codegen-units=1", "-C", "debuginfo=0", "-C", "embed-bitcode=yes",
+        "--crate-type", "rlib",
     ]
     run(*common, "--crate-name", "abi", os.path.join(REPO_ROOT, "src", "abi", "src", "lib.rs"), "-o", abi_rlib)
     run(*common, "--crate-name", "kern_sdk", "-L", f"dependency={sdk_out}", "--extern", f"abi={abi_rlib}",
         os.path.join(SDK, "rust", "src", "lib.rs"), "-o", sdk_rlib)
-    return sdk_out, abi_rlib, sdk_rlib
+    _RUST_SDK_CACHE = (sdk_out, abi_rlib, sdk_rlib)
+    return _RUST_SDK_CACHE
 
 
 DEFAULT_STACK_MAX = 288
@@ -124,7 +132,7 @@ def build_unit(src_dir: str, out_dir: str, source: str, limit: int | None, stack
             "rustc", "--edition", "2024", "--crate-type", "bin",
             "--target", "thumbv6m-none-eabi",
             "-C", "opt-level=z", "-C", "panic=abort", "-C", "relocation-model=pic",
-            "-C", "codegen-units=1", "-C", "debuginfo=0",
+            "-C", "codegen-units=1", "-C", "debuginfo=0", "-C", "lto=fat",
             "-C", "linker=arm-none-eabi-gcc",
             "-C", "link-arg=-nostdlib",
             "-C", "link-arg=-mthumb",
@@ -321,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
                     "id": k,
                     "name": str(m.get("name", k)),
                     "type": str(m.get("type", "app")),
-                    "profile": str(m.get("profile", "n1")),
+                    "runtime": str(m.get("runtime", m.get("profile", "resident"))),
                     "output": str(m.get("output", "")),
                 })
         if args.json:
@@ -329,8 +337,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             cli_ui.header(f"KRX Packages ({len(rows)})")
             cli_ui.table(
-                ("Package", "Name", "Type", "Profile", "Output"),
-                ((r["id"], r["name"], r["type"], r["profile"], r["output"]) for r in rows),
+                ("Package", "Name", "Type", "Runtime", "Output"),
+                ((r["id"], r["name"], r["type"], r["runtime"], r["output"]) for r in rows),
             )
         return cli_ui.EXIT_OK
 
