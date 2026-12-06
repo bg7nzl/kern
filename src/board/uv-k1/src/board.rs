@@ -250,6 +250,36 @@ impl kern_platform_traits::time::TimeSource for BspTime {
 #[derive(Clone, Copy, Default)]
 pub struct BspWatchdog;
 
+/// Zero-cost ZST board safety adapter implementing `BoardSafety` (Blueprint Rev 2 §D).
+///
+/// UV-K1 / UV-K5 v3 does not have an independent MCU-controlled RF PA-enable pin;
+/// `emergency_tx_off()` immediately drives Audio PA + Flashlight low and issues a
+/// bounded BK4829 PA-bias/TX quench over the radio bus.
+#[derive(Clone, Copy, Default)]
+pub struct BspSafety;
+
+impl kern_platform_traits::radio::BoardSafety for BspSafety {
+    #[inline(always)]
+    fn tx_inhibit_asserted(&self) -> bool {
+        false
+    }
+
+    #[inline(always)]
+    fn ptt_pressed(&self) -> bool {
+        board_pins::PTT.is_low()
+    }
+
+    #[inline(always)]
+    fn emergency_tx_off(&mut self) {
+        bk4829_fault_quench();
+    }
+
+    #[inline(always)]
+    fn is_hardware_tx_off(&self) -> bool {
+        !board_pins::AUDIO_PA.is_high()
+    }
+}
+
 impl kern_platform_traits::wdt::WatchdogDevice for BspWatchdog {
     #[inline(always)]
     fn feed(&mut self) {

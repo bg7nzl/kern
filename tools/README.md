@@ -19,6 +19,7 @@ Most workflows are exposed through the root `./kern` CLI (`./kern help`).
 - `archlint.py` — Heuristic static architectural smell scanner (`./kern lint`). Flags layer violations, division traps, unaligned packed fields, oversized functions, and duplicate logic.
 - `check_firmware_invariants.py` — Strict CI/agent invariant verifier enforcing `R-NO-CHIP-IN-KERNEL` (`src/kernel` & `src/gfx` chip-isolation), zero-heap rules, driver decoupling debt tracking, and Flash budget ceilings.
 - `stackcheck.py` — Static call-graph stack depth analyzer (`./kern stack`) checking Cortex-M0+ worst-case stack frames against the 16 KiB SRAM budget.
+- `bench_cpu.py` — Reproducible release Flash/SRAM telemetry and optional `kern-emu` boot/RigWire RTT benchmark with `--json` CI export.
 - `release.py` — Automated release packaging and artifact checksum generator for `.kfw` firmware bundles.
 - `luau_krx.py` — Zero-VM `--!strict` Luau AOT subset compiler targeting freestanding ARMv6-M Thumb-1 `.krx` binaries against ABI v5 (`sdk/luau/krx.d.luau`).
 - `test_rigwire_sdk.py` — Cross-language SDK & protocol verification suite testing `RigWire v2`, Ascon-128 AEAD/MAC, COBS framing, FourCC tables, and `.krx` PIC compilation across Python, ANSI C89/C99, C++98, ES5 JS, Zig (`sdk/zig/krx.zig`), and Luau (`tools/luau_krx.py`).
