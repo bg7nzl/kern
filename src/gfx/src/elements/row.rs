@@ -73,8 +73,11 @@ fn draw_row_right_value(
     let is_outline = (s.flags & ROW_OUTLINE) != 0;
     let arrow_left = (s.flags & ROW_ARROW_LEFT) != 0;
     let arrow_right = (s.flags & ROW_ARROW_RIGHT) != 0;
+    // Exact vertical center inside `s.h` (`0..h`): 5 px arrows occupy `y+1..=y+5`
+    // (center `y+3`) and 5 px TOMTHUMB glyphs occupy `by-4..=by` (center `by-2`).
+    let center_y = s.y + ((s.h as i16 - 1) >> 1);
     let val_right = if is_outline && (arrow_left || arrow_right) {
-        let arrow_y = s.y + if s.h >= 12 { 4 } else { 3 };
+        let arrow_y = center_y - 3;
         if arrow_right {
             icons::draw_icon_8(canvas, right_edge - 8, arrow_y, icons::ARROW_RIGHT, tc);
         }
@@ -91,10 +94,11 @@ fn draw_row_right_value(
     } else {
         right_edge - 3
     };
+    let _ = text_dy;
     text::draw_str(
         canvas,
         val_right - sw,
-        s.y + text_dy - 1,
+        center_y + 2,
         val_str,
         &TOMTHUMB,
         tc,

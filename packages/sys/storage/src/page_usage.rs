@@ -17,6 +17,13 @@ fn draw_num_sfx(api: &KrxApiTable, st: &mut StorageState, x: i16, y: i16, val: u
 }
 
 #[inline(never)]
+fn txt_l(api: &KrxApiTable, y: i16, s: &[u8]) {
+    if vis(y) {
+        api.draw_text(4, y, s, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    }
+}
+
+#[inline(never)]
 fn sec_hdr(api: &KrxApiTable, y: i16, title: &[u8]) {
     if y >= 8 && y <= 52 {
         api.draw_text(4, y, title, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
@@ -55,7 +62,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             p = copy_bytes(&mut st.fmt_buf, p, b" (");
             p = push_u16_dec(&mut st.fmt_buf, p, files, 1);
             set_byte(&mut st.fmt_buf, p, b')');
-            api.draw_text(4, yrow, subslice(&st.fmt_buf, 0, p + 1), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            txt_l(api, yrow, subslice(&st.fmt_buf, 0, p + 1));
 
             let sn = fmt_size(api, &mut st.fmt_buf, bytes);
             api.draw_text(120, yrow, subslice(&st.fmt_buf, 0, sn), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
@@ -83,7 +90,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             while nlen < 16 && byte_at(nm, nlen) != 0 {
                 nlen += 1;
             }
-            api.draw_text(4, yt, subslice(nm, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            txt_l(api, yt, subslice(nm, 0, nlen));
             let sn = fmt_size(api, &mut st.fmt_buf, sz);
             api.draw_text(120, yt, subslice(&st.fmt_buf, 0, sn), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
         }
@@ -115,16 +122,21 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let yw2 = 186 - sy;
     if vis(yw2) {
-        api.draw_text(4, yw2, b"2 MB SPI flash (100k life)", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        let mfr = ((st.jedec >> 16) & 0xFF) as u8;
+        let mb = ((st.total_sec as u32) >> 8).max(1) as u16;
+        let idx = if mfr == 0x85 { 0 } else if mfr == 0xEF { 1 } else if mfr == 0xC8 { 2 } else { 3 };
+        let mut p = copy_bytes(&mut st.fmt_buf, 0, nth_packed_slice(b"PY25Q\0W25Q\0GD25Q\0SPI \0", idx));
+        if idx < 3 {
+            p = push_u16_dec(&mut st.fmt_buf, p, mb << 3, 1);
+            set_byte(&mut st.fmt_buf, p, b' ');
+            p += 1;
+        }
+        p = push_u16_dec(&mut st.fmt_buf, p, mb, 1);
+        p = copy_bytes(&mut st.fmt_buf, p, b"MB (100k life)");
+        txt_l(api, yw2, subslice(&st.fmt_buf, 0, p));
     }
-    let yw3 = 195 - sy;
-    if vis(yw3) {
-        api.draw_text(4, yw3, b"KernFS spreads writes evenly", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    }
-    let yw4 = 204 - sy;
-    if vis(yw4) {
-        api.draw_text(4, yw4, b"and auto-reclaims old blocks.", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    }
+    txt_l(api, 195 - sy, b"KernFS spreads writes evenly");
+    txt_l(api, 204 - sy, b"and auto-reclaims old blocks.");
     0
 }
 

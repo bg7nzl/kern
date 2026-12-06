@@ -43,8 +43,8 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let used_kb = ((st.used_sec as u32) << 2).max(file_kb).min(total_kb);
     let recl_kb = (st.recl_sec as u32) << 2;
     let free_kb = (st.free_sec as u32) << 2;
-    let pct = if total_kb > 0 {
-        udiv32(api, used_kb.saturating_mul(100), total_kb).min(100) as u8
+    let pct10 = if total_kb > 0 {
+        udiv32(api, used_kb.saturating_mul(1000), total_kb).min(1000) as u16
     } else {
         0
     };
@@ -53,12 +53,27 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let y0 = 16 - sy;
     if vis(y0) {
         let mut p = push_u16_dec(&mut st.fmt_buf, 0, used_kb as u16, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b" / ");
-        p = push_u16_dec(&mut st.fmt_buf, p, total_kb as u16, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b" KB");
+        p = copy_bytes(&mut st.fmt_buf, p, b"K / ");
+        if total_kb >= 1024 && (total_kb & 1023) == 0 {
+            p = push_u16_dec(&mut st.fmt_buf, p, (total_kb >> 10) as u16, 1);
+            p = copy_bytes(&mut st.fmt_buf, p, b" MB");
+        } else {
+            p = push_u16_dec(&mut st.fmt_buf, p, total_kb as u16, 1);
+            p = copy_bytes(&mut st.fmt_buf, p, b" KB");
+        }
         api.draw_text(4, y0, subslice(&st.fmt_buf, 0, p), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
-        let mut pp = push_u16_dec(&mut st.fmt_buf, 0, pct as u16, 1);
+        let mut pp = 0usize;
+        if pct10 < 100 {
+            let whole = udiv32(api, pct10 as u32, 10) as u16;
+            let frac = pct10 - whole * 10;
+            pp = push_u16_dec(&mut st.fmt_buf, pp, whole, 1);
+            set_byte(&mut st.fmt_buf, pp, b'.');
+            pp = push_u16_dec(&mut st.fmt_buf, pp + 1, frac, 1);
+        } else {
+            let whole = udiv32(api, pct10 as u32, 10) as u16;
+            pp = push_u16_dec(&mut st.fmt_buf, pp, whole, 1);
+        }
         pp = copy_bytes(&mut st.fmt_buf, pp, b"%");
         api.draw_text(120, y0, subslice(&st.fmt_buf, 0, pp), FONT_MUMATRIX, COLOR_FILL, ALIGN_RIGHT);
     }

@@ -5,7 +5,7 @@
 mod shared;
 
 use core::mem::MaybeUninit;
-use kern_sdk::{KrxApiTable, KrxDirEntry, KrxFsReq, Op, krx_entry, nth_packed_slice};
+use kern_sdk::{KrxApiTable, KrxDirEntry, KrxFsReq, Op, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
 fn record_top(st: &mut StorageState, name: &[u8; 24], sz: u32) {
@@ -69,6 +69,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut StorageState) };
+    st.jedec = api.prop_get32(prop::FLASH_JEDEC);
 
     // 1. Query KernFS global stats (16 B)
     let mut raw_u = MaybeUninit::<[u8; 16]>::uninit();

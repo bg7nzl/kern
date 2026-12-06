@@ -1,12 +1,11 @@
-//! P1 v2 Block 8 (`PAGE_AUDIT`): Audit & Commit View Renderer.
+//! P1 v2 Block 8 (`PAGE_AUDIT`): Streamlined Save & Backup Action List + Safety Confirmations.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KRX_WIDGET_MENU_ITEM, KrxApiTable,
-    KrxWidget, Op, krx_entry, nth_packed_slice,
+    KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxWidget, Op, krx_entry, nth_packed_slice,
 };
 use shared::*;
 
@@ -17,17 +16,9 @@ Restore Backup\0\
 Export Backup\0\
 Reset Extra Trims\0";
 
-const ACT_SUBS: &[u8] = b"\
-Sign & write calib to flash\0\
-Fix out-of-range values\0\
-Load factory /sys/calib.bak\0\
-Copy raw table to /user/\0\
-Reset thermal & audio trims\0";
-
 fn prompt_action(api: &KrxApiTable, st: &mut CalibState) -> u32 {
     let sel = st.sub_sel.min(4);
     if sel == 3 {
-        // Export to /user/ is non-destructive; signal main to execute immediately.
         return 1;
     }
     let idx = if sel == 4 { 3 } else { sel };
@@ -64,31 +55,18 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return prompt_action(api, st);
     }
 
-    // Single-line contextual subtitle + save state (maximizes list to 3 full rows)
-    let sub = nth_packed_slice(ACT_SUBS, st.sub_sel.min(4));
-    api.draw_text(4, 15, sub, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    api.draw_text(
-        124,
-        15,
-        if st.dirty_fac != 0 || st.dirty_ext != 0 { b"Unsaved*" } else { b"Saved" },
-        FONT_TOMTHUMB,
-        COLOR_FILL,
-        ALIGN_RIGHT,
-    );
-    api.draw_line(4, 17, 120, 17, COLOR_FILL);
-
     let mut row = 0u8;
-    while row < 3 {
+    while row < 4 {
         let idx = st.sub_top + row;
         if idx >= 5 {
             break;
         }
         let lbl = nth_packed_slice(ACT_LABELS, idx);
         let is_sel = idx == st.sub_sel;
-        let val: &[u8] = if idx == 0 && (st.dirty_fac != 0 || st.dirty_ext != 0) {
-            b"*"
-        } else if idx == 1 && st.audit_mask != 0 {
-            b"Fix"
+        let val: &[u8] = if idx == 0 {
+            if st.dirty_fac != 0 || st.dirty_ext != 0 { b"Unsaved*" } else { b"Saved" }
+        } else if idx == 1 {
+            if st.audit_mask != 0 { b"Fix!" } else { b"OK" }
         } else {
             b""
         };
@@ -96,12 +74,12 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             p0: lbl.as_ptr(),
             p1: val.as_ptr(),
             x: 2,
-            y: 19 + (row as i16) * 12,
+            y: 10 + (row as i16) * 11,
             len0: lbl.len() as u16,
             len1: val.len() as u16,
             extra: 0,
             w: 120,
-            h: 12,
+            h: 11,
             a: u8::from(is_sel) | FLAG_CHEVRON,
             b: 0,
             _pad: [0; 2],
@@ -110,7 +88,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         row += 1;
     }
 
-    api.draw_scrollbar(125, 19, 36, st.sub_top as u16, 5, 3);
+    api.draw_scrollbar(125, 10, 44, st.sub_top as u16, 5, 4);
     draw_key_badge_right(api, 126, 56, b"M", b"Select");
     0
 }

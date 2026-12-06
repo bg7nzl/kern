@@ -61,6 +61,7 @@ pub fn fmt_size(api: &KrxApiTable, dst: &mut [u8], bytes: u32) -> usize {
 #[repr(C, align(4))]
 pub struct StorageState {
     pub wear: u32,
+    pub jedec: u32,
     pub total_file_bytes: u32,
     pub dir_bytes: [u32; BUCKET_COUNT], // [0]=Apps, [1]=User, [2]=Prefs, [3]=System, [4]=Other
     pub dir_files: [u16; BUCKET_COUNT],
@@ -84,6 +85,7 @@ impl StorageState {
     pub const fn new() -> Self {
         Self {
             wear: 0,
+            jedec: 0,
             total_file_bytes: 0,
             dir_bytes: [0; BUCKET_COUNT],
             dir_files: [0; BUCKET_COUNT],
