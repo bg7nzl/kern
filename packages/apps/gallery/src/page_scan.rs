@@ -36,7 +36,7 @@ fn scan_one_dir(api: &KrxApiTable, st: &mut GalleryState, dir: &[u8], dir_id: u8
             len += 1;
         }
         let short = subslice(&ent.name, start, len);
-        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(15)));
+        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(11)));
         unsafe {
             *st.sizes.get_unchecked_mut(idx) = ent.size.min(65535) as u16;
             *st.fmts.get_unchecked_mut(idx) = fmt;

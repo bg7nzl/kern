@@ -5,7 +5,8 @@
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry,
+    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
+    krx_entry,
 };
 use shared::*;
 
@@ -35,9 +36,8 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
         } else {
             fill_bytes(fb, 0);
         }
-        let inv = if st.invert != 0 { 0xFFu8 } else { 0x00u8 };
         let sx = st.slide_x;
-        if inv != 0 || sx != 0 {
+        if sx != 0 {
             let mut page = 0usize;
             while page < 8 {
                 let base = page << 7;
@@ -46,43 +46,38 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
                     let mut x = 128usize;
                     while x > s {
                         x -= 1;
-                        let v = byte_at(fb, base + x - s) ^ inv;
+                        let v = byte_at(fb, base + x - s);
                         set_byte(fb, base + x, v);
                     }
-                    let mut z = 0usize;
-                    while z < s {
-                        set_byte(fb, base + z, 0);
-                        z += 1;
-                    }
-                } else if sx < 0 {
+                    fill_bytes(subslice_mut(fb, base, base + s), 0);
+                } else {
                     let s = ((-sx) as usize).min(128);
                     let mut x = 0usize;
                     while x + s < 128 {
-                        let v = byte_at(fb, base + x + s) ^ inv;
+                        let v = byte_at(fb, base + x + s);
                         set_byte(fb, base + x, v);
                         x += 1;
                     }
-                    while x < 128 {
-                        set_byte(fb, base + x, 0);
-                        x += 1;
-                    }
-                } else if inv != 0 {
-                    let mut x = 0usize;
-                    while x < 128 {
-                        let v = byte_at(fb, base + x) ^ inv;
-                        set_byte(fb, base + x, v);
-                        x += 1;
-                    }
+                    fill_bytes(subslice_mut(fb, base + x, base + 128), 0);
                 }
                 page += 1;
             }
         }
+        if st.invert != 0 {
+            let mut i = 0usize;
+            while i < 1024 {
+                let v = byte_at(fb, i) ^ 0xFF;
+                set_byte(fb, i, v);
+                i += 1;
+            }
+        }
     }
 
-    // Smoothly sliding bottom HUD bar (hud_y: 0 = fully shown at y=54, 12 = hidden off-screen)
+    // Smoothly sliding bottom HUD footer with 50% dithered top edge & proper Kern key badge
     if st.hud_y < 11 && st.count > 0 {
-        let by = 54 + st.hud_y;
-        api.fill_rect(0, by, 128, 10, COLOR_FILL);
+        let by = 53 + st.hud_y;
+        api.fill_rect(0, by, 128, 11, COLOR_CLEAR);
+        dither_rect(api, 0, by, 128, 1, 8);
         let ty = by + 8;
         let nm: &[u8] = if st.from_intent != 0 {
             let plen = st.intent_len as usize;
@@ -99,15 +94,25 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
             let name = unsafe { st.names.get_unchecked(idx) };
             subslice(name, 0, cstr_len(name))
         };
-        let mut p = if st.count > 1 { copy_bytes(&mut st.fmt_buf, 0, b"< ") } else { 0 };
-        p = copy_bytes(&mut st.fmt_buf, p, subslice(nm, 0, nm.len().min(13)));
-        api.draw_text(2, ty, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
+        let mut p = if st.count > 1 {
+            set_byte(&mut st.fmt_buf, 0, b'<');
+            set_byte(&mut st.fmt_buf, 1, b' ');
+            2
+        } else {
+            0
+        };
+        p = copy_bytes(&mut st.fmt_buf, p, nm);
+        api.draw_text(3, ty, subslice(&st.fmt_buf, 0, p.min(14)), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
         let mut r = push_u16_dec(&mut st.fmt_buf, 0, (st.sel + 1) as u16, 1);
         set_byte(&mut st.fmt_buf, r, b'/');
         r = push_u16_dec(&mut st.fmt_buf, r + 1, st.count as u16, 1);
-        r = copy_bytes(&mut st.fmt_buf, r, if st.count > 1 { b" >" } else { b" [M]" });
-        api.draw_text(126, ty, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
+        if st.count > 1 {
+            r = copy_bytes(&mut st.fmt_buf, r, b" >");
+        }
+        api.draw_text(113, ty, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        api.fill_rect(117, by + 2, 8, 7, COLOR_FILL);
+        api.draw_text(121, by + 8, b"M", FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_CENTER);
     }
 }
 

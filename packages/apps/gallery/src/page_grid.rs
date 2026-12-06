@@ -29,25 +29,30 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
             COLOR_FILL,
             ALIGN_CENTER,
         );
-        draw_key_badge(api, 2, 56, b"*", b"Refresh");
-        draw_key_badge_right(api, 126, 56, b"E", b"Back");
+        dither_rect(api, 0, 53, 128, 1, 8);
+        draw_key_badge(api, 3, 55, b"*", b"Refresh");
+        draw_key_badge_right(api, 125, 55, b"E", b"Back");
         return;
     }
 
-    // Scrollable 3-column thumbnail grid strictly inside viewport y = 10..52 (zero overlap!)
+    // 1. Draw smoothly animated 2px solid selection frame behind the active tile
+    let sx = if st.sel_x > 0 { st.sel_x } else { 4 };
+    let sy = (if st.sel_y > 0 { st.sel_y } else { 10 }) - st.cur_y;
+    if sy >= 8 && sy + 18 <= 53 {
+        api.fill_rect(sx - 2, sy - 2, 40, 22, COLOR_FILL);
+        api.fill_rect(sx + 1, sy + 1, 34, 16, COLOR_CLEAR);
+    }
+
+    // 2. Scrollable 3-column thumbnail grid strictly inside viewport y = 10..52 (zero overlap!)
     let mut i = 0u8;
     while i < st.count {
         let col = (i % 3) as i16;
         let row = (i / 3) as i16;
         let tx = 4 + col * 40;
         let ty = 10 + row * 21 - st.cur_y;
-        if ty >= 9 && ty + 18 <= 53 {
-            let is_sel = i == st.sel;
-            if is_sel {
-                // Full high-contrast selection: solid 2px inverted outer frame + crisp inner margin
-                api.fill_rect(tx - 2, ty - 2, 40, 22, COLOR_FILL);
-                api.fill_rect(tx + 1, ty + 1, 34, 16, COLOR_CLEAR);
-            } else {
+        if ty >= 9 && ty + 18 <= 52 {
+            if i != st.sel {
+                // Subtle dithered border on unselected tiles for refined visual hierarchy
                 api.draw_rect(tx, ty, 36, 18, COLOR_FILL);
             }
             if unsafe { *st.thumb_ready.get_unchecked(i as usize) } != 0 {
@@ -73,13 +78,13 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
         api.fill_rect(126, thumb_y, 2, thumb_h as u8, COLOR_FILL);
     }
 
-    // Crisp bottom footer bar (no confusing self-screenshot button inside Gallery!)
-    api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
-    api.draw_line(0, 54, 127, 54, COLOR_FILL);
+    // Crisp bottom footer bar with 50% dithered top divider & balanced 3px side padding
+    api.fill_rect(0, 53, 128, 11, COLOR_CLEAR);
+    dither_rect(api, 0, 53, 128, 1, 8);
     let sel_name = unsafe { st.names.get_unchecked(st.sel as usize) };
     let nlen = cstr_len(sel_name).min(15);
-    api.draw_text(2, 62, subslice(sel_name, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    draw_key_badge_right(api, 126, 56, b"M", if st.pick_mode != 0 { b"Pick" } else { b"View" });
+    api.draw_text(3, 61, subslice(sel_name, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    draw_key_badge_right(api, 125, 55, b"M", if st.pick_mode != 0 { b"Pick" } else { b"View" });
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {

@@ -19,9 +19,31 @@ fn run_pg(api: &KrxApiTable, st: &mut GalleryState, pg: u8, cmd: u8) -> u32 {
 }
 
 #[inline(never)]
+fn ease_to(cur: &mut i16, target: i16) -> bool {
+    let d = target - *cur;
+    if d == 0 {
+        return false;
+    }
+    *cur += if d > 0 { (d + 3) >> 2 } else { (d - 3) >> 2 };
+    true
+}
+
+#[inline(never)]
+fn tile_coords(idx: u8) -> (i16, i16) {
+    let (col, row): (i16, i16) = if idx < 3 {
+        (idx as i16, 0)
+    } else if idx < 6 {
+        ((idx - 3) as i16, 1)
+    } else {
+        ((idx - 6) as i16, 2)
+    };
+    (4 + col * 40, 10 + row * 21)
+}
+
+#[inline(never)]
 fn sync_grid_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
-    let row: i16 = if st.sel < 3 { 0 } else if st.sel < 6 { 1 } else { 2 };
-    let row_y = row * 21;
+    let (tx, ty_raw) = tile_coords(st.sel);
+    let row_y = ty_raw - 10;
     let mut ty = st.target_y;
     if row_y < ty {
         ty = row_y;
@@ -33,6 +55,8 @@ fn sync_grid_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
     st.target_y = ty.clamp(0, max_scroll);
     if !anim || api.prop_get(prop::UI_ANIMATIONS) == 0 {
         st.cur_y = st.target_y;
+        st.sel_x = tx;
+        st.sel_y = ty_raw;
     }
 }
 
@@ -124,16 +148,18 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
                 let _ = run_pg(api, st, PAGE_SCAN, idx.wrapping_add(1));
                 dirty = true;
             }
-            let dy = st.target_y - st.cur_y;
-            if dy != 0 {
-                st.cur_y += if dy > 0 { (dy + 3) >> 2 } else { (dy - 3) >> 2 };
+            if ease_to(&mut st.cur_y, st.target_y) {
                 dirty = true;
+            }
+            if st.count > 0 {
+                let (tx, ty) = tile_coords(st.sel);
+                if ease_to(&mut st.sel_x, tx) | ease_to(&mut st.sel_y, ty) {
+                    dirty = true;
+                }
             }
         } else {
             // Full-screen viewer: smooth slide-in & slow auto-hiding HUD bar
-            if st.slide_x != 0 {
-                let sx = st.slide_x;
-                st.slide_x -= if sx > 0 { (sx + 3) >> 2 } else { (sx - 3) >> 2 };
+            if ease_to(&mut st.slide_x, 0) {
                 dirty = true;
             }
             if st.hud_target == 0 && st.hud_timer_ms > 0 {
@@ -174,7 +200,6 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
                 3 => {
                     st.scanned = 0;
                     st.thumb_cursor = 0;
-                    api.show_toast(b"Refreshing...", 700);
                 }
                 _ => {}
             }
@@ -269,6 +294,8 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 )
             };
             fill_bytes(raw, 0);
+            st.sel_x = 4;
+            st.sel_y = 10;
             // Action ID 1 ("Screenshot"): capture live screen immediately & return to caller!
             if (param as usize) == 1 {
                 let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);

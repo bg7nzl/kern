@@ -122,7 +122,7 @@ fn set_boot_splash(api: &KrxApiTable, st: &mut GalleryState) {
         return;
     }
     // Activate in /pref/display.cfg (48 B: byte 7 = boot_splash_mode=1, bytes 13..44 = path, 44..48 = CRC32)
-    let cfg = subslice_mut(&mut st.sheet_buf, 0, 48);
+    let cfg = subslice_mut(&mut st.io_buf, 0, 48);
     if api.read_file(b"/pref/display.cfg", cfg) >= 48 {
         set_byte(cfg, 7, 1);
         fill_bytes(subslice_mut(cfg, 13, 44), 0);
@@ -144,16 +144,17 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     match cmd as u8 {
         CMD_OPS_CAPTURE => capture_screenshot(api, st),
         CMD_OPS_SHEET => {
-            let tlen = copy_bytes(&mut st.sheet_buf, 0, b"Image Options");
+            st.img_loaded = 0;
+            let tlen = copy_bytes(&mut st.io_buf, 0, b"Image Options");
             let oend = copy_bytes(
-                &mut st.sheet_buf,
+                &mut st.io_buf,
                 20,
                 b"Invert Colors\0Set Boot Splash\0Delete Image\0Refresh\0",
             );
             api.show_sheet(
                 MODAL_ACTIONS,
-                subslice(&st.sheet_buf, 0, tlen),
-                subslice(&st.sheet_buf, 20, oend),
+                subslice(&st.io_buf, 0, tlen),
+                subslice(&st.io_buf, 20, oend),
                 0,
                 false,
             );

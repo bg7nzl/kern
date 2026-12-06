@@ -49,15 +49,24 @@ pub fn fb_ptr(api: &KrxApiTable) -> *mut u8 {
     api.call_op(Op::GfxDraw, sub::gfx_draw::FB as usize, 0, 0) as *mut u8
 }
 
+/// Draw a 50% Bayer-dithered rectangle (e.g. crisp hairline footer border when `h = 1, prog = 8`).
+#[inline(always)]
+pub fn dither_rect(api: &KrxApiTable, x: i16, y: i16, w: i16, h: i16, progress: u8) {
+    let a0 = (sub::gfx_draw::DITHER as usize) | ((progress as usize) << 16);
+    let a1 = (x as u16 as usize) | ((y as u16 as usize) << 16);
+    let a2 = (w as u16 as usize) | ((h as u16 as usize) << 16);
+    let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+}
+
 /// Show or completely hide the top status bar (prevents overlap in full-screen viewer).
 #[inline(never)]
 pub fn set_fullscreen_bar(api: &KrxApiTable, st: &mut GalleryState, fullscreen: bool) {
     if fullscreen {
-        fill_bytes(subslice_mut(&mut st.sheet_buf, 0, 64), 0);
+        fill_bytes(subslice_mut(&mut st.io_buf, 0, 64), 0);
         let _ = api.call_op(
             Op::UiModal,
             sub::ui_modal::SET_BAR as usize,
-            st.sheet_buf.as_ptr() as usize,
+            st.io_buf.as_ptr() as usize,
             0,
         );
     } else {
@@ -125,7 +134,7 @@ pub fn build_entry_path(st: &mut GalleryState, idx: usize) -> usize {
     let name = unsafe { *st.names.get_unchecked(idx) };
     let prefix: &[u8] = if dir_id == 1 { b"/user/splash/" } else { b"/user/media/" };
     let p = copy_bytes(&mut st.path_buf, 0, prefix);
-    let nlen = cstr_len(&name).min(16);
+    let nlen = cstr_len(&name).min(12);
     copy_bytes(&mut st.path_buf, p, subslice(&name, 0, nlen))
 }
 
@@ -329,7 +338,7 @@ pub fn downscale_fb_to_thumb(fb: &[u8; 1024], thumb: &mut [u8; THUMB_BYTES]) {
 
 #[repr(C, align(4))]
 pub struct GalleryState {
-    pub names: [[u8; 16]; MAX_IMAGES],
+    pub names: [[u8; 12]; MAX_IMAGES],
     pub sizes: [u16; MAX_IMAGES],
     pub fmts: [u8; MAX_IMAGES],
     pub dirs: [u8; MAX_IMAGES], // 0 = /user/media/, 1 = /user/splash/
@@ -351,12 +360,13 @@ pub struct GalleryState {
     pub repeat_ms: u16,
     pub cur_y: i16,
     pub target_y: i16,
+    pub sel_x: i16,
+    pub sel_y: i16,
     pub slide_x: i16,
     pub hud_y: i16,      // 0 = visible at y=54, 12 = slid smoothly off-screen
     pub hud_target: i16, // 0 or 12
     pub hud_timer_ms: u16,
     pub path_buf: [u8; 32],
     pub fmt_buf: [u8; 24],
-    pub sheet_buf: [u8; 76],
     pub io_buf: [u8; 1032],
 }

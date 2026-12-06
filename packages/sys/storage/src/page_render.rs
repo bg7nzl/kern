@@ -114,12 +114,13 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         draw_num_sfx(api, st, 120, yleg, free_kb as u16, b"K free", ALIGN_RIGHT);
     }
 
-    // Clear status bar band + fixed bottom action bar + proportional scrollbar
+    // Clear status bar band + fixed bottom action bar with 50% dithered top divider & 3px padding
     api.fill_rect(0, 0, 128, 8, COLOR_CLEAR);
-    api.fill_rect(0, 55, 128, 9, COLOR_CLEAR);
-    badge(api, 2, 56, b"*", b"Rescan");
-    draw_key_badge_right(api, 126, 56, b"M", b"Manage");
-    api.draw_scrollbar(124, 9, 44, st.cur_y.max(0) as u16, CONTENT_H as u16, VIEW_H as u16);
+    api.fill_rect(0, 53, 128, 11, COLOR_CLEAR);
+    dither_rect(api, 0, 53, 128, 1, 8);
+    badge(api, 3, 55, b"*", b"Rescan");
+    draw_key_badge_right(api, 125, 55, b"M", b"Manage");
+    api.draw_scrollbar(124, 9, 43, st.cur_y.max(0) as u16, CONTENT_H as u16, VIEW_H as u16);
     0
 }
 
