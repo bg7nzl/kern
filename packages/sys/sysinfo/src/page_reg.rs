@@ -1,4 +1,4 @@
-//! P1 v2 Block 3 (`PAGE_REG`): Framed Regulatory Cards (FCC & CE Marks), Model FCC ID & Compliance Text.
+//! P1 v2 Block 3 (`PAGE_REG`): Borderless Regulatory Marks (FCC & CE), Model FCC ID & Compliance Text.
 #![no_std]
 #![no_main]
 
@@ -54,30 +54,28 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let sy = st.cur_y;
     let fcc = model_fcc_id(st);
 
-    // ── Section: REGULATORY (y = 284..434) ──────────────────────────────────
-    sec_hdr(api, 284 - sy, b"REGULATORY", fcc);
+    // ── Section: REGULATORY (y = 240..374) ──────────────────────────────────
+    sec_hdr(api, 240 - sy, b"REGULATORY", fcc);
 
-    // Framed FCC Monogram Card (y = 291..313)
-    let yf = 291 - sy;
-    if yf + 22 >= 9 && yf <= 62 {
-        api.draw_rect(4, yf, 118, 22, COLOR_FILL);
-        api.draw_bitmap(8, yf + 5, 15, 11, &FCC_BMP);
-        api.draw_text(28, yf + 10, b"FCC Part 15B / 97", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+    // Borderless FCC monogram row (y = 246..263)
+    let yf = 246 - sy;
+    if yf + 17 >= 9 && yf <= 62 {
+        api.draw_bitmap(2, yf + 3, 15, 11, &FCC_BMP);
+        api.draw_text(21, yf + 8, b"FCC Part 15B / 97", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
         let p = copy_bytes(&mut st.fmt_buf, 0, b"FCC ID: ");
         let p = copy_bytes(&mut st.fmt_buf, p, fcc);
-        api.draw_text(28, yf + 18, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(21, yf + 15, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
 
-    // Framed CE Conformity Card (y = 317..339)
-    let yc = 317 - sy;
-    if yc + 22 >= 9 && yc <= 62 {
-        api.draw_rect(4, yc, 118, 22, COLOR_FILL);
-        api.draw_bitmap(8, yc + 6, 14, 10, &CE_BMP);
-        api.draw_text(28, yc + 10, b"CE RED 2014/53/EU", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
-        api.draw_text(28, yc + 18, b"SAR EN 62209-1528", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    // Borderless CE conformity row (y = 267..284)
+    let yc = 267 - sy;
+    if yc + 17 >= 9 && yc <= 62 {
+        api.draw_bitmap(2, yc + 4, 14, 10, &CE_BMP);
+        api.draw_text(21, yc + 8, b"CE RED 2014/53/EU", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(21, yc + 15, b"SAR EN 62209-1528", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
 
-    // Breathable 8px compliance, RF exposure & battery safety notice
+    // Compact 7px compliance, RF exposure & battery safety notice
     const LINES: &[u8] = b"\
 Complies with FCC Part 15.\0\
 No harmful interference.\0\
@@ -92,9 +90,9 @@ Use approved Li-Ion pack.\0";
 
     let mut i = 0u8;
     while i < 10 {
-        let yl = 350 + (i as i16) * 8 - sy;
+        let yl = 294 + (i as i16) * 8 - sy;
         if yl >= 6 && yl <= 65 {
-            api.draw_text(4, yl, nth_packed_slice(LINES, i), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            api.draw_text(2, yl, nth_packed_slice(LINES, i), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
         }
         i += 1;
     }

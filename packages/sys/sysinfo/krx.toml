@@ -7,7 +7,7 @@ page_size = 2048
 cache_blocks = 0
 root_max = 3072
 icon = "APP_ABOUT"
-caps = ["DISPLAY_DIRECT", "KEYPAD", "STORAGE_READ", "RADIO_RX"]
+caps = ["DISPLAY_DIRECT", "KEYPAD", "PREFERENCES", "POWER_MANAGE", "STORAGE_READ", "RADIO_RX"]
 root = "main.rs"
 blocks = [
     "page_top.rs",

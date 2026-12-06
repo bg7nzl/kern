@@ -1,4 +1,4 @@
-//! P1 v2 Block 1 (`PAGE_HW`): Silicon Hardware IDs (MCU, BK4829, Flash JEDEC, Temp, Calib, Security).
+//! P1 v2 Block 1 (`PAGE_HW`): Compact Silicon, Storage, Calibration, Security & Split MCU UID.
 #![no_std]
 #![no_main]
 
@@ -21,6 +21,23 @@ fn flash_vendor_label(jedec: u32) -> &'static [u8] {
     }
 }
 
+#[inline(never)]
+fn draw_uid_half(api: &KrxApiTable, st: &mut SysInfoState, y: i16, label: &[u8], start: usize) {
+    if y >= 6 && y <= 65 {
+        let mut p = 0usize;
+        let mut i = 0usize;
+        while i < 6 {
+            if i == 2 || i == 4 {
+                set_byte(&mut st.fmt_buf, p, b'-');
+                p += 1;
+            }
+            p = push_hex2(&mut st.fmt_buf, p, byte_at(&st.info.mcu_uid, start + i));
+            i += 1;
+        }
+        kv_row(api, y, label, subslice(&st.fmt_buf, 0, p));
+    }
+}
+
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
@@ -28,8 +45,8 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SysInfoState) };
     let sy = st.cur_y;
 
-    // ── Section: HARDWARE (y = 112..190) ────────────────────────────────────
-    let yhw = 112 - sy;
+    // ── Section: HARDWARE (y = 95..174) ─────────────────────────────────────
+    let yhw = 95 - sy;
     if yhw >= 5 && yhw <= 66 {
         let mhz = udiv32(api, api.prop_get32(prop::CPU_HZ), 1_000_000) as u16;
         let p = push_u16_dec(&mut st.fmt_buf, 0, mhz, 1);
@@ -37,25 +54,25 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         sec_hdr(api, yhw, b"HARDWARE", subslice(&st.fmt_buf, 0, p));
     }
 
-    kv_row(api, 123 - sy, b"MCU", cstr(&st.info.mcu));
+    kv_row(api, 104 - sy, b"MCU", cstr(&st.info.mcu));
 
-    let ym = 133 - sy;
+    let ym = 112 - sy;
     if ym >= 6 && ym <= 65 {
         let mut p = push_u16_dec(&mut st.fmt_buf, 0, st.info.flash_kb, 1);
         p = copy_bytes(&mut st.fmt_buf, p, b"K / ");
         p = push_u16_dec(&mut st.fmt_buf, p, st.info.sram_kb, 1);
         p = copy_bytes(&mut st.fmt_buf, p, b"K");
-        kv_row(api, ym, b"Flash / RAM", subslice(&st.fmt_buf, 0, p));
+        kv_row(api, ym, b"Flash/RAM", subslice(&st.fmt_buf, 0, p));
     }
 
-    let yrf = 143 - sy;
+    let yrf = 120 - sy;
     if yrf >= 6 && yrf <= 65 {
         let mut p = copy_bytes(&mut st.fmt_buf, 0, b"BK4829 0x");
         p = push_hex_u32(&mut st.fmt_buf, p, st.rf_chip_id & 0xFFFF, 4);
         kv_row(api, yrf, b"RF IC", subslice(&st.fmt_buf, 0, p));
     }
 
-    let yfl = 153 - sy;
+    let yfl = 128 - sy;
     if yfl >= 6 && yfl <= 65 {
         let j = st.jedec_id & 0x00FF_FFFF;
         let mut p = copy_bytes(&mut st.fmt_buf, 0, flash_vendor_label(j));
@@ -64,23 +81,18 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         kv_row(api, yfl, b"NOR Flash", subslice(&st.fmt_buf, 0, p));
     }
 
-    let yt = 163 - sy;
-    if yt >= 6 && yt <= 65 {
-        let raw = api.prop_get32(prop::MCU_TEMP) as i16;
-        let (whole, frac) = udivmod32(api, raw.unsigned_abs() as u32, 10);
-        let mut p = 0usize;
-        if raw < 0 {
-            set_byte(&mut st.fmt_buf, 0, b'-');
-            p = 1;
-        }
-        p = push_u16_dec(&mut st.fmt_buf, p, whole as u16, 1);
-        set_byte(&mut st.fmt_buf, p, b'.');
-        p = push_u16_dec(&mut st.fmt_buf, p + 1, frac as u16, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b" C");
-        kv_row(api, yt, b"Die Temp", subslice(&st.fmt_buf, 0, p));
+    let yfs = 136 - sy;
+    if yfs >= 6 && yfs <= 65 {
+        let mut p = push_u16_dec(&mut st.fmt_buf, 0, st.fs_used_kb, 1);
+        set_byte(&mut st.fmt_buf, p, b'/');
+        p = push_u16_dec(&mut st.fmt_buf, p + 1, st.fs_total_kb, 1);
+        p = copy_bytes(&mut st.fmt_buf, p, b"K (");
+        p = push_u16_dec(&mut st.fmt_buf, p, st.fs_files, 1);
+        set_byte(&mut st.fmt_buf, p, b')');
+        kv_row(api, yfs, b"KernFS", subslice(&st.fmt_buf, 0, p + 1));
     }
 
-    let ycal = 173 - sy;
+    let ycal = 144 - sy;
     if ycal >= 6 && ycal <= 65 {
         let mut p = if st.has_calib != 0 {
             set_byte(&mut st.fmt_buf, 0, if st.xtal_trim < 0 { b'-' } else { b'+' });
@@ -89,12 +101,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             copy_bytes(&mut st.fmt_buf, 0, b"Default")
         };
         if (st.info.flags & KRX_SYS_INFO_FLAG_CALIB_VALID) != 0 {
-            p = copy_bytes(&mut st.fmt_buf, p, b" (Valid)");
+            p = copy_bytes(&mut st.fmt_buf, p, b" OK");
         }
         kv_row(api, ycal, b"XTAL Trim", subslice(&st.fmt_buf, 0, p));
     }
 
-    let ys = 183 - sy;
+    let ys = 152 - sy;
     if ys >= 6 && ys <= 65 {
         let f = st.info.flags;
         let mut p = copy_bytes(
@@ -114,6 +126,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         );
         kv_row(api, ys, b"Security", subslice(&st.fmt_buf, 0, p));
     }
+
+    draw_uid_half(api, st, 160 - sy, b"UID High", 0);
+    draw_uid_half(api, st, 168 - sy, b"UID Low", 6);
 
     0
 }

@@ -1,12 +1,12 @@
-//! P1 v2 Block 0 (`PAGE_TOP`): Hero Model/Firmware Banner Card & Radio Identity.
+//! P1 v2 Block 0 (`PAGE_TOP`): Borderless Device Header & Complete Identity Section.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable, icon,
-    krx_entry, prop,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KRX_SYS_INFO_FLAG_HAS_CERT,
+    KrxApiTable, krx_entry, prop,
 };
 use shared::*;
 
@@ -17,15 +17,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SysInfoState) };
     let sy = st.cur_y;
 
-    // ── Hero Device Banner Card (y = 11..38) ────────────────────────────────
-    let y0 = 11 - sy;
-    if y0 + 27 >= 9 && y0 <= 62 {
-        api.draw_rect(4, y0, 118, 27, COLOR_FILL);
-        api.draw_icon(8, y0 + 3, icon::DEVICE, COLOR_FILL);
-
+    // ── Borderless Compact Header (y = 10..27) ──────────────────────────────
+    let y0 = 17 - sy;
+    if y0 >= 4 && y0 <= 66 {
         let model = cstr(&st.info.model);
         let title = if model.is_empty() { b"Kern Radio" } else { model };
-        api.draw_text(19, y0 + 10, title, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(2, y0, title, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
         let mut p = copy_bytes(&mut st.fmt_buf, 0, b"v");
         p = push_u16_dec(&mut st.fmt_buf, p, st.info.fw_major as u16, 1);
@@ -33,39 +30,36 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         p = push_u16_dec(&mut st.fmt_buf, p + 1, st.info.fw_minor as u16, 1);
         set_byte(&mut st.fmt_buf, p, b'.');
         p = push_u16_dec(&mut st.fmt_buf, p + 1, st.info.fw_patch as u16, 1);
-        api.draw_text(118, y0 + 10, subslice(&st.fmt_buf, 0, p), FONT_MUMATRIX, COLOR_FILL, ALIGN_RIGHT);
+        api.draw_text(122, y0, subslice(&st.fmt_buf, 0, p), FONT_MUMATRIX, COLOR_FILL, ALIGN_RIGHT);
+    }
 
-        api.draw_line(7, y0 + 14, 118, y0 + 14, COLOR_FILL);
-
-        // Build hash + date on left, ABI + Bootloader on right
+    let y1 = 25 - sy;
+    if y1 >= 5 && y1 <= 66 {
         let mut b = copy_bytes(&mut st.fmt_buf, 0, cstr(&st.info.git_hash));
         let dt = cstr(&st.info.build_date);
         if !dt.is_empty() {
             set_byte(&mut st.fmt_buf, b, b' ');
             b = copy_bytes(&mut st.fmt_buf, b + 1, dt);
         }
-        api.draw_text(8, y0 + 23, subslice(&st.fmt_buf, 0, b), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(2, y1, subslice(&st.fmt_buf, 0, b), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
         let mut r = copy_bytes(&mut st.fmt_buf, 0, b"ABI ");
         r = push_u16_dec(&mut st.fmt_buf, r, api.prop_get(prop::OS_VERSION) as u16, 1);
-        let bv = cstr(&st.info.boot_ver);
-        if !bv.is_empty() {
-            r = copy_bytes(&mut st.fmt_buf, r, b" BL ");
-            r = copy_bytes(&mut st.fmt_buf, r, bv);
-        }
-        api.draw_text(118, y0 + 23, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        api.draw_text(122, y1, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        api.draw_line(2, y1 + 2, 122, y1 + 2, COLOR_FILL);
     }
 
-    // ── Section: IDENTITY (y = 48..105) ─────────────────────────────────────
-    sec_hdr(api, 48 - sy, b"IDENTITY", b"");
+    // ── Section: IDENTITY (y = 35..92) ──────────────────────────────────────
+    let bv = cstr(&st.info.boot_ver);
+    sec_hdr(api, 35 - sy, b"IDENTITY", bv);
 
     let own = cstr(&st.owner);
-    kv_row(api, 59 - sy, b"Owner", if own.is_empty() { b"(unset)" } else { own });
+    kv_row(api, 44 - sy, b"Owner", if own.is_empty() { b"(unset)" } else { own });
 
     let tag = cstr(&st.tag);
-    kv_row(api, 69 - sy, b"Tag", if tag.is_empty() { b"-" } else { tag });
+    kv_row(api, 52 - sy, b"Tag", if tag.is_empty() { b"-" } else { tag });
 
-    let yid = 79 - sy;
+    let yid = 60 - sy;
     if yid >= 6 && yid <= 65 {
         let mut p = copy_bytes(&mut st.fmt_buf, 0, b"#");
         let (hi, lo) = udivmod32(api, st.radio_id, 10_000);
@@ -78,9 +72,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         kv_row(api, yid, b"Radio ID", subslice(&st.fmt_buf, 0, p));
     }
 
-    kv_row(api, 89 - sy, b"Serial", cstr(&st.info.serial));
+    kv_row(api, 68 - sy, b"Serial", cstr(&st.info.serial));
 
-    let ymac = 99 - sy;
+    let ymac = 76 - sy;
     if ymac >= 6 && ymac <= 65 {
         let mut p = 0usize;
         let mut i = 0usize;
@@ -93,6 +87,24 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             i += 1;
         }
         kv_row(api, ymac, b"MAC", subslice(&st.fmt_buf, 0, p));
+    }
+
+    let yqs = 84 - sy;
+    if yqs >= 6 && yqs <= 65 {
+        let has_cert = (st.info.flags & KRX_SYS_INFO_FLAG_HAS_CERT) != 0;
+        let qlen = (st.info.qs1_len as usize).min(17);
+        let p = if !has_cert {
+            copy_bytes(&mut st.fmt_buf, 0, b"(no cert)")
+        } else if st.info.qs1_status == 1 || qlen == 0 {
+            copy_bytes(&mut st.fmt_buf, 0, b"(invalid)")
+        } else {
+            let mut k = copy_bytes(&mut st.fmt_buf, 0, subslice(&st.info.qs1, 0, qlen));
+            if st.info.qs1_status == 2 {
+                k = copy_bytes(&mut st.fmt_buf, k, b" OK");
+            }
+            k
+        };
+        kv_row(api, yqs, b"QS-1", subslice(&st.fmt_buf, 0, p));
     }
 
     0

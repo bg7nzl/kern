@@ -6,7 +6,7 @@ mod shared;
 
 use kern_sdk::{
     COLOR_CLEAR, KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, KrxFsReq, Op, key, krx_entry, prop,
 };
 use shared::*;
 
@@ -52,6 +52,21 @@ fn probe_once(api: &KrxApiTable, st: &mut SysInfoState) {
     if api.read_file_at(b"/sys/calib.dat", 0x188, &mut cal) == 2 {
         st.has_calib = 1;
         st.xtal_trim = i16::from_le_bytes([byte_at(&cal, 0), byte_at(&cal, 1)]);
+    }
+    let mut fs_raw = [0u8; 16];
+    let req = KrxFsReq {
+        path: core::ptr::null(),
+        buf: fs_raw.as_mut_ptr(),
+        offset: 0,
+        len: 16,
+        path_len: 0,
+        extra: 0,
+    };
+    if api.call_op(Op::FsRead, 5, &raw const req as usize, 0) >= 16 {
+        let rd16 = |o: usize| (byte_at(&fs_raw, o) as u16) | ((byte_at(&fs_raw, o + 1) as u16) << 8);
+        st.fs_total_kb = rd16(0) << 2;
+        st.fs_used_kb = rd16(2) << 2;
+        st.fs_files = rd16(8);
     }
 }
 
@@ -135,16 +150,16 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             api.clear();
             // Viewport-culled P1 dispatch: only page in sections currently visible on screen!
             let sy = st.cur_y;
-            if sy < 110 {
+            if sy < 94 {
                 let _ = call_paged(api, PAGE_TOP, st, 0);
             }
-            if sy + 64 >= 102 && sy < 196 {
+            if sy + 64 >= 90 && sy < 178 {
                 let _ = call_paged(api, PAGE_HW, st, 0);
             }
-            if sy + 64 >= 186 && sy < 284 {
+            if sy + 64 >= 172 && sy < 246 {
                 let _ = call_paged(api, PAGE_ID, st, 0);
             }
-            if sy + 64 >= 274 {
+            if sy + 64 >= 240 {
                 let _ = call_paged(api, PAGE_REG, st, 0);
             }
             api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);

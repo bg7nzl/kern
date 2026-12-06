@@ -13,7 +13,7 @@ pub const PAGE_ID: u8 = 2;
 pub const PAGE_REG: u8 = 3;
 
 /// Total continuous scroll height (`y = 9..62` = `53 px` viewport).
-pub const CONTENT_H: i16 = 434;
+pub const CONTENT_H: i16 = 374;
 pub const VIEW_H: i16 = 53;
 pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
 
@@ -56,24 +56,24 @@ pub fn push_hex_u32(dst: &mut [u8], mut off: usize, v: u32, nibbles: u8) -> usiz
     off
 }
 
-/// Clean section header with uppercase title, optional right tag, and 1px hairline divider.
+/// Compact borderless section header with uppercase title, optional right tag, and 1px hairline.
 #[inline(never)]
 pub fn sec_hdr(api: &KrxApiTable, y: i16, title: &[u8], tag: &[u8]) {
     if y >= 5 && y <= 66 {
-        api.draw_text(4, y, title, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(2, y, title, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
         if !tag.is_empty() {
-            api.draw_text(121, y, tag, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+            api.draw_text(122, y, tag, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
         }
-        api.draw_line(4, y + 2, 121, y + 2, COLOR_FILL);
+        api.draw_line(2, y + 2, 122, y + 2, COLOR_FILL);
     }
 }
 
-/// Breathable left-key / right-value row.
+/// Compact left-key / right-justified value row (`8 px` pitch).
 #[inline(never)]
 pub fn kv_row(api: &KrxApiTable, y: i16, k: &[u8], v: &[u8]) {
     if y >= 6 && y <= 65 {
-        api.draw_text(4, y, k, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        api.draw_text(121, y, v, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        api.draw_text(2, y, k, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(122, y, v, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
     }
 }
 
@@ -83,6 +83,9 @@ pub struct SysInfoState {
     pub jedec_id: u32,
     pub rf_chip_id: u32,
     pub radio_id: u32,
+    pub fs_used_kb: u16,
+    pub fs_total_kb: u16,
+    pub fs_files: u16,
     pub owner: [u8; 12],
     pub tag: [u8; 8],
     pub model_idx: u8,
@@ -106,6 +109,9 @@ impl SysInfoState {
             jedec_id: 0,
             rf_chip_id: 0,
             radio_id: 0,
+            fs_used_kb: 0,
+            fs_total_kb: 0,
+            fs_files: 0,
             owner: [0; 12],
             tag: [0; 8],
             model_idx: 0,
