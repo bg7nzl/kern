@@ -95,12 +95,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
 
     if api.read_file(b"/pref/display.cfg", subslice_mut(cfg, 0, 48)) >= 48 {
-        load_short_asset(cstr_slice(subslice(cfg, 12, 44)), byte_at(cfg, 7) != 0, &mut st.str_fields[0]);
+        load_short_asset(cstr_slice(subslice(cfg, 13, 44)), byte_at(cfg, 7) != 0, &mut st.str_fields[0]);
     }
     if api.read_file(b"/pref/audio.cfg", cfg) >= 80 {
         st.voice_prompt = u8::from(byte_at(cfg, 5) != 0);
-        load_short_asset(cstr_slice(subslice(cfg, 9, 41)), byte_at(cfg, 4) != 0, &mut st.str_fields[1]);
-        load_short_asset(cstr_slice(subslice(cfg, 41, 73)), byte_at(cfg, 7) != 0, &mut st.str_fields[2]);
+        load_short_asset(cstr_slice(subslice(cfg, 12, 44)), byte_at(cfg, 4) != 0, &mut st.str_fields[1]);
+        load_short_asset(cstr_slice(subslice(cfg, 44, 76)), byte_at(cfg, 7) != 0, &mut st.str_fields[2]);
     }
     if st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU {
         return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);

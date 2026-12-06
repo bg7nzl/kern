@@ -10,9 +10,9 @@ mod shared;
 use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
-/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 19 choice items.
+/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 23 choice items.
 /// Category items: `0..33`; Submenu items: `33 + sub_idx`.
-const CHOICE_ITEMS: [(u8, u8, u8); 19] = [
+const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
     (0, prop::BACKLIGHT_TIME, CH_BL_TIME),
     (8, prop::KEY_BEEP, CH_KEY_BEEP),
     (13, prop::PTT_MODE, CH_PTT_MODE),
@@ -22,19 +22,23 @@ const CHOICE_ITEMS: [(u8, u8, u8); 19] = [
     (23, prop::STARTUP_APP, CH_STARTUP),
     (34, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
     (35, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    (37, prop::SHADING_MODE, CH_SHADING),
-    (39, prop::REFRESH_RATE, CH_REFRESH),
-    (41, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
-    (43, prop::HOLD_DELAY, CH_HOLD_DELAY),
-    (44, prop::REPEAT_RATE, CH_REPEAT),
-    (47, prop::NAV_LAYOUT, CH_NAV_LAYOUT),
-    (48, prop::PAGER_POLICY, CH_PAGER),
-    (49, prop::SWAP_POLICY, CH_SWAP),
-    (56, prop::CPU_CLOCK, CH_CPU_CLK),
-    (57, prop::UART_BAUD, CH_UART_BAUD),
+    (36, prop::BACKLIGHT_COLOR, CH_BL_COLOR),
+    (38, prop::SHADING_MODE, CH_SHADING),
+    (40, prop::REFRESH_RATE, CH_REFRESH),
+    (42, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
+    (43, prop::AUDIO_COMPANDER, CH_COMPANDER),
+    (44, prop::AUDIO_FILTER, CH_AF_FILTER),
+    (45, prop::SQUELCH_TAIL, CH_SQL_TAIL),
+    (47, prop::HOLD_DELAY, CH_HOLD_DELAY),
+    (48, prop::REPEAT_RATE, CH_REPEAT),
+    (51, prop::NAV_LAYOUT, CH_NAV_LAYOUT),
+    (52, prop::PAGER_POLICY, CH_PAGER),
+    (53, prop::SWAP_POLICY, CH_SWAP),
+    (60, prop::CPU_CLOCK, CH_CPU_CLK),
+    (61, prop::UART_BAUD, CH_UART_BAUD),
 ];
 
-const CHOICE_SRCS: [&[u8]; 19] = [
+const CHOICE_SRCS: [&[u8]; 23] = [
     prop::options::BACKLIGHT_TIME.as_bytes(),
     prop::options::SHADING.as_bytes(),
     b"Quiet\0Std\0Turbo\0Ultra\0",
@@ -54,6 +58,10 @@ const CHOICE_SRCS: [&[u8]; 19] = [
     prop::options::HOLD_DELAY.as_bytes(),
     prop::options::REPEAT_RATE.as_bytes(),
     b"UV-K1\0UV-K5\0",
+    prop::options::BACKLIGHT_COLOR.as_bytes(),
+    prop::options::AUDIO_COMPANDER.as_bytes(),
+    prop::options::AUDIO_FILTER.as_bytes(),
+    prop::options::SQUELCH_TAIL.as_bytes(),
 ];
 
 const CHOICE_BLOB_LEN: usize = {
@@ -66,9 +74,9 @@ const CHOICE_BLOB_LEN: usize = {
     n
 };
 
-const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 20]) = {
+const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 24]) = {
     let mut blob = [0u8; CHOICE_BLOB_LEN];
-    let mut offs = [0u16; 20];
+    let mut offs = [0u16; 24];
     let mut pos = 0usize;
     let mut i = 0usize;
     while i < CHOICE_SRCS.len() {
@@ -82,13 +90,13 @@ const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 20]) = {
         }
         i += 1;
     }
-    offs[19] = pos as u16;
+    offs[23] = pos as u16;
     (blob, offs)
 };
 
 #[inline(never)]
 fn choice_table(id: u8) -> &'static [u8] {
-    let idx = (id as usize).min(18);
+    let idx = (id as usize).min(22);
     let a = unsafe { *CHOICE_PACK.1.get_unchecked(idx) } as usize;
     let b = unsafe { *CHOICE_PACK.1.get_unchecked(idx + 1) } as usize;
     unsafe { core::slice::from_raw_parts(CHOICE_PACK.0.as_ptr().add(a), b - a) }

@@ -4,7 +4,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, KrxDirEntry, krx_entry, nth_packed_slice};
+use kern_sdk::{KrxApiTable, KrxDirEntry, icon, krx_entry, nth_packed_slice};
 use shared::*;
 
 const SLOT_LABELS: &[u8] =
@@ -32,17 +32,33 @@ fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
         }
         let pl = copy_bytes(pbuf, 0, b"/apps/");
         let pl = copy_bytes(pbuf, pl, short);
-        let h = hash_app_path(subslice(pbuf, 0, pl));
+        let full = subslice(pbuf, 0, pl);
+        let h = hash_app_path(full);
         let stem = if short.len() > 4 && byte_at(short, short.len() - 4) == b'.' {
             short.len() - 4
         } else {
             short.len()
         };
-        let sc = st.sc_mut();
-        unsafe { *sc.app_hashes.get_unchecked_mut(n) = h };
+        let mut aicon = icon::APPS;
+        let hdr = subslice_mut(&mut st.sheet_buf, 0, 56);
+        if api.read_file_at(full, 0, hdr) >= 56 && rd16(hdr, 0) == 0xDEC0 && rd16(hdr, 24) == 1 {
+            let ic = rd16(hdr, 51);
+            if ic > 0 && ic < 255 {
+                aicon = ic as u8;
+            }
+        }
+        let sc = unsafe { &mut st.cache.sc };
+        unsafe {
+            *sc.app_hashes.get_unchecked_mut(n) = h;
+            *sc.app_icons.get_unchecked_mut(n) = aicon;
+        }
         let dst = unsafe { sc.app_names.get_unchecked_mut(n) };
         fill_bytes(dst, 0);
         let _ = copy_bytes(dst, 0, subslice(short, 0, stem));
+        let c0 = byte_at(dst, 0);
+        if c0 >= b'a' && c0 <= b'z' {
+            set_byte(dst, 0, c0 - 32);
+        }
         n += 1;
     }
     st.sc_mut().app_n = n as u8;

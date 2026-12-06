@@ -13,11 +13,11 @@ const CTX_NAMES: &[u8] = b"Global\0VFO\0Home\0Settings\0Apps\0";
 const BUILTIN_NAMES: &[u8] = b"None\0Flashlight\0Settings\0Lock Keypad\0Home\0Sleep\0";
 const BUILTIN_ICONS: [u8; 6] = [
     0,
-    icon::DISPLAY,
+    icon::APP_TORCH,
     icon::APP_SETTINGS,
-    icon::SYSTEM,
-    icon::DEVICE,
-    icon::BATTERY,
+    icon::SECURITY,
+    icon::HOME,
+    icon::SLEEP,
 ];
 
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -55,6 +55,10 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     while i < app_n {
                         if unsafe { *sc.app_hashes.get_unchecked(i) } == act {
                             found = cstr_slice(unsafe { sc.app_names.get_unchecked(i) });
+                            let aic = unsafe { *sc.app_icons.get_unchecked(i) };
+                            if aic != 0 {
+                                ic = aic;
+                            }
                             break;
                         }
                         i += 1;

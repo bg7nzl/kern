@@ -13,6 +13,7 @@ use shared::*;
 
 const UNIT_RAW: u8 = 0;
 const UNIT_PCT: u8 = 1;
+const UNIT_DB: u8 = 2;
 
 struct ItemSpec {
     label: &'static str,
@@ -45,7 +46,7 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::action("Tweaks", ACT_SUB_DISP_TWEAKS),
     // Audio (6..12)
     ItemSpec::number("AF Gain", prop::VOLUME, UNIT_RAW),
-    ItemSpec::number("Beep Volume", prop::BEEP_GAIN, UNIT_RAW),
+    ItemSpec::number("Mic Gain", prop::MIC_GAIN, UNIT_DB),
     ItemSpec::choice("Key Beep", prop::KEY_BEEP, CH_KEY_BEEP),
     ItemSpec::action("Roger Beep", ACT_ASSET_ROGER),
     ItemSpec::action("Boot Jingle", ACT_ASSET_JINGLE),
@@ -156,6 +157,8 @@ fn fmt_num<'a>(val: u16, unit: u8, buf: &'a mut [u8; 20]) -> &'a [u8] {
     let mut pos = push_u16_dec(buf, 0, val, 0);
     if unit == UNIT_PCT {
         pos = copy_bytes(buf, pos, b"%");
+    } else if unit == UNIT_DB {
+        pos = copy_bytes(buf, pos, b"dB");
     }
     subslice(buf, 0, pos)
 }

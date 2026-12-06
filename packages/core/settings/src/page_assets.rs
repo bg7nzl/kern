@@ -10,7 +10,7 @@ use shared::*;
 const DIRS: &[u8] = b"/user/splash\0/user/rogers\0/user/jingles\0/user/lang\0";
 const FILES: &[u8] = b"/pref/display.cfg\0/pref/audio.cfg\0/pref/audio.cfg\0/pref/system.cfg\0";
 const TITLES: &[u8] = b"Splash Image\0Roger Beep\0Boot Jingle\0Language\0";
-const META: [[u8; 3]; 4] = [[48, 7, 12], [80, 4, 9], [80, 7, 41], [80, 40, 44]];
+const META: [[u8; 3]; 4] = [[48, 7, 13], [80, 4, 12], [80, 7, 44], [80, 40, 44]];
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
@@ -98,7 +98,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 if seen == target {
                     set_byte(cfg, flag_off as usize, 1);
                     let po = path_off as usize;
-                    let dst = subslice_mut(cfg, po, po + 32);
+                    let dst = subslice_mut(cfg, po, po + 31);
                     fill_bytes(dst, 0);
                     let p = copy_bytes(dst, 0, dir);
                     set_byte(dst, p, b'/');

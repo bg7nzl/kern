@@ -61,11 +61,11 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
 ];
 pub const SUB_SLICES: [(u8, u8); 6] = [
     (0, 3),  // Boot Splash
-    (3, 4),  // Display Tweaks
-    (7, 3),  // Audio Tweaks
-    (10, 5), // Button Tweaks
-    (15, 8), // Apps Runtime (+ Key Badges, App Titles)
-    (23, 2), // System Tweaks
+    (3, 5),  // Display Tweaks (+ Backlight Color RGB)
+    (8, 6),  // Audio Tweaks (Beep Vol, RX Profile, Compander, AF Filter, Squelch Tail, Voice Prompt)
+    (14, 5), // Button Tweaks
+    (19, 8), // Apps Runtime (+ Key Badges, App Titles)
+    (27, 2), // System Tweaks
 ];
 pub const SUB_TITLES: &[u8] =
     b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Runtime\0System Tweaks\0";
@@ -129,6 +129,10 @@ pub const CH_SPLASH_DUR: u8 = 15;
 pub const CH_HOLD_DELAY: u8 = 16;
 pub const CH_REPEAT: u8 = 17;
 pub const CH_NAV_LAYOUT: u8 = 18;
+pub const CH_BL_COLOR: u8 = 19;
+pub const CH_COMPANDER: u8 = 20;
+pub const CH_AF_FILTER: u8 = 21;
+pub const CH_SQL_TAIL: u8 = 22;
 
 // ── Page Command Opcodes ─────────────────────────────────────────────────────
 // Page 0: Category Render & Selected Item Metadata Lookup
@@ -248,6 +252,7 @@ pub struct ShortcutCache {
     pub keys_cfg: [u8; 64],
     pub app_hashes: [u16; 8],
     pub app_names: [[u8; 10]; 8],
+    pub app_icons: [u8; 8],
     pub app_n: u8,
 }
 
@@ -263,7 +268,7 @@ pub struct BandplanCache {
 pub union ViewCache {
     pub sc: ShortcutCache,
     pub bp: BandplanCache,
-    pub raw: [u8; 164],
+    pub raw: [u8; 172],
 }
 
 /// Resident shared state (`~644 B`, 4-byte aligned, permanently live in Zone B root).
@@ -391,7 +396,7 @@ impl SharedState {
             confirm_cancel: [0; 8],
             fmt_buf: [0; 20],
             pin_buf: [0; 16],
-            cache: ViewCache { raw: [0; 164] },
+            cache: ViewCache { raw: [0; 172] },
             hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
         }
     }
@@ -444,7 +449,7 @@ impl SharedState {
         unsafe { &mut self.cache.bp }
     }
     #[inline(always)]
-    pub fn raw_mut(&mut self) -> &mut [u8; 164] {
+    pub fn raw_mut(&mut self) -> &mut [u8; 172] {
         unsafe { &mut self.cache.raw }
     }
 }

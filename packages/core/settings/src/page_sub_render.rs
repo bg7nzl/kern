@@ -22,27 +22,31 @@ const fn num(p: u8, u: u8) -> [u8; 2] { [p, (KIND_NUM << 6) | u] }
 const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
 const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
 
-const SUB_ITEMS: [[u8; 2]; 25] = [
+const SUB_ITEMS: [[u8; 2]; 29] = [
     // Submenu 0: Boot Splash (0..3)
     act(ACT_ASSET_SPLASH),
     chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
     chc(prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    // Submenu 1: Display Tweaks (3..7)
+    // Submenu 1: Display Tweaks (3..8) — incl. K10 Pro RGB Backlight Color
+    chc(prop::BACKLIGHT_COLOR, CH_BL_COLOR),
     tog(prop::INVERT_PIXELS),
     chc(prop::SHADING_MODE, CH_SHADING),
     tog(prop::UI_ANIMATIONS),
     chc(prop::REFRESH_RATE, CH_REFRESH),
-    // Submenu 2: Audio Tweaks (7..10)
-    num(prop::MIC_GAIN, UNIT_DB),
+    // Submenu 2: Audio Tweaks (8..14) — full Audio DSP & Tone suite
+    num(prop::BEEP_GAIN, UNIT_RAW),
     chc(prop::AUDIO_PROFILE, CH_AUDIO_PROF),
-    act(ACT_AUDIO_VOICE_PROMPT),
-    // Submenu 3: Button Tweaks (10..15)
+    chc(prop::AUDIO_COMPANDER, CH_COMPANDER),
+    chc(prop::AUDIO_FILTER, CH_AF_FILTER),
+    chc(prop::SQUELCH_TAIL, CH_SQL_TAIL),
+    tog(prop::VOICE_PROMPT),
+    // Submenu 3: Button Tweaks (14..19)
     chc(prop::HOLD_DELAY, CH_HOLD_DELAY),
     chc(prop::REPEAT_RATE, CH_REPEAT),
     tog(prop::FAST_SCROLL),
     tog(prop::F_DRAWER),
     chc(prop::NAV_LAYOUT, CH_NAV_LAYOUT),
-    // Submenu 4: Apps Runtime (15..23)
+    // Submenu 4: Apps Runtime (19..27)
     chc(prop::PAGER_POLICY, CH_PAGER),
     chc(prop::SWAP_POLICY, CH_SWAP),
     num(prop::ZONE_B_CACHE_KB, UNIT_KB),
@@ -51,15 +55,15 @@ const SUB_ITEMS: [[u8; 2]; 25] = [
     num(prop::HOOK_BUDGET_MS, UNIT_MS),
     tog(prop::SHOW_NUMBERS),
     tog(prop::SHOW_LABELS),
-    // Submenu 5: System Tweaks (23..25)
+    // Submenu 5: System Tweaks (27..29)
     chc(prop::CPU_CLOCK, CH_CPU_CLK),
     chc(prop::UART_BAUD, CH_UART_BAUD),
 ];
 
 const SUB_LABELS: &[u8] = b"\
 Image\0Animation\0Duration\0\
-Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
-Mic Gain\0RX Profile\0Voice Prompt\0\
+RGB Color\0Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
+Beep Volume\0RX Profile\0Compander\0AF Filter\0Squelch Tail\0Voice Prompt\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0F-Key Drawer\0Nav Layout\0\
 Pager Policy\0Swap Policy\0Zone B Cache\0Max Strikes\0Daemon Budget\0Hook Budget\0Key Badges\0App Titles\0\
 CPU Clock\0UART Baud\0";

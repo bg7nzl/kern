@@ -117,8 +117,15 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             } else {
                 (b"UV-K1\0UV-K5 V3\0Custom...\0", st.dev_model_idx.min(2))
             };
+            let tlen = copy_bytes(&mut st.sheet_title, 0, b"Model");
             let olen = copy_bytes(&mut st.sheet_buf, 0, opts);
-            api.show_sheet(MODAL_MODEL_PICK, b"Model", subslice(&st.sheet_buf, 0, olen), cur, true);
+            api.show_sheet(
+                MODAL_MODEL_PICK,
+                subslice(&st.sheet_title, 0, tlen),
+                subslice(&st.sheet_buf, 0, olen),
+                cur,
+                true,
+            );
             0
         }
         CMD_DEV_TEXT_PROMPT => {
