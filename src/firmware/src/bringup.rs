@@ -18,7 +18,7 @@ use py32_hal::gpio::Pin;
 use py32_hal::rtc::{DateTime, RealTimeClock};
 use py32_pac::flash as pflash;
 #[cfg(feature = "ft8")]
-use py32_pac::{adc as padc, dma as pdma};
+use py32_pac::{adc as padc, dma as pdma, gpio as pgpio};
 
 use crate::hardware::SystemHardware;
 use drivers::bk1080::Bk1080;
@@ -49,6 +49,11 @@ const GNSS_BAUD: u32 = 9_600;
 /// Earliest plausible UTC time (2024-01-01 00:00:00) for a valid RTC value.
 const RTC_VALID_MIN: u32 = 757_382_400;
 
+/// The K10 USB demod maps the user's 1513 Hz audio to ~2709 Hz. Subtract this
+/// fixed offset for display only; the decoder still runs on the raw bins.
+#[cfg(feature = "ft8")]
+const FT8_DISP_OFFSET_HZ: u16 = 1_196;
+
 const ITEMS: usize = 10;
 const VISIBLE: usize = 7;
 const ITEM_NAMES: [&str; ITEMS] = [
@@ -63,6 +68,21 @@ fn say_fmt(args: core::fmt::Arguments<'_>) {
     let mut s: String<96> = String::new();
     let _ = s.write_fmt(args);
     let _ = hal::uart::write_line(s.as_str());
+}
+
+/// Integer square root (Newton). Used for the live audio RMS.
+#[cfg(feature = "ft8")]
+fn isqrt_u32(v: u32) -> u32 {
+    if v == 0 {
+        return 0;
+    }
+    let mut x = v;
+    let mut y = (x + 1) / 2;
+    while y < x {
+        x = y;
+        y = (x + v / x) / 2;
+    }
+    x
 }
 
 macro_rules! sayln {
@@ -320,7 +340,43 @@ struct Ft8State {
     lines: heapless::Vec<Ft8Line, 5>,
     dirty: bool,
     peak: u16,
+    peak_hold: u16,
     samples: u32,
+    /// RMS of the last 128-sample half (0.5 LSB units, i16 full scale).
+    rms: u16,
+    /// Mean of the last half (DC offset, i16 full scale).
+    mean: i16,
+    /// `hal::delay::millis()` and `samples` at the last `P` poll, for the live rate.
+    last_ms: u32,
+    last_samples: u32,
+    /// AF routing index for the `M` command.
+    af_idx: u8,
+    /// Speaker PA (PA6) + high volume, toggled by `L`.
+    speaker: bool,
+    /// ADC channel audit: 0 idle, 1..=18 samples channel `scan-1`, 19 finishing.
+    scan: u8,
+    scan_until: u32,
+    scan_n: u32,
+    scan_sum: i64,
+    scan_sumsq: u64,
+    scan_min: i32,
+    scan_max: i32,
+    /// BK4829 GPIO test pattern index for the `K` command.
+    gpio_pattern: u8,
+    /// Stock-style REG33 receive-gate pattern index for `J`.
+    rx33: u8,
+    /// REG48 AF-level test pattern index for `Z`.
+    af48: u8,
+    /// Currently tuned to USB (true) or FM (false).
+    usb: bool,
+    /// Decoder LSB inversion.
+    invert: bool,
+    /// Spectrum-only display instead of decoding.
+    spectrum: bool,
+    /// USB demod variant index for `B`.
+    variant: u8,
+    /// Internal TX-to-RX loopback + 1 kHz tone, toggled by `T`.
+    tone: bool,
 }
 
 #[cfg(feature = "ft8")]
@@ -332,7 +388,29 @@ impl Ft8State {
             lines: heapless::Vec::new(),
             dirty: false,
             peak: 0,
+            peak_hold: 0,
             samples: 0,
+            rms: 0,
+            mean: 0,
+            last_ms: 0,
+            last_samples: 0,
+            af_idx: 0,
+            speaker: false,
+            scan: 0,
+            scan_until: 0,
+            scan_n: 0,
+            scan_sum: 0,
+            scan_sumsq: 0,
+            scan_min: 0,
+            scan_max: 0,
+            gpio_pattern: 0,
+            rx33: 0,
+            af48: 0,
+            usb: true,
+            invert: false,
+            spectrum: false,
+            variant: 0,
+            tone: false,
         }
     }
 }
@@ -632,50 +710,274 @@ impl Harness {
     // ── FT8 receive ────────────────────────────────────────────────────────
 
     #[cfg(feature = "ft8")]
+    fn configure_rx(&mut self, usb: bool) {
+        let chip = self.hw.radio.chip_mut();
+        // The K10's actual LO is ~1080 Hz low at 144.46 MHz (a 1513 Hz USB
+        // tone appeared at 2593 Hz). Correct the dial so baseband stays 1:1.
+        const FT8_HZ: u32 = 144_460_000;
+        const LO_TRIM_HZ: u32 = 1_080;
+        let tune_hz = FT8_HZ + LO_TRIM_HZ;
+        chip.set_filter_path(tune_hz);
+        RfModulation::set_modulation(
+            chip,
+            if usb {
+                ModulationMode::Usb
+            } else {
+                ModulationMode::Fm
+            },
+        );
+        chip.set_frequency(Frequency::from(tune_hz));
+        // Stock init value; set_modulation(Usb) clears bit12, which the stock
+        // 8.01.49 image keeps set in every mode.
+        chip.write_reg(0x40, 0x3516);
+
+        // K10 stock demodulator profile (8.01.49, 0x080067C2 / 0x080183D0).
+        let reg31 = chip.read_reg(0x31) & 0xFFF0;
+        chip.write_reg(0x31, reg31);
+        chip.write_reg(0x51, 0);
+        chip.write_reg(0x24, 0);
+        if usb {
+            // K10 USB needs zero-IF filter path bits REG3C[7:6] = 00.
+            // The K1/K5 driver's path 3 (0xC0) makes the K10 deaf.
+            let r3c = chip.read_reg(0x3C) & !0x00C0;
+            chip.write_reg(0x3C, r3c);
+            chip.write_reg(0x31, reg31 | 1);
+            chip.write_reg(0x42, 0x6F5C);
+            chip.write_reg(0x2A, 0x7434);
+            chip.write_reg(0x2B, 0x0400);
+            chip.write_reg(0x2F, 0x9990);
+            chip.write_reg(0x3D, 0x0000);
+            chip.write_reg(0x47, 0x6542);
+            chip.write_reg(0x43, 0x005C);
+        } else {
+            chip.write_reg(0x31, reg31 & 0xFFFE);
+            chip.write_reg(0x42, 0x6B5A);
+            chip.write_reg(0x2A, 0x7400);
+            chip.write_reg(0x2B, 0x0000);
+            chip.write_reg(0x2F, 0x9890);
+            chip.write_reg(0x3D, 0x2AAB);
+            chip.write_reg(0x47, 0x6142);
+            chip.write_reg(0x43, 0x3028);
+        }
+        chip.write_reg(0x52, 0x028F);
+        // K10 stock AF level (worked for the 144.46 decode).
+        chip.write_reg(0x48, 0x33A8);
+        chip.write_reg(0x33, 0x9044);
+        chip.write_reg(0x50, 0x3B18);
+        RfSquelch::set_squelch_level(chip, 0);
+        chip.set_agc(true);
+        RfAudioPath::mute_audio(chip, false);
+        chip.write_reg(0x47, if usb { 0x6542 } else { 0x6142 });
+        bsp::pins::AUDIO_PA.set_high();
+        self.ft8.speaker = true;
+        self.ft8.usb = usb;
+    }
+
+    #[cfg(feature = "ft8")]
     fn start_ft8(&mut self) {
         say("FT8: tuning 144.460 MHz FM");
         let _ = hal::adc::Adc::init();
         let chip = self.hw.radio.chip_mut();
-        chip.attach_calibration(crate::calibration_mut());
-        chip.set_filter_path(144_460_000);
-        chip.set_filter_bandwidth(FilterBw::Narrow);
-        RfModulation::set_modulation(chip, ModulationMode::Fm);
-        chip.set_frequency(Frequency::from(144_460_000u32));
-        chip.set_af(AfType::Fm);
-        chip.set_volume_level(5);
-        RfSquelch::set_squelch_level(chip, 0);
-        chip.set_agc(true);
-        RfAudioPath::mute_audio(chip, false);
 
-        audio_dma::start_rx_dma_24khz_k10(hal::rcc::sysclk_hz());
+        // Load the factory calibration from the external SPI flash (the stock
+        // CPS image keeps it at 0x010000). Without it the 144.460 MHz LO uses
+        // the nominal crystal trim and can be hundreds of Hz off.
+        let mut flash = Py25q16FlashDriver::new(bsp::FlashBus);
+        flash.init();
+        let mut raw = [0u8; 512];
+        if flash.read_data(0x010000, &mut raw).is_ok() {
+            let block = calib::CalibrationBlock::from_bytes(&raw);
+            let active = crate::calibration_mut();
+            active.load_from_block(block, 145_500_000, 3, 0, false);
+            chip.attach_calibration(active);
+            say("FT8: factory calibration loaded");
+        } else {
+            say("FT8: calibration read failed; using defaults");
+            chip.attach_calibration(crate::calibration_mut());
+        }
+        flash.deep_power_down();
+        self.configure_rx(true);
+
+        // 6.4 kHz: the uft8 decoder's native grid. Running the ADC directly on
+        // this grid skips the resampler and gives the FFT a full 80 ms window.
+        audio_dma::start_rx_dma_k10(hal::rcc::sysclk_hz(), 6_400);
         let rx = ft8_rx();
         rx.init_in_place();
         rx.set_max_iters(10);
+        rx.set_min_bin(16);
+        rx.set_threshold(20);
+        rx.set_spectrum_only(false);
+        rx.set_invert_tones(false);
         self.ft8.started = true;
+        self.ft8.peak_hold = 0;
+        self.ft8.last_ms = hal::delay::millis();
+        self.ft8.last_samples = self.ft8.samples;
         self.ft8.slot = RealTimeClock::get_seconds() / 15;
         self.ft8.dirty = true;
         say("FT8: capture started");
     }
 
+    /// Put the GPIO pin behind ADC channel `ch` into analog mode. Only
+    /// PA0..PA7 / PB0..PB1 / PC0..PC5 are ever touched, so USB (PA11/12) and
+    /// the console UART (PA9/10) stay intact.
+    #[cfg(feature = "ft8")]
+    fn scan_pin_analog(ch: u8) {
+        let (base, mask) = match ch {
+            0..=7 => (pgpio::GPIOA_BASE, 1u32 << ch),
+            8..=9 => (pgpio::GPIOB_BASE, 1u32 << (ch - 8)),
+            10..=15 => (pgpio::GPIOC_BASE, 1u32 << (ch - 10)),
+            _ => return,
+        };
+        hal::gpio::set_pins_analog(base, mask);
+    }
+
+    /// Restore the pins the board actually drives after a channel audit.
+    #[cfg(feature = "ft8")]
+    fn scan_restore_pins(&mut self) {
+        hal::gpio::set_pins_analog(
+            pgpio::GPIOA_BASE,
+            pgpio::PIN_0
+                | pgpio::PIN_1
+                | pgpio::PIN_2
+                | pgpio::PIN_3
+                | pgpio::PIN_4
+                | pgpio::PIN_5
+                | pgpio::PIN_7,
+        );
+        hal::gpio::set_pins_analog(pgpio::GPIOB_BASE, pgpio::PIN_0 | pgpio::PIN_1);
+        hal::gpio::set_pins_analog(
+            pgpio::GPIOC_BASE,
+            pgpio::PIN_0 | pgpio::PIN_1 | pgpio::PIN_2 | pgpio::PIN_3 | pgpio::PIN_4 | pgpio::PIN_5,
+        );
+        bsp::pins::AUDIO_PA.configure_output(pgpio::SPEED_LOW);
+        if self.ft8.speaker {
+            bsp::pins::AUDIO_PA.set_high();
+        } else {
+            bsp::pins::AUDIO_PA.set_low();
+        }
+    }
+
+    #[cfg(feature = "ft8")]
+    fn start_channel_scan(&mut self) {
+        self.ft8.scan = 1;
+        self.ft8.scan_until = hal::delay::millis() + 120;
+        self.ft8.scan_n = 0;
+        self.ft8.scan_sum = 0;
+        self.ft8.scan_sumsq = 0;
+        self.ft8.scan_min = i32::MAX;
+        self.ft8.scan_max = i32::MIN;
+        Self::scan_pin_analog(0);
+        unsafe { padc::ADC_SQR3.write_volatile(0) };
+        self.send_line("SCAN ch=0..15 120ms each (AC RMS)");
+    }
+
+    #[cfg(feature = "ft8")]
+    fn scan_finish_channel(&mut self, now: u32) {
+        let n = self.ft8.scan_n.max(1);
+        let mean_dev = self.ft8.scan_sum / i64::from(n);
+        let mean_sq = self.ft8.scan_sumsq / u64::from(n);
+        let var = (mean_sq as i64 - mean_dev * mean_dev).max(0) as u32;
+        let ac = isqrt_u32(var);
+        let mut s: String<96> = String::new();
+        let _ = write!(
+            s,
+            "CH{} mean={} ac={} min={} max={} n={}",
+            self.ft8.scan - 1,
+            2048 + mean_dev,
+            ac,
+            self.ft8.scan_min,
+            self.ft8.scan_max,
+            n
+        );
+        self.send_line(s.as_str());
+
+        self.ft8.scan += 1;
+        if self.ft8.scan > 16 {
+            self.ft8.scan = 0;
+            unsafe { padc::ADC_SQR3.write_volatile(9) };
+            self.scan_restore_pins();
+            self.send_line("SCAN done");
+            return;
+        }
+        Self::scan_pin_analog(self.ft8.scan - 1);
+        unsafe { padc::ADC_SQR3.write_volatile(u32::from(self.ft8.scan - 1)) };
+        self.ft8.scan_until = now + 120;
+        self.ft8.scan_n = 0;
+        self.ft8.scan_sum = 0;
+        self.ft8.scan_sumsq = 0;
+        self.ft8.scan_min = i32::MAX;
+        self.ft8.scan_max = i32::MIN;
+    }
+
+    #[cfg(feature = "ft8")]
+    fn cycle_gpio_pattern(&mut self) {
+        self.ft8.gpio_pattern = (self.ft8.gpio_pattern + 1) % 6;
+        let pattern = self.ft8.gpio_pattern;
+        let chip = self.hw.radio.chip_mut();
+        // Bits: 7 = BK GPIO7, 4 = BK GPIO2, 0 = BK GPS LDO (GPIO6).
+        // Preserve bit 6 (RX), bit 5 (PA), bits 3:2 (VHF/UHF filter).
+        let mut reg = chip.read_reg(0x33) & !0x0091;
+        match pattern {
+            0 => {}
+            1 => reg |= 0x0001, // GPS LDO
+            2 => reg |= 0x0010, // GPIO2
+            3 => reg |= 0x0080, // GPIO7
+            4 => reg |= 0x0091, // GPS + GPIO2 + GPIO7
+            _ => reg |= 0x0011, // GPS + GPIO2
+        }
+        chip.write_reg(0x33, reg);
+        let mut s: String<64> = String::new();
+        let _ = write!(s, "GPIO pat={} REG33={:04X}", pattern, reg);
+        self.send_line(s.as_str());
+    }
+
     #[cfg(feature = "ft8")]
     fn ft8_poll(&mut self) {
-        let mut buf = [0i16; audio_dma::AUDIO_RX_HALF_SAMPLES];
         while let Some(half) = audio_dma::poll_rx_half() {
-            for (i, &sample) in half.iter().enumerate() {
-                buf[i] = (((sample & 0x0FFF) as i32 - 2048) << 4) as i16;
+            if self.ft8.scan != 0 {
+                for &raw in half.iter() {
+                    let value = (raw & 0x0FFF) as i32;
+                    let dev = value - 2048;
+                    self.ft8.scan_sum += i64::from(dev);
+                    self.ft8.scan_sumsq += (dev * dev) as u64;
+                    self.ft8.scan_min = self.ft8.scan_min.min(value);
+                    self.ft8.scan_max = self.ft8.scan_max.max(value);
+                    self.ft8.scan_n += 1;
+                }
+                self.ft8.samples = self
+                    .ft8
+                    .samples
+                    .wrapping_add(audio_dma::AUDIO_RX_HALF_SAMPLES as u32);
+                let now = hal::delay::millis();
+                if now >= self.ft8.scan_until {
+                    self.scan_finish_channel(now);
+                }
+                bsp::Board::wdt_feed();
+                continue;
             }
             let mut peak = 0u16;
-            for &value in buf.iter() {
+            let mut sum = 0i64;
+            let mut sumsq = 0u64;
+            for &raw in half.iter() {
+                let value = (((raw & 0x0FFF) as i32 - 2048) << 4) as i16;
                 let mag = value.unsigned_abs();
                 if mag > peak {
                     peak = mag;
                 }
+                sum += i64::from(value);
+                sumsq += u64::from(mag) * u64::from(mag);
             }
+            let n = audio_dma::AUDIO_RX_HALF_SAMPLES as i64;
+            self.ft8.mean = (sum / n) as i16;
+            self.ft8.rms = isqrt_u32((sumsq / n as u64) as u32) as u16;
             self.ft8.peak = peak;
+            if peak > self.ft8.peak_hold {
+                self.ft8.peak_hold = peak;
+            }
             self.ft8.samples = self.ft8.samples.wrapping_add(audio_dma::AUDIO_RX_HALF_SAMPLES as u32);
             bsp::Board::wdt_feed();
             let rx = ft8_rx();
-            rx.push_24k(&buf, |hit| self.on_hit(hit));
+            rx.push_6400_u12(half, |hit| self.on_hit(hit));
         }
     }
 
@@ -690,7 +992,7 @@ impl Harness {
         let mut line = Ft8Line {
             text: String::new(),
             snr: hit.snr_db,
-            freq: hit.freq_hz_tenths() / 10,
+            freq: (hit.freq_hz_tenths() / 10).saturating_sub(FT8_DISP_OFFSET_HZ),
         };
         let _ = line.text.push_str(&raw[..end]);
         if self.ft8.lines.is_full() {
@@ -704,7 +1006,7 @@ impl Harness {
             s,
             "FT8 {} {}Hz {}\r\n",
             hit.snr_db,
-            hit.freq_hz_tenths() / 10,
+            (hit.freq_hz_tenths() / 10).saturating_sub(FT8_DISP_OFFSET_HZ),
             raw
         );
         let _ = self.hw.usb.cdc_write(s.as_bytes());
@@ -718,15 +1020,43 @@ impl Harness {
             "GPS SYNC"
         } else if !self.ft8.started {
             "WAIT TIME"
+        } else if self.ft8.usb {
+            "144.460 USB FT8"
         } else {
-            "FT8 144.460 FM"
+            "144.460 FM RX"
         };
         draw_str(canvas, 0, 14, status, &FONT, Color::Fill);
-        for (i, line) in self.ft8.lines.iter().enumerate() {
-            let y = 22 + (i as i16) * 8;
-            let mut s: String<40> = String::new();
-            let _ = write!(s, "{:+} {} {}", line.snr, line.freq, line.text.as_str());
-            draw_str_max_x(canvas, 0, y, s.as_str(), &FONT, Color::Fill, 128);
+
+        let mut info: String<40> = String::new();
+        if let Some(line) = self.ft8.lines.last() {
+            let _ = write!(info, "{:+} {} {}", line.snr, line.freq, line.text.as_str());
+        } else {
+            let (bin, level) = ft8_rx().full_peak();
+            let hz = (bin as u32 * 625) / 100;
+            let _ = write!(info, "{}Hz L{} H{}", hz, level, self.ft8.peak_hold);
+        }
+        draw_str_max_x(canvas, 0, 20, info.as_str(), &FONT, Color::Fill, 128);
+
+        // Live FFT. In decode mode show the decoder row (2000..3000 Hz, the
+        // window the Costas search actually uses); in spectrum mode show the
+        // full 0..3200 Hz spectrum.
+        let mut row = [0u8; uft8::stream::BINS];
+        let (spectrum, first, span): (&[u8], usize, usize) = if self.ft8.spectrum {
+            let full = ft8_rx().full_spectrum();
+            (full, 32, full.len() - 32)
+        } else {
+            row.copy_from_slice(ft8_rx().spectrum_row());
+            (&row, 0, uft8::stream::BINS)
+        };
+        for x in 0..128usize {
+            let lo = first + x * span / 128;
+            let hi = first + (((x + 1) * span / 128).max(1)).min(span);
+            let peak = spectrum[lo..hi].iter().copied().max().unwrap_or(0);
+            let level = peak.saturating_sub(24).min(56) as u32;
+            let h = (level * 36 / 56) as u8;
+            if h > 0 {
+                canvas.fill_rect(x as u8, 64 - h, 1, h, Color::Fill);
+            }
         }
         self.hw.lcd.blit(canvas);
     }
@@ -837,25 +1167,25 @@ impl Harness {
 
             if now.wrapping_sub(last_slot_ms) >= 10 {
                 last_slot_ms = now;
-                if !self.gps_sync {
-                    let secs = RealTimeClock::get_seconds();
-                    if secs >= RTC_VALID_MIN {
-                        if !self.ft8.started {
-                            self.start_ft8();
-                        } else {
-                            let slot = secs / 15;
-                            if slot != self.ft8.slot {
-                                self.ft8.slot = slot;
-                                ft8_rx().reset_in_place();
-                            }
-                        }
+                let secs = RealTimeClock::get_seconds();
+                if !self.ft8.started {
+                    // Start capture even while the RTC is still invalid:
+                    // spectrum and audio do not need UTC. The slot counter
+                    // simply stays at 0 until the clock syncs.
+                    self.start_ft8();
+                } else if secs >= RTC_VALID_MIN {
+                    let slot = secs / 15;
+                    if slot != self.ft8.slot {
+                        self.ft8.slot = slot;
+                        self.ft8.peak_hold = 0;
+                        ft8_rx().reset_in_place();
                     }
                 }
             }
 
             if self.ft8.started {
                 self.ft8_poll();
-                if self.ft8.dirty || now.wrapping_sub(last_render) >= 1_000 {
+                if self.ft8.dirty || now.wrapping_sub(last_render) >= 100 {
                     self.ft8.dirty = false;
                     last_render = now;
                     self.render_ft8_lines();
@@ -903,6 +1233,14 @@ impl Harness {
                 && self.usb_line.as_str()[..6].eq_ignore_ascii_case("UPLOAD")
             {
                 self.begin_upload();
+            } else if self.usb_line.as_str().starts_with("TIME ") {
+                let text = &self.usb_line.as_str()[5..];
+                if let Ok(secs) = text.parse::<u32>() {
+                    RealTimeClock::set_seconds(secs);
+                    self.send_line("TIME set");
+                } else {
+                    self.send_line("TIME bad");
+                }
             } else if self.usb_line.len() == 1 {
                 let cmd = self.usb_line.as_bytes()[0];
                 self.handle_uart(cmd);
@@ -1271,20 +1609,288 @@ impl Harness {
             b'E' => self.flash_erase_test(),
             #[cfg(feature = "ft8")]
             b'P' => {
-                let mut s: String<80> = String::new();
+                let now = hal::delay::millis();
+                let dt = now.wrapping_sub(self.ft8.last_ms).max(1);
+                let rate = self
+                    .ft8
+                    .samples
+                    .wrapping_sub(self.ft8.last_samples)
+                    .saturating_mul(1000)
+                    / dt;
+                self.ft8.last_ms = now;
+                self.ft8.last_samples = self.ft8.samples;
+                let mut s: String<128> = String::new();
                 let _ = write!(
                     s,
-                    "FT8 peak={} samples={} slot={} started={} lines={}",
+                    "FT8 peak={} hold={} rssi={} samples={} slot={} started={} lines={} csr={:08X}",
                     self.ft8.peak,
+                    self.ft8.peak_hold,
+                    self.hw.radio.chip_mut().get_rssi_dbm(),
                     self.ft8.samples,
                     self.ft8.slot,
                     self.ft8.started as u8,
-                    self.ft8.lines.len()
+                    self.ft8.lines.len(),
+                    unsafe { (0x4002_1060u32 as *const u32).read_volatile() }
+                );
+                self.send_line(s.as_str());
+                s.clear();
+                let _ = write!(
+                    s,
+                    "AUD rate={}Hz drops={} rms={} mean={} spk={} af={} clk={}",
+                    rate,
+                    audio_dma::rx_dropped_halves(),
+                    self.ft8.rms,
+                    self.ft8.mean,
+                    self.ft8.speaker as u8,
+                    self.ft8.af_idx,
+                    hal::rcc::sysclk_hz()
                 );
                 self.send_line(s.as_str());
             }
             #[cfg(feature = "ft8")]
             b'D' => self.adc_diag(),
+            #[cfg(feature = "ft8")]
+            b'R' => {
+                let (r30, r33, r38, r39, r3b, r3d, r40, r43, r47, r50, r65, r7e, lna, agc, noise, glitch, afdb, agci, afc, rssi) = {
+                    let chip = self.hw.radio.chip_mut();
+                    (
+                        chip.read_reg(0x30),
+                        chip.read_reg(0x33),
+                        chip.read_reg(0x38),
+                        chip.read_reg(0x39),
+                        chip.read_reg(0x3B),
+                        chip.read_reg(0x3D),
+                        chip.read_reg(0x40),
+                        chip.read_reg(0x43),
+                        chip.read_reg(0x47),
+                        chip.read_reg(0x50),
+                        chip.read_reg(0x65),
+                        chip.read_reg(0x7E),
+                        chip.get_lna_peak_rssi(),
+                        chip.get_agc_rssi(),
+                        chip.get_noise(),
+                        chip.get_glitch(),
+                        chip.get_af_amplitude_db(),
+                        chip.get_agc_index(),
+                        chip.get_afc_offset(),
+                        chip.get_rssi(),
+                    )
+                };
+                let mut line: String<96> = String::new();
+                let _ = write!(
+                    line,
+                    "REG30={:04X} 33={:04X} 38={:04X} 39={:04X} 3B={:04X} 3D={:04X}",
+                    r30, r33, r38, r39, r3b, r3d
+                );
+                self.send_line(line.as_str());
+                line.clear();
+                let _ = write!(
+                    line,
+                    "REG40={:04X} 43={:04X} 47={:04X} 50={:04X} 65={:04X} 7E={:04X}",
+                    r40, r43, r47, r50, r65, r7e
+                );
+                self.send_line(line.as_str());
+                line.clear();
+                let _ = write!(
+                    line,
+                    "RF lna={} agc={} noise={} glitch={} afdb={} agci={} afc={} rssi={}",
+                    lna, agc, noise, glitch, afdb, agci, afc, rssi
+                );
+                self.send_line(line.as_str());
+            }
+            #[cfg(feature = "ft8")]
+            b'S' => {
+                let (bin, level) = ft8_rx().full_peak();
+                let hz = (bin as u32 * 625) / 100;
+                let mut line: String<128> = String::new();
+                let (bbin, blevel) = ft8_rx().band_peak(48, 512);
+                let bh = (bbin as u32 * 625) / 100;
+                let _ = write!(
+                    line,
+                    "SPEC bin={} {}Hz level={} band={}Hz/{} rssi={} raw={} hold={} peak={}",
+                    bin,
+                    hz,
+                    level,
+                    bh,
+                    blevel,
+                    self.hw.radio.chip_mut().get_rssi_dbm(),
+                    self.hw.radio.chip_mut().get_rssi(),
+                    self.ft8.peak_hold,
+                    self.ft8.peak
+                );
+                self.send_line(line.as_str());
+                line.clear();
+                let chip = self.hw.radio.chip_mut();
+                let (id, afc, noise, afdb, reg30, reg37, reg0c, reg3c, reg40, reg48) = (
+                    chip.read_chip_id(),
+                    chip.get_afc_offset(),
+                    chip.get_noise(),
+                    chip.get_af_amplitude_db(),
+                    chip.read_reg(0x30),
+                    chip.read_reg(0x37),
+                    chip.read_reg(0x0C),
+                    chip.read_reg(0x3C),
+                    chip.read_reg(0x40),
+                    chip.read_reg(0x48),
+                );
+                let _ = write!(
+                    line,
+                    "RAD id={:04X} afc={} noise={} afdb={} sql={} r30={:04X} r37={:04X} r3c={:04X} r40={:04X} r48={:04X}",
+                    id,
+                    afc,
+                    noise,
+                    afdb,
+                    (reg0c >> 1) & 1,
+                    reg30,
+                    reg37,
+                    reg3c,
+                    reg40,
+                    reg48
+                );
+                self.send_line(line.as_str());
+            }
+            #[cfg(feature = "ft8")]
+            b'T' => {
+                self.ft8.tone = !self.ft8.tone;
+                let chip = self.hw.radio.chip_mut();
+                if self.ft8.tone {
+                    chip.set_internal_loopback(true);
+                    chip.set_af(AfType::Fm);
+                    chip.set_tone_gain(96);
+                    chip.step_tone_note(1000);
+                    self.send_line("TONE on 1000Hz loopback");
+                } else {
+                    chip.step_tone_note(0);
+                    chip.set_internal_loopback(false);
+                    chip.set_af(AfType::Fm);
+                    self.send_line("TONE off");
+                }
+            }
+            #[cfg(feature = "ft8")]
+            b'M' => {
+                self.ft8.af_idx = (self.ft8.af_idx + 1) % 5;
+                let af = match self.ft8.af_idx {
+                    0 => AfType::Fm,
+                    1 => AfType::Baseband1,
+                    2 => AfType::Baseband2,
+                    3 => AfType::Byp,
+                    _ => AfType::Am,
+                };
+                self.hw.radio.chip_mut().set_af(af);
+                let mut s: String<64> = String::new();
+                let _ = write!(s, "AF idx={} type={:?}", self.ft8.af_idx, af);
+                self.send_line(s.as_str());
+            }
+            #[cfg(feature = "ft8")]
+            b'L' => {
+                self.ft8.speaker = !self.ft8.speaker;
+                let chip = self.hw.radio.chip_mut();
+                if self.ft8.speaker {
+                    chip.set_volume_level(9);
+                    bsp::pins::AUDIO_PA.set_high();
+                } else {
+                    chip.set_volume_level(3);
+                    bsp::pins::AUDIO_PA.set_low();
+                }
+                let msg = if self.ft8.speaker {
+                    "SPK on vol=9"
+                } else {
+                    "SPK off vol=3"
+                };
+                self.send_line(msg);
+            }
+            #[cfg(feature = "ft8")]
+            b'B' => {
+                self.ft8.variant = (self.ft8.variant + 1) % 6;
+                let v = self.ft8.variant;
+                let chip = self.hw.radio.chip_mut();
+                chip.write_reg(0x30, 0xBFF1);
+                chip.write_reg(0x33, 0x9044);
+                chip.write_reg(0x48, 0x33A8);
+                chip.write_reg(0x50, 0x3B18);
+                chip.write_reg(0x47, 0x6542);
+                chip.write_reg(0x43, 0x005C);
+                chip.write_reg(0x31, 0x33A1);
+                chip.write_reg(0x51, 0);
+                chip.write_reg(0x24, 0);
+                chip.write_reg(0x52, 0x028F);
+                chip.write_reg(0x42, 0x6F5C);
+                chip.write_reg(0x2A, 0x7434);
+                chip.write_reg(0x2B, 0x0400);
+                chip.write_reg(0x2F, 0x9990);
+                chip.write_reg(0x3D, 0);
+                let (bits3c, r40, afc) = match v {
+                    0 => (0x00C0, 0x2516, true),
+                    1 => (0x0000, 0x3516, true),
+                    2 => (0x0080, 0x3516, true),
+                    3 => (0x00C0, 0x3516, true),
+                    4 => (0x0000, 0x3516, false),
+                    _ => (0x00C0, 0x3516, false),
+                };
+                let r3c = (chip.read_reg(0x3C) & !0x00C0) | bits3c;
+                chip.write_reg(0x3C, r3c);
+                chip.write_reg(0x40, r40);
+                let mut afc_reg = chip.read_reg(0x73) & !(1 << 4);
+                if afc {
+                    afc_reg |= 1 << 4;
+                }
+                chip.write_reg(0x73, afc_reg);
+                let mut s: String<80> = String::new();
+                let _ = write!(s, "USBVAR {} r3c={:04X} r40={:04X} afc={}", v, r3c, r40, afc as u8);
+                self.send_line(s.as_str());
+            }
+            #[cfg(feature = "ft8")]
+            b'U' => {
+                let usb = !self.ft8.usb;
+                self.configure_rx(usb);
+                self.send_line(if usb { "USB 144.460" } else { "FM 144.460" });
+            }
+            #[cfg(feature = "ft8")]
+            b'I' => {
+                self.ft8.invert = !self.ft8.invert;
+                ft8_rx().set_invert_tones(self.ft8.invert);
+                self.send_line(if self.ft8.invert { "INVERT on" } else { "INVERT off" });
+            }
+            #[cfg(feature = "ft8")]
+            b'X' => {
+                self.ft8.spectrum = !self.ft8.spectrum;
+                ft8_rx().set_spectrum_only(self.ft8.spectrum);
+                self.send_line(if self.ft8.spectrum { "SPECTRUM on" } else { "DECODE on" });
+            }
+            #[cfg(feature = "ft8")]
+            b'Z' => {
+                self.ft8.af48 = (self.ft8.af48 + 1) % 4;
+                let value = match self.ft8.af48 {
+                    0 => 0x33A8,
+                    1 => 0x3288,
+                    2 => 0x3208,
+                    3 => 0x3148,
+                    4 => 0xB3AE,
+                    _ => 0x3BFE,
+                };
+                self.hw.radio.chip_mut().write_reg(0x48, value);
+                let mut s: String<64> = String::new();
+                let _ = write!(s, "AF48 pat={} REG48={:04X}", self.ft8.af48, value);
+                self.send_line(s.as_str());
+            }
+            #[cfg(feature = "ft8")]
+            b'J' => {
+                self.ft8.rx33 = (self.ft8.rx33 + 1) % 4;
+                let value = match self.ft8.rx33 {
+                    0 => 0x8054,
+                    1 => 0x8044,
+                    2 => 0x9044,
+                    _ => 0x9054,
+                };
+                self.hw.radio.chip_mut().write_reg(0x33, value);
+                let mut s: String<64> = String::new();
+                let _ = write!(s, "RX33 pat={} REG33={:04X}", self.ft8.rx33, value);
+                self.send_line(s.as_str());
+            }
+            #[cfg(feature = "ft8")]
+            b'C' => self.start_channel_scan(),
+            #[cfg(feature = "ft8")]
+            b'K' => self.cycle_gpio_pattern(),
             #[cfg(feature = "ft8")]
             b'Q' => self.adc_sw_test(),
             b'd' | b'D' => self.enter_bootloader(),

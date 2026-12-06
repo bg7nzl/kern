@@ -8,7 +8,10 @@
 
 use crate::pac::{adc, dma, rcc, tim};
 
-pub const AUDIO_RX_HALF_SAMPLES: usize = 128;
+/// 256 samples = 40 ms at 6.4 kHz. The uft8 decoder runs directly on the
+/// 6.4 kHz grid (no resampler), so the 1024-point FFT every 80 ms fits inside
+/// one half-buffer and the CPU stops dropping samples.
+pub const AUDIO_RX_HALF_SAMPLES: usize = 192;
 pub const AUDIO_RX_BUF_SAMPLES: usize = AUDIO_RX_HALF_SAMPLES * 2;
 pub const AUDIO_TX_HALF_SAMPLES: usize = 64;
 pub const AUDIO_TX_BUF_SAMPLES: usize = AUDIO_TX_HALF_SAMPLES * 2;
@@ -70,14 +73,18 @@ pub fn stop_rx_dma() {
 }
 
 /// K10 Pro receive capture: `PB1` / `ADC1_IN9` discriminator tap, paced by
-/// `TIM3 TRGO` at `24 kHz` into the same `DMA1_Ch1` ping-pong buffer.
+/// `TIM15 TRGO` at `rate_hz` into the same `DMA1_Ch1` ping-pong buffer.
 ///
 /// The generic `start_rx_dma_24khz()` is for the K1/K5 `PA4 / ADC1_IN4` path and
 /// uses TIM6, which is not an ADC regular trigger on PY32F071. This variant uses
-/// TIM3 TRGO (`EXTSEL = 0b100`), which is supported by the ADC, and must be
-/// called after `Adc::init()` has enabled and calibrated ADC1.
-pub fn start_rx_dma_24khz_k10(sysclk_hz: u32) {
-    let arr = (sysclk_hz / 24_000).saturating_sub(1).max(1) as u32;
+/// TIM15 TRGO, which is supported by the ADC, and must be called after
+/// `Adc::init()` has enabled and calibrated ADC1.
+///
+/// The rate is a parameter because the Cortex-M0+ cannot keep up with the
+/// 1024-point FT8 FFT at 24 kHz: half-buffers are dropped and the spectrum is
+/// smeared. 12 kHz doubles the per-hop budget and still leaves 0..3 kHz.
+pub fn start_rx_dma_k10(sysclk_hz: u32, rate_hz: u32) {
+    let arr = (sysclk_hz / rate_hz.max(1)).saturating_sub(1).max(1) as u32;
     unsafe {
         // TIM3 is APB1ENR bit 1; DMA1 is AHBENR bit 0.
         rcc::RCC_APB2ENR.write_volatile(rcc::RCC_APB2ENR.read_volatile() | rcc::APB2ENR_TIM15);
@@ -124,10 +131,24 @@ pub fn start_rx_dma_24khz_k10(sysclk_hz: u32) {
     }
 }
 
+/// Half-buffers lost because both HTIF and TCIF were already set when polled.
+static mut RX_DROPS: u32 = 0;
+
+/// Number of half-buffers the CPU missed since boot.
+pub fn rx_dropped_halves() -> u32 {
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(RX_DROPS)) }
+}
+
 /// Poll `DMA1_Ch1` half/full transfer flags and return the ready `128`-sample RX slice.
 pub fn poll_rx_half() -> Option<&'static [u16; AUDIO_RX_HALF_SAMPLES]> {
     unsafe {
         let isr = dma::DMA_ISR.read_volatile();
+        if (isr & dma::htif(1)) != 0 && (isr & dma::tcif(1)) != 0 {
+            // Both halves are ready: the CPU fell behind and one half will be
+            // overwritten before it is read. Count it so the USB log can show
+            // whether the DSP keeps up with the ADC.
+            RX_DROPS = RX_DROPS.wrapping_add(1);
+        }
         if (isr & dma::htif(1)) != 0 {
             dma::DMA_IFCR.write_volatile(dma::htif(1));
             let p = core::ptr::addr_of!(AUDIO_RX_PINGPONG) as *const u16;

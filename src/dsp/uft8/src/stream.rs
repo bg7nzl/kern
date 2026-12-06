@@ -28,9 +28,10 @@ use crate::constants::COSTAS;
 use crate::ldpc::{demap_u8_tones, Ldpc};
 
 /// Spectrum bins. `6_400 Hz / 1024 = 6.25 Hz`, so bin `k` is `k * 6.25 Hz` and bin 399 is just under 2.5 kHz.
-pub const BINS: usize = 200;
-/// First FFT bin stored in the ring (`128 * 6.25 Hz = 800 Hz`).
-pub const BIN_OFFSET: usize = 128;
+pub const BINS: usize = 160;
+/// First FFT bin stored in the ring. The 144.46 MHz USB signal lands near
+/// 2709 Hz, so decode 2000..3000 Hz (`320 * 6.25 Hz = 2000 Hz`).
+pub const BIN_OFFSET: usize = 320;
 /// Soft-decision tracks kept at once. Two fits the 13 KiB decoder slot alongside the ring.
 pub const TRACKS: usize = 2;
 /// Spectrum rows in the ring: seven Costas symbols at two hops each, plus the row being written.
@@ -54,6 +55,8 @@ const MIN_SYNC_SYMS: u8 = 3;
 const FLOOR_LO: usize = 32;
 /// 25th percentile of the `368` passband bins. Fits in the `u8` histogram counters.
 const FLOOR_RANK: u8 = ((BINS - FLOOR_LO) / 4) as u8;
+/// 25th-percentile rank for the 480-bin full 0..3000 Hz spectrum.
+const FLOOR_RANK_FULL: u8 = ((512 - FLOOR_LO) / 4) as u8;
 /// `6.0206 / 256` in Q16. Turns `log2` Q8 into 0.5 dB units (`2` units = `1 dB` of power).
 const LOG2_Q8_TO_HALF_DB: i64 = 1541;
 /// Stored value of the estimated noise floor: `24 * 0.5 dB = 12 dB` of margin below it.
@@ -328,15 +331,40 @@ impl Resampler {
 
 /// 25th percentile of `hist`. Counters saturate at 255; rank [`FLOOR_RANK`] is 92, so the stop
 /// happens before a saturated bucket can hide a later one.
-fn raw_floor(hist: &[u8; 216]) -> u8 {
+fn raw_floor_rank(hist: &[u8; 216], rank: u8) -> u8 {
     let mut covered = 0u8;
     for (rel, &count) in hist.iter().enumerate() {
         covered = covered.saturating_add(count);
-        if covered >= FLOOR_RANK {
+        if covered >= rank {
             return rel as u8;
         }
     }
     0
+}
+
+fn raw_floor(hist: &[u8; 216]) -> u8 {
+    raw_floor_rank(hist, FLOOR_RANK)
+}
+
+/// Quantize the full 0..3000 Hz spectrum (480 bins, 6.25 Hz each) into `row`.
+fn quantize_full(fft: &[i16; FRAME], row: &mut [u8]) {
+    let mut hist = [0u8; 216];
+    let mut max_rel = 0u8;
+    let count = row.len();
+    udsp::fft::real_power(fft, HOP, 0, 1, count, |bin, power| {
+        let rel = rel_power(power);
+        row[bin] = rel;
+        if bin >= FLOOR_LO {
+            max_rel = max_rel.max(rel);
+            hist[usize::from(rel)] = hist[usize::from(rel)].saturating_add(1);
+        }
+    });
+    let floor = raw_floor_rank(&hist, FLOOR_RANK_FULL).max(max_rel.saturating_sub(DYNAMIC_CAP));
+    let floor = i16::from(floor);
+    for level in row.iter_mut() {
+        let scaled = i16::from(*level) - floor + FLOOR_MARK;
+        *level = scaled.clamp(0, 255) as u8;
+    }
 }
 
 /// One `real_power` pass. `rel` is written straight into the row, the passband (`bin >= FLOOR_LO`)
@@ -521,6 +549,8 @@ pub struct StreamReceiver {
     search_center: i16,
     /// LSB / inverted spectrum: tone `t` is read from bin `7 - t`.
     invert: bool,
+    /// Skip the decoder and store the full 0..3000 Hz spectrum in the ring.
+    spectrum_only: bool,
     _pad: u8,
 }
 
@@ -552,6 +582,7 @@ impl StreamReceiver {
             search_left: i16::MIN,
             search_center: i16::MIN,
             invert: false,
+            spectrum_only: false,
             _pad: 0,
         }
     }
@@ -563,6 +594,7 @@ impl StreamReceiver {
         self.min_bin = DEFAULT_MIN_BIN;
         self.max_iters = DEFAULT_ITERS;
         self.invert = false;
+        self.spectrum_only = false;
         self.reset_in_place();
     }
 
@@ -619,6 +651,74 @@ impl StreamReceiver {
         self.invert = invert;
     }
 
+    /// Skip FT8 tracking/LDPC and keep a full 0..3000 Hz spectrum instead.
+    pub fn set_spectrum_only(&mut self, on: bool) {
+        self.spectrum_only = on;
+    }
+
+    /// Full 0..3200 Hz spectrum (512 bins at 6.25 Hz), valid in spectrum-only mode.
+    pub fn full_spectrum(&self) -> &[u8] {
+        unsafe { core::slice::from_raw_parts(self.ring.as_ptr() as *const u8, 512) }
+    }
+
+    /// Strongest full-spectrum bin (0..479) and its level in 0.5 dB units.
+    pub fn full_peak(&self) -> (u16, u8) {
+        let spectrum = self.full_spectrum();
+        let mut best = 0u8;
+        let mut at = FLOOR_LO as u16;
+        for (i, &level) in spectrum.iter().enumerate().skip(FLOOR_LO) {
+            if level > best {
+                best = level;
+                at = i as u16;
+            }
+        }
+        (at, best)
+    }
+
+    /// Strongest bin in `lo..hi` of the full 0..3000 Hz spectrum.
+    pub fn band_peak(&self, lo: usize, hi: usize) -> (u16, u8) {
+        let spectrum = self.full_spectrum();
+        let hi = hi.min(spectrum.len());
+        let mut best = 0u8;
+        let mut at = lo as u16;
+        for (i, &level) in spectrum.iter().enumerate().take(hi).skip(lo) {
+            if level > best {
+                best = level;
+                at = i as u16;
+            }
+        }
+        (at, best)
+    }
+
+    /// Last completed hop's spectrum row (bins `BIN_OFFSET..BIN_OFFSET+BINS`).
+    pub fn spectrum_row(&self) -> &[u8; BINS] {
+        let index = if self.row == 0 {
+            0
+        } else {
+            usize::from(self.row - 1) % ROWS
+        };
+        &self.ring[index]
+    }
+
+    /// Strongest stored spectrum bin (`absolute bin`, level 0.5 dB units).
+    /// Absolute frequency in Hz is `bin * 6.25`.
+    pub fn strongest_bin(&self) -> (u16, u8) {
+        if self.row == 0 {
+            return (BIN_OFFSET as u16, 0);
+        }
+        let index = usize::from(self.row - 1) % ROWS;
+        let row = &self.ring[index];
+        let mut best = 0u8;
+        let mut at = 0u16;
+        for (i, &level) in row.iter().enumerate() {
+            if level > best {
+                best = level;
+                at = i as u16;
+            }
+        }
+        (at + BIN_OFFSET as u16, best)
+    }
+
     /// Ferrite's native rate. `192` samples is one 8 ms DSP block; any length is fine.
     ///
     /// `emit` runs synchronously when a payload checks, and must not call back into this receiver.
@@ -638,10 +738,29 @@ impl StreamReceiver {
         self.flush_pending_cands(on_cand);
     }
 
+    /// Push unsigned 12-bit ADC words at 12 kHz, converting and DC-centering
+    /// inline (no caller-side `i16` staging buffer).
+    pub fn push_12k_u12(&mut self, samples: &[u16], mut emit: impl FnMut(StreamHit)) {
+        let mut out = Out::Hit(&mut emit);
+        for &raw in samples {
+            let value = (((raw & 0x0FFF) as i32 - 2048) << 4) as i16;
+            self.push_12k_sample(value, &mut out);
+        }
+    }
+
     /// `12_000 Hz` PCM, resampled 8:15 onto the same 6.4 kHz grid.
     #[inline]
     pub fn push_12k(&mut self, samples: &[i16], mut emit: impl FnMut(StreamHit)) {
         self.feed_12k(samples, &mut emit);
+    }
+
+    /// Unsigned 12-bit ADC words already at 6.4 kHz, converted inline.
+    pub fn push_6400_u12(&mut self, samples: &[u16], mut emit: impl FnMut(StreamHit)) {
+        let mut out = Out::Hit(&mut emit);
+        for &raw in samples {
+            let value = (((raw & 0x0FFF) as i32 - 2048) << 4) as i16;
+            self.push_6400_sample(value, &mut out);
+        }
     }
 
     /// `6_400 Hz` PCM already on the FFT grid. Bypasses the resampler.
@@ -752,6 +871,17 @@ impl StreamReceiver {
     }
 
     fn store_spectrum(&mut self) {
+        if self.spectrum_only {
+            // SAFETY: reads the finished FFT and writes the first three ring rows
+            // as one 480-byte slice. The two regions do not alias.
+            let fft = unsafe { self.scratch.fft.as_ptr() };
+            let row = self.ring.as_mut_ptr() as *mut u8;
+            unsafe {
+                let full = core::slice::from_raw_parts_mut(row, 512);
+                quantize_full(&*fft.cast::<[i16; FRAME]>(), full);
+            }
+            return;
+        }
         let row_index = usize::from(self.row) % ROWS;
         // SAFETY: reads the finished FFT and writes `ring[row]`. Those regions do not alias.
         // The floor estimate uses a 216-bin histogram on the stack, not a second spectrum buffer.
@@ -770,6 +900,9 @@ impl StreamReceiver {
     }
 
     fn advance_tracks(&mut self, emit: &mut Out) {
+        if self.spectrum_only {
+            return;
+        }
         let now = usize::from(self.row);
         for index in 0..TRACKS {
             if let Some(mut request) = self.follow_track(index, now) {
