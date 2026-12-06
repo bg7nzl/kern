@@ -67,11 +67,12 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::choice("Home Style", prop::LAUNCHER_STYLE, CH_LAUNCHER),
     ItemSpec::choice("Startup App", prop::STARTUP_APP, CH_STARTUP),
     ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
-    // System (25..28) — dynamically extended by `hook = "settings.system"` (DFU Update)
-    ItemSpec::action("Tweaks", ACT_SUB_SYS_TWEAKS),
+    // System (25..29) — direct CPU Clock & UART Baud + dynamic `hook = "settings.system"` (DFU Update)
+    ItemSpec::choice("CPU Clock", prop::CPU_CLOCK, CH_CPU_CLK),
+    ItemSpec::choice("UART Baud", prop::UART_BAUD, CH_UART_BAUD),
     ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
     ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
-    // Security (28..33)
+    // Security (29..34)
     ItemSpec::action("Passcode", ACT_SEC_PASSCODE),
     ItemSpec::action("Show Length", ACT_SEC_EXPOSE),
     ItemSpec::action("Only Digits", ACT_SEC_DIGITS),

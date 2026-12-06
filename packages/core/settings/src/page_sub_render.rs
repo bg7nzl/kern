@@ -22,16 +22,16 @@ const fn num(p: u8, u: u8) -> [u8; 2] { [p, (KIND_NUM << 6) | u] }
 const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
 const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
 
-const SUB_ITEMS: [[u8; 2]; 29] = [
+const SUB_ITEMS: [[u8; 2]; 27] = [
     // Submenu 0: Boot Splash (0..3)
     act(ACT_ASSET_SPLASH),
     chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
     chc(prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    // Submenu 1: Display Tweaks (3..8) — incl. K10 Pro RGB Backlight Color
+    // Submenu 1: Display Tweaks (3..8) — incl. K10 Pro RGB Backlight Color & Animation Speed
     chc(prop::BACKLIGHT_COLOR, CH_BL_COLOR),
     tog(prop::INVERT_PIXELS),
     chc(prop::SHADING_MODE, CH_SHADING),
-    tog(prop::UI_ANIMATIONS),
+    chc(prop::UI_ANIMATIONS, CH_ANIMATION),
     chc(prop::REFRESH_RATE, CH_REFRESH),
     // Submenu 2: Audio Tweaks (8..14) — full Audio DSP & Tone suite
     num(prop::BEEP_GAIN, UNIT_RAW),
@@ -55,9 +55,6 @@ const SUB_ITEMS: [[u8; 2]; 29] = [
     num(prop::HOOK_BUDGET_MS, UNIT_MS),
     tog(prop::SHOW_NUMBERS),
     tog(prop::SHOW_LABELS),
-    // Submenu 5: System Tweaks (27..29)
-    chc(prop::CPU_CLOCK, CH_CPU_CLK),
-    chc(prop::UART_BAUD, CH_UART_BAUD),
 ];
 
 const SUB_LABELS: &[u8] = b"\
@@ -65,8 +62,7 @@ Image\0Animation\0Duration\0\
 RGB Color\0Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
 Beep Volume\0RX Profile\0Compander\0AF Filter\0Squelch Tail\0Voice Prompt\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0F-Key Drawer\0Nav Layout\0\
-Pager Policy\0Swap Policy\0Zone B Cache\0Max Strikes\0Daemon Budget\0Hook Budget\0Key Badges\0App Titles\0\
-CPU Clock\0UART Baud\0";
+Pager\0Swap\0Cache Size\0Crash Limit\0Daemon Cap\0Hook Cap\0Key Badges\0App Titles\0";
 
 const NUM_BOUNDS: [[u8; 4]; 5] = {
     let mut out = [[0u8; 4]; 5];

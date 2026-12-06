@@ -87,7 +87,7 @@ props! {
         BOOT_SPLASH_MODE     = (0, 7)  0..=1   / 1,
         BOOT_SPLASH_DURATION = (0, 8)  0..=4   / 1,
         SHADING_MODE         = (0, 9)  0..=2   / 1,
-        UI_ANIMATIONS        = (0, 10) 0..=1   / 1,
+        UI_ANIMATIONS        = (0, 10) 0..=3   / 1,
         REFRESH_RATE         = (0, 11) 0..=3   / 1,
         BACKLIGHT_COLOR      = (0, 12) 0..=6   / 1,
         // Audio (domain 1)
@@ -229,7 +229,7 @@ pub mod options {
     pub const BACKLIGHT_TIME: &str = "Off\05s\010s\030s\01m\0Always On\0";
     pub const BACKLIGHT_COLOR: &str = "Ambient\0White\0Amber\0Cyan\0Emerald\0Night Red\0Violet\0";
     pub const SHADING: &str = "Grayscale\0Dither\0Monochrome\0";
-    pub const ANIMATION: &str = "Off\0On\0";
+    pub const ANIMATION: &str = "Off\0Fast\0Normal\0Smooth\0";
 
     pub const KEY_BEEP: &str = "Off\0Tone\0Click\0Double\0Warning\0Scroll\0Custom\0";
     pub const BOOT_JINGLE: &str = "Off\0Chime\0Nokia\0Chirp\0GameBoy\0";

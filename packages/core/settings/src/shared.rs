@@ -55,20 +55,19 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
     (22, 3), // Apps        (Home Style, Startup App, Runtime + dynamic "Packages")
     (0, 0),  // Language    (direct sheet)
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
-    (25, 3), // System      (+ dynamic "settings.system" hooks, e.g. DFU Update)
-    (28, 5), // Security
+    (25, 4), // System      (CPU Clock, UART Baud, Reset, Restart + dynamic "settings.system" hooks)
+    (29, 5), // Security
     (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
 ];
-pub const SUB_SLICES: [(u8, u8); 6] = [
+pub const SUB_SLICES: [(u8, u8); 5] = [
     (0, 3),  // Boot Splash
-    (3, 5),  // Display Tweaks (+ Backlight Color RGB)
+    (3, 5),  // Display Tweaks (+ Backlight Color RGB, Animations speed picker)
     (8, 6),  // Audio Tweaks (Beep Vol, RX Profile, Compander, AF Filter, Squelch Tail, Voice Prompt)
     (14, 5), // Button Tweaks
-    (19, 8), // Apps Runtime (+ Key Badges, App Titles)
-    (27, 2), // System Tweaks
+    (19, 8), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap, Key Badges, App Titles)
 ];
 pub const SUB_TITLES: &[u8] =
-    b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Runtime\0System Tweaks\0";
+    b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Runtime\0";
 
 // ── Action IDs ───────────────────────────────────────────────────────────────
 pub const ACT_INSTALLED_APPS: u8 = 1;
@@ -133,6 +132,7 @@ pub const CH_BL_COLOR: u8 = 19;
 pub const CH_COMPANDER: u8 = 20;
 pub const CH_AF_FILTER: u8 = 21;
 pub const CH_SQL_TAIL: u8 = 22;
+pub const CH_ANIMATION: u8 = 23;
 
 // ── Page Command Opcodes ─────────────────────────────────────────────────────
 // Page 0: Category Render & Selected Item Metadata Lookup

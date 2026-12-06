@@ -10,9 +10,9 @@ mod shared;
 use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
-/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 23 choice items.
-/// Category items: `0..33`; Submenu items: `33 + sub_idx`.
-const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
+/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 24 choice items.
+/// Category items: `0..34`; Submenu items: `34 + sub_idx`.
+const CHOICE_ITEMS: [(u8, u8, u8); 24] = [
     (0, prop::BACKLIGHT_TIME, CH_BL_TIME),
     (8, prop::KEY_BEEP, CH_KEY_BEEP),
     (13, prop::PTT_MODE, CH_PTT_MODE),
@@ -20,25 +20,26 @@ const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
     (15, prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
     (22, prop::LAUNCHER_STYLE, CH_LAUNCHER),
     (23, prop::STARTUP_APP, CH_STARTUP),
-    (34, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
-    (35, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    (36, prop::BACKLIGHT_COLOR, CH_BL_COLOR),
-    (38, prop::SHADING_MODE, CH_SHADING),
-    (40, prop::REFRESH_RATE, CH_REFRESH),
-    (42, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
-    (43, prop::AUDIO_COMPANDER, CH_COMPANDER),
-    (44, prop::AUDIO_FILTER, CH_AF_FILTER),
-    (45, prop::SQUELCH_TAIL, CH_SQL_TAIL),
-    (47, prop::HOLD_DELAY, CH_HOLD_DELAY),
-    (48, prop::REPEAT_RATE, CH_REPEAT),
-    (51, prop::NAV_LAYOUT, CH_NAV_LAYOUT),
-    (52, prop::PAGER_POLICY, CH_PAGER),
-    (53, prop::SWAP_POLICY, CH_SWAP),
-    (60, prop::CPU_CLOCK, CH_CPU_CLK),
-    (61, prop::UART_BAUD, CH_UART_BAUD),
+    (25, prop::CPU_CLOCK, CH_CPU_CLK),
+    (26, prop::UART_BAUD, CH_UART_BAUD),
+    (35, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
+    (36, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
+    (37, prop::BACKLIGHT_COLOR, CH_BL_COLOR),
+    (39, prop::SHADING_MODE, CH_SHADING),
+    (40, prop::UI_ANIMATIONS, CH_ANIMATION),
+    (41, prop::REFRESH_RATE, CH_REFRESH),
+    (43, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
+    (44, prop::AUDIO_COMPANDER, CH_COMPANDER),
+    (45, prop::AUDIO_FILTER, CH_AF_FILTER),
+    (46, prop::SQUELCH_TAIL, CH_SQL_TAIL),
+    (48, prop::HOLD_DELAY, CH_HOLD_DELAY),
+    (49, prop::REPEAT_RATE, CH_REPEAT),
+    (52, prop::NAV_LAYOUT, CH_NAV_LAYOUT),
+    (53, prop::PAGER_POLICY, CH_PAGER),
+    (54, prop::SWAP_POLICY, CH_SWAP),
 ];
 
-const CHOICE_SRCS: [&[u8]; 23] = [
+const CHOICE_SRCS: [&[u8]; 24] = [
     prop::options::BACKLIGHT_TIME.as_bytes(),
     prop::options::SHADING.as_bytes(),
     b"Quiet\0Std\0Turbo\0Ultra\0",
@@ -62,6 +63,7 @@ const CHOICE_SRCS: [&[u8]; 23] = [
     prop::options::AUDIO_COMPANDER.as_bytes(),
     prop::options::AUDIO_FILTER.as_bytes(),
     prop::options::SQUELCH_TAIL.as_bytes(),
+    prop::options::ANIMATION.as_bytes(),
 ];
 
 const CHOICE_BLOB_LEN: usize = {
@@ -74,9 +76,9 @@ const CHOICE_BLOB_LEN: usize = {
     n
 };
 
-const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 24]) = {
+const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 25]) = {
     let mut blob = [0u8; CHOICE_BLOB_LEN];
-    let mut offs = [0u16; 24];
+    let mut offs = [0u16; 25];
     let mut pos = 0usize;
     let mut i = 0usize;
     while i < CHOICE_SRCS.len() {
@@ -90,13 +92,13 @@ const CHOICE_PACK: ([u8; CHOICE_BLOB_LEN], [u16; 24]) = {
         }
         i += 1;
     }
-    offs[23] = pos as u16;
+    offs[24] = pos as u16;
     (blob, offs)
 };
 
 #[inline(never)]
 fn choice_table(id: u8) -> &'static [u8] {
-    let idx = (id as usize).min(22);
+    let idx = (id as usize).min(23);
     let a = unsafe { *CHOICE_PACK.1.get_unchecked(idx) } as usize;
     let b = unsafe { *CHOICE_PACK.1.get_unchecked(idx + 1) } as usize;
     unsafe { core::slice::from_raw_parts(CHOICE_PACK.0.as_ptr().add(a), b - a) }
@@ -104,7 +106,7 @@ fn choice_table(id: u8) -> &'static [u8] {
 
 #[inline(never)]
 fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
-    let lo = if st.view == VIEW_SUBMENU { 33u8.saturating_add(st.slice_start) } else { st.slice_start };
+    let lo = if st.view == VIEW_SUBMENU { 34u8.saturating_add(st.slice_start) } else { st.slice_start };
     let hi = lo.saturating_add(st.slice_count);
     let dst = subslice_mut(st.raw_mut(), 0, 160);
     fill_bytes(dst, 0);

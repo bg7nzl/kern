@@ -13,7 +13,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const CAT_HAS_CHOICES: u16 = 0x0047; // Display(0), Audio(1), Buttons(2), Apps(6)
+const CAT_HAS_CHOICES: u16 = 0x0247; // Display(0), Audio(1), Buttons(2), Apps(6), System(9)
 
 const CAT_HOOK_IDS: [u16; 12] = [
     hook_id(b"settings.display"),
@@ -54,7 +54,7 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             st.saved_cat_top = st.top_row;
             chain_page(PAGE_BANDPLANS, CMD_BP_LOAD, 0)
         }
-        ACT_SUB_SPLASH..=ACT_SUB_SYS_TWEAKS => {
+        ACT_SUB_SPLASH..=ACT_SUB_RUNTIME => {
             let idx = (act - ACT_SUB_SPLASH) as usize;
             let (s, c) = unsafe { *SUB_SLICES.get_unchecked(idx) };
             st.saved_cat_sel = st.sel;

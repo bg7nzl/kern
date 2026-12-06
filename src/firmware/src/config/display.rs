@@ -11,7 +11,7 @@ pub struct DisplayConfig {
     pub boot_splash_mode: u8,     // 0=None/Off, 1=Active
     pub boot_splash_duration: u8, // 0=Skip, 1=0.5s, 2=1.0s, 3=2.0s, 4=3.0s
     pub shading_mode: u8, // 0=Grayscale (2-bit FRC), 1=Dither (1-bit Bayer), 2=Monochrome (1-bit Binary)
-    pub ui_animations: u8, // 0=Off, 1=On
+    pub ui_animations: u8, // 0=Off, 1=Fast, 2=Normal, 3=Smooth
     pub refresh_rate: u8, // Animation tick: 0=50ms (Quiet), 1=18ms (Std), 2=15ms (Turbo), 3=12ms (Ultra)
     pub backlight_color: u8, // K10 Pro RGB PWM theme: 0=Ambient, 1=White, 2=Amber, 3=Cyan, 4=Emerald, 5=Night Red, 6=Violet
     pub splash_path: [u8; 31], // e.g. "/user/splash/01_quansheng.rle" (31 B, keeps 48 B block size)
@@ -48,7 +48,7 @@ impl DisplayConfig {
             boot_splash_mode: 1,     // On by default
             boot_splash_duration: 2, // 1.0s by default
             shading_mode: 1,         // Dither (1-bit Bayer) by default: 100% flicker-free on ST7565
-            ui_animations: 1,        // Kinetic animations On by default
+            ui_animations: 2,        // Normal kinetic animations by default
             refresh_rate: 1,         // 18 ms animation tick by default
             backlight_color: 0,      // Ambient theme (K10 Pro RGB PWM ready)
             splash_path: *b"/user/splash/01_quansheng.rle\0\0",
