@@ -53,8 +53,27 @@ pub enum HardwareSecurityState {
 }
 
 impl HardwareSecurityState {
+    #[inline(always)]
+    pub const fn is_secure(&self) -> bool {
+        matches!(
+            self,
+            HardwareSecurityState::FullyLocked | HardwareSecurityState::RdpProtectedOnly
+        )
+    }
+
     pub const fn as_str(&self) -> &'static str {
         const NAMES: &[u8] = b"Fully Locked\0Pins Isolated\0RDP Protected\0Unprotected\0";
         utils::format::nth_cstr(NAMES, *self as u8)
+    }
+}
+
+/// Evaluates combined hardware security status from SWD pin mode and Flash RDP state.
+#[inline(always)]
+pub fn evaluate_hardware_security(swd_open: bool, rdp_protected: bool) -> HardwareSecurityState {
+    match (swd_open, rdp_protected) {
+        (false, true) => HardwareSecurityState::FullyLocked,
+        (false, false) => HardwareSecurityState::PinsIsolated,
+        (true, true) => HardwareSecurityState::RdpProtectedOnly,
+        (true, false) => HardwareSecurityState::Unprotected,
     }
 }

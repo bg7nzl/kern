@@ -249,6 +249,13 @@ impl<const MAX_REGIONS: usize> MemoryMapLayout<MAX_REGIONS> {
         self.init_regions(code_vma, code_size, 0, 0, ram_vma, ram_size);
     }
 
+    /// Construct a memory layout for N1 Native PIC applications (§6.1).
+    pub fn for_native_pic(code_vma: u32, code_size: u32, ram_vma: u32, ram_size: u32) -> Self {
+        let mut layout = Self::new();
+        layout.init_native_pic(code_vma, code_size, ram_vma, ram_size);
+        layout
+    }
+
     /// Find the first memory region matching a specific kind.
     pub fn find_region_by_kind(&self, kind: RegionKind) -> Option<&MemoryRegionDescriptor> {
         let target_kind = kind as u8;

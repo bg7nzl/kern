@@ -77,6 +77,12 @@ impl<const N: usize> NavStack<N> {
         }
     }
 
+    /// Clear navigation history and optionally push home.
+    pub fn clear_to_home(&mut self, home_id: usize) {
+        self.len = 0;
+        self.push(home_id);
+    }
+
     /// Clear all navigation history.
     pub fn clear(&mut self) {
         self.len = 0;

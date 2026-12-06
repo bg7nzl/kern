@@ -135,6 +135,13 @@ impl<'a> WireCursor<'a> {
     }
 
     #[inline(always)]
+    pub fn put_u32s(&mut self, vals: &[u32]) {
+        self.put(unsafe {
+            core::slice::from_raw_parts(vals.as_ptr() as *const u8, core::mem::size_of_val(vals))
+        });
+    }
+
+    #[inline(always)]
     pub fn out_slice_mut(&mut self, max_len: usize) -> &mut [u8] {
         let n = max_len.min(self.max_out.saturating_sub(self.pos));
         unsafe { core::slice::from_raw_parts_mut(self.out.as_mut_ptr().add(self.pos), n) }

@@ -54,6 +54,11 @@ impl AuthBroker {
     }
 
     #[inline(always)]
+    pub const fn is_headless_rigwire_allowed(&self) -> bool {
+        self.headless_rigwire_allowed
+    }
+
+    #[inline(always)]
     pub const fn failed_attempts(&self) -> u8 {
         self.failed_attempts
     }

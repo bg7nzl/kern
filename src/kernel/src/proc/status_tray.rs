@@ -112,6 +112,11 @@ impl<const N: usize> StatusTray<N> {
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
+
+    /// Clear all registered tray icons.
+    pub fn clear_all(&mut self) {
+        self.count = 0;
+    }
 }
 
 #[cfg(test)]

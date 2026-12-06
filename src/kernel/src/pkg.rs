@@ -154,6 +154,18 @@ impl<const N: usize> PkgCatalog<N> {
         }
         false
     }
+
+    /// Find an entry index by package CRC-32 identifier.
+    pub fn find_by_crc(&self, pkg_crc32: u32) -> Option<usize> {
+        let mut i = 0usize;
+        while i < self.len as usize {
+            if self.entries[i].pkg_crc32 == pkg_crc32 {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
 }
 
 /// Persistent per-package capability revocation store backed by `/pref/apps.cfg`.
@@ -241,6 +253,23 @@ impl<const N: usize> GrantStore<N> {
             true
         } else {
             false
+        }
+    }
+
+    /// Purge grant entry when a package is uninstalled.
+    pub fn purge(&mut self, pkg_id_crc32: u32) {
+        let mut i = 0usize;
+        while i < self.len as usize {
+            if self.records[i].pkg_id_crc32 == pkg_id_crc32 {
+                let mut j = i;
+                while j + 1 < self.len as usize {
+                    self.records[j] = self.records[j + 1];
+                    j += 1;
+                }
+                self.len -= 1;
+                return;
+            }
+            i += 1;
         }
     }
 }

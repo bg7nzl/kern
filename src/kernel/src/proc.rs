@@ -50,6 +50,14 @@ pub enum ProcState {
     Dead = 7,
 }
 
+const PROC_STATE_NAMES: &[u8] = b"IDLE\0RDY\0RUN\0SUSP\0IDLE\0SWAP\0STOP\0DEAD\0";
+
+impl ProcState {
+    pub const fn as_short_str(&self) -> &'static str {
+        utils::format::nth_cstr(PROC_STATE_NAMES, *self as u8)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct PcbName {
@@ -340,6 +348,11 @@ impl<const N: usize> ProcessTable<N> {
     pub fn find_by_name(&self, name: &str) -> Option<&Pcb> {
         self.find_idx_name(name)
             .map(|i| unsafe { self.slots.get_unchecked(i) })
+    }
+
+    pub fn find_mut_by_name(&mut self, name: &str) -> Option<&mut Pcb> {
+        self.find_idx_name(name)
+            .map(|i| unsafe { self.slots.get_unchecked_mut(i) })
     }
 
     pub fn terminate(&mut self, pid: Pid) -> bool {

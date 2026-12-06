@@ -402,6 +402,10 @@ impl<const DEPTH: usize> ShadowReturnStack<DEPTH, PageReturnFrame> {
             frames: [const { PageReturnFrame::empty() }; DEPTH],
         }
     }
+
+    pub const fn new_paged() -> Self {
+        Self::new()
+    }
 }
 
 impl<const DEPTH: usize, F: Copy> ShadowReturnStack<DEPTH, F> {

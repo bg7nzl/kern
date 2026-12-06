@@ -370,6 +370,22 @@ impl Canvas {
         }
     }
 
+    #[inline(always)]
+    pub fn write_page_byte(&mut self, page: usize, col: usize, byte: u8) {
+        if page < 8 && col < LCD_WIDTH {
+            self.buffer[page][col] = byte;
+            self.mark_span(page, col as u8, col as u8);
+        }
+    }
+
+    pub fn load_page_slice(&mut self, page: usize, data: &[u8]) {
+        if page < 8 && !data.is_empty() {
+            let len = data.len().min(LCD_WIDTH);
+            self.buffer[page][..len].copy_from_slice(&data[..len]);
+            self.mark_span(page, 0, (len - 1) as u8);
+        }
+    }
+
     /// Synchronize lower plane (buffer_lo) with upper plane (buffer) to ensure
     /// 100% solid fill when rendering monochrome assets in dual-plane modes.
     #[inline(always)]

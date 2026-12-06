@@ -118,9 +118,21 @@ impl<const MAX_LEASES: usize> ResourceLeaseManager<MAX_LEASES> {
         None
     }
 
+    /// Check if a specific resource is currently leased.
+    #[inline(always)]
+    pub fn is_leased(&self, kind: LeaseKind) -> bool {
+        self.holder(kind).is_some()
+    }
+
     /// Number of currently occupied lease slots.
     pub fn active_count(&self) -> usize {
         self.leases.iter().filter(|s| s.is_active()).count()
+    }
+
+    /// Forcibly revoke any active lease of `kind` regardless of owner.
+    #[inline(always)]
+    pub fn revoke_kind(&mut self, kind: LeaseKind) -> bool {
+        self.release(Pid(0), kind).is_ok()
     }
 
     /// Acquires an exclusive timed lease on a resource.
