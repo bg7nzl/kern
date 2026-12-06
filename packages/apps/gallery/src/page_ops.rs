@@ -4,7 +4,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, KrxDirEntry, krx_entry};
+use kern_sdk::{COLOR_FILL, KrxApiTable, KrxDirEntry, Op, krx_entry, sub};
 use shared::*;
 
 /// Encode a 1024 B ST7565 framebuffer into Kern native headerless PackBits RLE.
@@ -58,9 +58,35 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
         api.show_toast(b"Capture failed", 900);
         return;
     }
-    let fb_slice = unsafe { core::slice::from_raw_parts(fbp, 1024) };
-    let out_len = encode_packbits_rle(fb_slice, &mut st.io_buf);
+    let fb = unsafe { core::slice::from_raw_parts_mut(fbp, 1024) };
+    // 1. Encode the clean live screen BEFORE any shutter animation touches VRAM!
+    let out_len = encode_packbits_rle(fb, &mut st.io_buf);
 
+    // 2. Crisp system-wide camera shutter flash animation (0 B resident Flash!)
+    api.play_beep(2);
+    // Frame 1: Full-screen flash invert (45 ms)
+    let mut i = 0usize;
+    while i < 1024 {
+        let v = byte_at(fb, i) ^ 0xFF;
+        set_byte(fb, i, v);
+        i += 1;
+    }
+    api.commit();
+    let _ = api.call_op(Op::SysCtl, sub::sys_ctl::DELAY_MS as usize, 45, 0);
+
+    // Frame 2: Restore image + crisp 2px viewfinder shutter frame (55 ms)
+    let mut j = 0usize;
+    while j < 1024 {
+        let v = byte_at(fb, j) ^ 0xFF;
+        set_byte(fb, j, v);
+        j += 1;
+    }
+    api.draw_rect(0, 0, 128, 64, COLOR_FILL);
+    api.draw_rect(1, 1, 126, 62, COLOR_FILL);
+    api.commit();
+    let _ = api.call_op(Op::SysCtl, sub::sys_ctl::DELAY_MS as usize, 55, 0);
+
+    // 3. Save to /user/media/shot_NN.rle (Kern native PackBits RLE)
     let mut existing = 0u16;
     let mut ent = core::mem::MaybeUninit::<KrxDirEntry>::uninit();
     let ent_ref = unsafe { ent.assume_init_mut() };
@@ -75,7 +101,6 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
 
     let ok = api.write_file(subslice(&st.path_buf, 0, p), subslice(&st.io_buf, 0, out_len));
     if ok {
-        api.play_beep(2);
         api.show_toast(b"Screenshot saved", 1000);
     } else {
         api.show_toast(b"Storage full!", 1000);

@@ -166,8 +166,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                         set_title(api, nth_packed_slice(DIRS, st.dir_idx));
                         return 1;
                     }
-                    // Root picker: require hold-EXIT to close cleanly
-                    return 1;
+                    return 0;
                 }
                 return 0;
             }

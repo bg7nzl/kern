@@ -138,10 +138,6 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
             if ev.payload == key::STATE_RELEASED {
                 st.held_key = 0;
                 if ev.key == key::EXIT {
-                    if st.view == VIEW_HOME && st.editing == 0 {
-                        // Root page: require hold-EXIT to close cleanly
-                        return 1;
-                    }
                     return run_page(api, PAGE_CAT_OPS, st, CMD_OPS_BACK, 0);
                 }
                 return 0;

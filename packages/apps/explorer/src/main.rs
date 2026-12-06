@@ -141,7 +141,6 @@ fn open_selected(api: &KrxApiTable, st: &mut State) {
     st.preview_mode = 0;
     call_block(api, 3, CMD_LOAD_DETAIL, st as *const State);
     if st.preview_mode == 255 {
-        st.preview_mode = 0;
         return;
     }
     st.view = 1;
@@ -183,7 +182,7 @@ fn handle_action_pick(api: &KrxApiTable, st: &mut State, pick: u8) {
         4 => {
             st.view = 0;
             scan_current_dir(api, st);
-            toast(api, b"Folder refreshed");
+            toast(api, b"Refreshed");
         }
         _ => {}
     }
@@ -255,8 +254,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 if go_up_dir(api, st) {
                     return 1;
                 }
-                // Root folder: require hold-EXIT to close cleanly
-                return 1;
+                return 0;
             }
             return 0;
         }

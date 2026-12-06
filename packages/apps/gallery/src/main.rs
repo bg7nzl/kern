@@ -82,10 +82,12 @@ fn step_sel(api: &KrxApiTable, st: &mut GalleryState, delta: i8) {
 
 #[inline(never)]
 fn nav_delta(k: u8, flip: bool, grid: bool) -> i8 {
+    // Physical UP/DOWN arrows step 1-by-1 just like the Encoder (no number-pad required!)
+    // Optional KEY2/KEY8 jump full rows in Grid view.
     let row_step: i8 = if grid { 3 } else { 1 };
     match k {
-        key::UP => if flip { row_step } else { -row_step },
-        key::DOWN => if flip { -row_step } else { row_step },
+        key::UP => if flip { 1 } else { -1 },
+        key::DOWN => if flip { -1 } else { 1 },
         key::KEY2 => -row_step,
         key::KEY8 => row_step,
         key::KEY4 | key::SIDE1 => -1,
@@ -225,7 +227,6 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
         }
         if st.view == VIEW_GRID {
             if k == key::STAR {
-                let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);
                 st.scanned = 0;
                 st.thumb_cursor = 0;
                 return 1;

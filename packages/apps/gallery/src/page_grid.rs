@@ -12,16 +12,24 @@ use shared::*;
 
 fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
     if st.count == 0 {
-        api.draw_text(64, 27, b"No images yet", FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+        api.draw_text(64, 24, b"No images yet", FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
         api.draw_text(
             64,
-            38,
-            b"Press * to capture screen",
+            35,
+            b"Bind Screenshot in",
             FONT_TOMTHUMB,
             COLOR_FILL,
             ALIGN_CENTER,
         );
-        draw_key_badge(api, 2, 56, b"*", b"Snap");
+        api.draw_text(
+            64,
+            43,
+            b"Settings > Buttons",
+            FONT_TOMTHUMB,
+            COLOR_FILL,
+            ALIGN_CENTER,
+        );
+        draw_key_badge(api, 2, 56, b"*", b"Refresh");
         draw_key_badge_right(api, 126, 56, b"E", b"Back");
         return;
     }
@@ -36,7 +44,8 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
         if ty >= 9 && ty + 18 <= 53 {
             let is_sel = i == st.sel;
             if is_sel {
-                api.fill_rect(tx - 1, ty - 1, 38, 20, COLOR_FILL);
+                // Full high-contrast selection: solid 2px inverted outer frame + crisp inner margin
+                api.fill_rect(tx - 2, ty - 2, 40, 22, COLOR_FILL);
                 api.fill_rect(tx + 1, ty + 1, 34, 16, COLOR_CLEAR);
             } else {
                 api.draw_rect(tx, ty, 36, 18, COLOR_FILL);
@@ -64,13 +73,12 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
         api.fill_rect(126, thumb_y, 2, thumb_h as u8, COLOR_FILL);
     }
 
-    // Crisp bottom footer bar
+    // Crisp bottom footer bar (no confusing self-screenshot button inside Gallery!)
     api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
     api.draw_line(0, 54, 127, 54, COLOR_FILL);
     let sel_name = unsafe { st.names.get_unchecked(st.sel as usize) };
-    let nlen = cstr_len(sel_name).min(13);
+    let nlen = cstr_len(sel_name).min(15);
     api.draw_text(2, 62, subslice(sel_name, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    draw_key_badge(api, 66, 56, b"*", b"Snap");
     draw_key_badge_right(api, 126, 56, b"M", if st.pick_mode != 0 { b"Pick" } else { b"View" });
 }
 
