@@ -277,11 +277,10 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
             } else {
                 Color::Clear
             };
-            if toggle_on {
-                canvas.fill_rect(x0 + 1, y0, 12, 7, tc);
-                canvas.fill_rect(x0, y0 + 1, 14, 5, tc);
-            } else {
-                canvas.draw_rect(x0, y0, 14, 7, tc);
+            canvas.fill_rect(x0 + 1, y0, 12, 7, tc);
+            canvas.fill_rect(x0, y0 + 1, 14, 5, tc);
+            if !toggle_on {
+                canvas.fill_rect(x0 + 1, y0 + 1, 12, 5, bg);
             }
             canvas.fill_rect(
                 x0 + if toggle_on { 9 } else { 2 },

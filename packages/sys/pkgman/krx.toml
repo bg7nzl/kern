@@ -9,6 +9,7 @@ icon = "APPS"
 caps = [
     "DISPLAY_DIRECT",
     "KEYPAD",
+    "PREFERENCES",
     "STORAGE_READ",
     "STORAGE_WRITE",
     "TASK_CONTROL",

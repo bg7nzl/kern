@@ -65,7 +65,7 @@ pub fn udiv32(api: &KrxApiTable, n: u32, d: u32) -> u32 {
     if d == 0 {
         return 0;
     }
-    api.call_op(Op::SysDiv, 0, n as usize, d as usize) as u32
+    api.call_op(Op::SysDiv, n as usize, d as usize, 0) as u32
 }
 
 /// Format `u16` in base-10 into `buf[pos..]` with at least `min_digits` characters.

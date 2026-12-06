@@ -7,7 +7,7 @@ page_size = 2048
 cache_blocks = 0
 root_max = 3072
 icon = "DATABASE"
-caps = ["DISPLAY_DIRECT", "KEYPAD", "STORAGE_READ", "STORAGE_WRITE", "STORAGE_ADMIN", "TASK_CONTROL"]
+caps = ["DISPLAY_DIRECT", "KEYPAD", "PREFERENCES", "STORAGE_READ", "STORAGE_WRITE", "STORAGE_ADMIN", "TASK_CONTROL"]
 root = "main.rs"
 blocks = [
     "page_scan.rs",
@@ -24,11 +24,11 @@ label = "Storage"
 icon_8 = """
 ..####..
 .#....#.
+#......#
+########
+#....#.#
+#......#
 .######.
-.#....#.
-.######.
-.#....#.
-..####..
 ........
 """
 
