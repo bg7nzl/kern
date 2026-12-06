@@ -291,12 +291,18 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
             action_id = hook_id(str(hook).strip())
             scope |= 16
         builder.add_action(action_id, scope, action["label"], flags)
-    if "icon_8" in m:
-        builder.add_icon_ascii(1, 8, 8, m["icon_8"])
-    if "icon_16" in m:
-        builder.add_icon_ascii(2, 16, 16, m["icon_16"])
-    if "icon_tray" in m:
-        builder.add_icon_ascii(3, 5, 5, m["icon_tray"])
+    def _find_icon(key: str):
+        if key in m:
+            return m[key]
+        for act in m.get("action", []):
+            if key in act:
+                return act[key]
+        return None
+
+    for key, asset_id, w, h in (("icon_8", 1, 8, 8), ("icon_16", 2, 16, 16), ("icon_tray", 3, 5, 5)):
+        art = _find_icon(key)
+        if art is not None:
+            builder.add_icon_ascii(asset_id, w, h, art)
 
     image = builder.build()
     pack_krx.verify_package(image)
