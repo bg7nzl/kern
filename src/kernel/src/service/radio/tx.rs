@@ -409,9 +409,141 @@ impl PvdQuenchLatch {
     }
 }
 
+/// Event emitted by [`TotCountdown`] on each active TX tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TotEvent {
+    /// Normal transmission within timeout budget.
+    Ok,
+    /// Pre-expiry warning pip should sound (emitted once per second during final `warn_sec`).
+    WarnPip { remaining_sec: u16 },
+    /// Timeout limit reached: caller must immediately unkey PA and enter cooldown.
+    Expired,
+    /// Transmission blocked because PA cooldown penalty is still active.
+    CooldownBlocked { cooldown_rem_ms: u32 },
+}
+
+/// Transmit Timeout Timer (TOT) with pre-expiry warning pips and mandatory PA cooldown lockout.
+///
+/// Prevents stuck-PTT PA thermal runaway and repeater hogging without floating-point math.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TotCountdown {
+    /// Maximum continuous TX duration in seconds (`0` = disabled).
+    pub limit_sec: u16,
+    /// Pre-expiry warning window in seconds (e.g. `10` -> pips during final 10 seconds).
+    pub warn_sec: u16,
+    /// Mandatory cooldown lockout duration (ms) after a TOT expiry before TX is re-admitted.
+    pub penalty_ms: u32,
+    elapsed_ms: u32,
+    cooldown_rem_ms: u32,
+    last_warn_sec: u16,
+}
+
+impl Default for TotCountdown {
+    fn default() -> Self {
+        Self::new(180, 10, 5_000)
+    }
+}
+
+impl TotCountdown {
+    pub const fn new(limit_sec: u16, warn_sec: u16, penalty_ms: u32) -> Self {
+        Self {
+            limit_sec,
+            warn_sec,
+            penalty_ms,
+            elapsed_ms: 0,
+            cooldown_rem_ms: 0,
+            last_warn_sec: u16::MAX,
+        }
+    }
+
+    #[inline]
+    pub const fn is_locked_out(&self) -> bool {
+        self.cooldown_rem_ms > 0
+    }
+
+    #[inline]
+    pub const fn remaining_sec(&self) -> u16 {
+        if self.limit_sec == 0 {
+            return u16::MAX;
+        }
+        let elapsed_sec = (self.elapsed_ms / 1_000) as u16;
+        self.limit_sec.saturating_sub(elapsed_sec)
+    }
+
+    /// Call when PTT is released (resets active TX timer while preserving any cooldown penalty).
+    #[inline]
+    pub const fn on_unkey(&mut self) {
+        self.elapsed_ms = 0;
+        self.last_warn_sec = u16::MAX;
+    }
+
+    /// Advance cooldown timer while unkeyed.
+    #[inline]
+    pub const fn tick_idle(&mut self, dt_ms: u32) {
+        self.cooldown_rem_ms = self.cooldown_rem_ms.saturating_sub(dt_ms);
+    }
+
+    /// Advance TOT by `dt_ms` while keyed.
+    pub fn tick_tx(&mut self, dt_ms: u32) -> TotEvent {
+        if self.cooldown_rem_ms > 0 {
+            return TotEvent::CooldownBlocked {
+                cooldown_rem_ms: self.cooldown_rem_ms,
+            };
+        }
+        if self.limit_sec == 0 {
+            return TotEvent::Ok;
+        }
+        self.elapsed_ms = self.elapsed_ms.saturating_add(dt_ms);
+        let limit_ms = (self.limit_sec as u32) * 1_000;
+        if self.elapsed_ms >= limit_ms {
+            self.elapsed_ms = 0;
+            self.last_warn_sec = u16::MAX;
+            self.cooldown_rem_ms = self.penalty_ms;
+            return TotEvent::Expired;
+        }
+        let rem_sec = ((limit_ms - self.elapsed_ms + 999) / 1_000) as u16;
+        if self.warn_sec > 0 && rem_sec <= self.warn_sec && rem_sec < self.last_warn_sec {
+            self.last_warn_sec = rem_sec;
+            return TotEvent::WarnPip {
+                remaining_sec: rem_sec,
+            };
+        }
+        TotEvent::Ok
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tot_countdown_emits_warn_pips_expires_and_enforces_cooldown() {
+        let mut tot = TotCountdown::new(30, 5, 4_000);
+        assert!(!tot.is_locked_out());
+        // 24 seconds of TX: OK, no warning yet
+        assert_eq!(tot.tick_tx(24_000), TotEvent::Ok);
+        // At 25.1s -> 5s remaining -> WarnPip(5)
+        assert_eq!(tot.tick_tx(1_100), TotEvent::WarnPip { remaining_sec: 5 });
+        // Same second -> no duplicate pip
+        assert_eq!(tot.tick_tx(200), TotEvent::Ok);
+        // At 29.1s -> 1s remaining -> WarnPip(1)
+        assert_eq!(tot.tick_tx(3_800), TotEvent::WarnPip { remaining_sec: 1 });
+        // At 30.1s -> Expired + 4s cooldown lockout
+        assert_eq!(tot.tick_tx(1_000), TotEvent::Expired);
+        assert!(tot.is_locked_out());
+        assert_eq!(
+            tot.tick_tx(100),
+            TotEvent::CooldownBlocked {
+                cooldown_rem_ms: 4_000
+            }
+        );
+        // Wait out cooldown
+        tot.tick_idle(2_500);
+        assert!(tot.is_locked_out());
+        tot.tick_idle(1_500);
+        assert!(!tot.is_locked_out());
+        assert_eq!(tot.tick_tx(500), TotEvent::Ok);
+    }
 
     #[test]
     fn tx_power_governor_progressive_foldback_and_hysteresis() {

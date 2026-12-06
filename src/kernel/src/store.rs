@@ -184,6 +184,138 @@ impl<const B: usize> SparseTableIndex<B> {
     }
 }
 
+/// Persistence domains tracked by [`WriteCoalescer`] for Two-Tier deferred flash commits.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersistDomain {
+    VfoA = 0,
+    VfoB = 1,
+    Prefs = 2,
+    Channels = 3,
+    Zones = 4,
+    ScannerHits = 5,
+    Telemetry = 6,
+    UserExt = 7,
+}
+
+impl PersistDomain {
+    #[inline]
+    pub const fn bit(self) -> u8 {
+        1u8 << (self as u8)
+    }
+}
+
+/// Deferred flash write coalescer & wear-budget tracker.
+///
+/// Absorbs rapid volatile updates (such as rotary VFO tuning or live preference scrubbing)
+/// in SRAM and only emits a commit mask once a domain has been quiet for `debounce_ms`
+/// — or immediately on [`Self::flush_all_emergency`] (e.g. PVD brownout / power-down).
+/// Quantifies exact flash writes saved and remaining NOR flash sector endurance.
+#[derive(Debug, Clone, Copy)]
+pub struct WriteCoalescer {
+    /// Bitmask of currently dirty [`PersistDomain`]s awaiting commit.
+    pub dirty_mask: u8,
+    /// Last-touched timestamp (ms) per domain.
+    last_dirty_ms: [u32; 8],
+    /// Debounce window (ms) before an idle dirty domain is eligible to commit.
+    pub debounce_ms: u32,
+    /// Total volatile mutations absorbed without an immediate flash write.
+    pub writes_coalesced: u32,
+    /// Total actual flash commit flushes dispatched.
+    pub flushes_committed: u32,
+    /// Cumulative 4 KiB flash sector erases recorded across the device.
+    pub sectors_erased: u32,
+    /// Total erasable 4 KiB sectors in the KernFS partition (e.g. 512 for 2 MiB PY25Q16).
+    pub total_sectors: u16,
+}
+
+impl Default for WriteCoalescer {
+    fn default() -> Self {
+        Self::new(3_000, 512)
+    }
+}
+
+impl WriteCoalescer {
+    pub const fn new(debounce_ms: u32, total_sectors: u16) -> Self {
+        Self {
+            dirty_mask: 0,
+            last_dirty_ms: [0; 8],
+            debounce_ms,
+            writes_coalesced: 0,
+            flushes_committed: 0,
+            sectors_erased: 0,
+            total_sectors,
+        }
+    }
+
+    /// Mark `domain` dirty in SRAM at `now_ms`. Repeated marks while already dirty increment
+    /// `writes_coalesced` and push back the idle debounce timer.
+    #[inline]
+    pub const fn mark_dirty(&mut self, domain: PersistDomain, now_ms: u32) {
+        let bit = domain.bit();
+        if (self.dirty_mask & bit) != 0 {
+            self.writes_coalesced = self.writes_coalesced.saturating_add(1);
+        }
+        self.dirty_mask |= bit;
+        self.last_dirty_ms[domain as usize] = now_ms;
+    }
+
+    /// Return the bitmask of dirty domains whose quiet period has elapsed at `now_ms`,
+    /// clearing them from `dirty_mask` and incrementing `flushes_committed`.
+    pub const fn poll_due(&mut self, now_ms: u32) -> u8 {
+        if self.dirty_mask == 0 {
+            return 0;
+        }
+        let mut due = 0u8;
+        let mut i = 0usize;
+        while i < 8 {
+            let bit = 1u8 << i;
+            if (self.dirty_mask & bit) != 0
+                && now_ms.wrapping_sub(self.last_dirty_ms[i]) >= self.debounce_ms
+            {
+                due |= bit;
+            }
+            i += 1;
+        }
+        if due != 0 {
+            self.dirty_mask &= !due;
+            self.flushes_committed = self.flushes_committed.saturating_add(1);
+        }
+        due
+    }
+
+    /// Immediately drain all dirty domains (for PVD brownout, graceful power-off, or DFU handoff).
+    #[inline]
+    pub const fn flush_all_emergency(&mut self) -> u8 {
+        let mask = self.dirty_mask;
+        if mask != 0 {
+            self.dirty_mask = 0;
+            self.flushes_committed = self.flushes_committed.saturating_add(1);
+        }
+        mask
+    }
+
+    /// Record `count` 4 KiB flash sector erases performed by the storage layer.
+    #[inline]
+    pub const fn record_sector_erases(&mut self, count: u32) {
+        self.sectors_erased = self.sectors_erased.saturating_add(count);
+    }
+
+    /// Estimated remaining NOR flash endurance in permille (`1000` = 100.0% remaining, `0` = worn out),
+    /// assuming standard 100,000 program/erase cycles per 4 KiB sector with KernFS wear-leveling.
+    pub const fn remaining_life_permille(&self) -> u16 {
+        if self.total_sectors == 0 {
+            return 0;
+        }
+        let max_erases = (self.total_sectors as u64) * 100_000;
+        if self.sectors_erased as u64 >= max_erases {
+            return 0;
+        }
+        let rem = max_erases - self.sectors_erased as u64;
+        ((rem * 1000) / max_erases) as u16
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +355,35 @@ mod tests {
         assert!(lo <= 5_000 && 5_000 <= hi);
         assert!(hi - lo < 160);
         assert_eq!(record_offset(5_000, 6), 16 + (5_000 << 6));
+    }
+
+    #[test]
+    fn write_coalescer_debounces_tuning_and_flushes_on_brownout() {
+        let mut wc = WriteCoalescer::new(3_000, 512);
+        // Simulate 50 rapid VFO frequency steps over 2.5s
+        for step in 0..50u32 {
+            wc.mark_dirty(PersistDomain::VfoA, step * 50);
+        }
+        assert_eq!(wc.writes_coalesced, 49);
+        assert_eq!(wc.poll_due(4_000), 0); // last touch was at 2450ms -> due at 5450ms
+        assert_eq!(wc.poll_due(5_450), PersistDomain::VfoA.bit());
+        assert_eq!(wc.dirty_mask, 0);
+        assert_eq!(wc.flushes_committed, 1);
+
+        // Emergency PVD brownout flushes immediately regardless of debounce
+        wc.mark_dirty(PersistDomain::VfoB, 6_000);
+        wc.mark_dirty(PersistDomain::Prefs, 6_010);
+        let emerg = wc.flush_all_emergency();
+        assert_eq!(
+            emerg,
+            PersistDomain::VfoB.bit() | PersistDomain::Prefs.bit()
+        );
+        assert_eq!(wc.dirty_mask, 0);
+        assert_eq!(wc.flushes_committed, 2);
+
+        // Wear-leveling endurance math: 512 sectors * 100k = 51.2M erases
+        assert_eq!(wc.remaining_life_permille(), 1000);
+        wc.record_sector_erases(5_120_000); // 10% worn
+        assert_eq!(wc.remaining_life_permille(), 900);
     }
 }

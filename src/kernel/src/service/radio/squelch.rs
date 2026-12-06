@@ -317,9 +317,157 @@ pub trait RfSquelch {
     fn get_noise(&mut self) -> u8;
 }
 
+/// Zero-float fixed-point S-meter smoothing filter with decaying peak-hold.
+///
+/// Uses IARU VHF/UHF S-meter convention (`S9 = -93 dBm`, 6 dB per S-unit down to `S0 = -147 dBm`,
+/// plus `+dB` over S9 up to `+60 dB`), or HF convention (`S9 = -73 dBm`) via `s9_ref_dbm`.
+/// All arithmetic is pure integer shifts/adds (zero floating-point, Cortex-M0+ friendly).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SMeterFilter {
+    /// Reference dBm for S9 (`-93` for VHF/UHF, `-73` for HF).
+    pub s9_ref_dbm: i16,
+    /// Filtered RSSI in Q4 fixed-point (`dbm * 16`).
+    ema_q4: i16,
+    /// Decaying peak-hold RSSI in Q4 fixed-point (`dbm * 16`).
+    peak_q4: i16,
+    /// Remaining peak hold time before decay begins (ms).
+    peak_hold_ms: u16,
+    /// Whether at least one sample has seeded the filter.
+    seeded: bool,
+}
+
+impl Default for SMeterFilter {
+    fn default() -> Self {
+        Self::new_vhf()
+    }
+}
+
+impl SMeterFilter {
+    /// VHF/UHF S-meter (`S9 = -93 dBm`, IARU Region 1 standard).
+    pub const fn new_vhf() -> Self {
+        Self::with_s9_ref(-93)
+    }
+
+    /// HF S-meter (`S9 = -73 dBm`, IARU standard).
+    pub const fn new_hf() -> Self {
+        Self::with_s9_ref(-73)
+    }
+
+    pub const fn with_s9_ref(s9_ref_dbm: i16) -> Self {
+        Self {
+            s9_ref_dbm,
+            ema_q4: -130 << 4,
+            peak_q4: -130 << 4,
+            peak_hold_ms: 0,
+            seeded: false,
+        }
+    }
+
+    pub const fn reset(&mut self) {
+        self.seeded = false;
+        self.peak_hold_ms = 0;
+    }
+
+    /// Feed a new instantaneous RSSI reading (`rssi_dbm`) with `dt_ms` elapsed since last sample.
+    /// Fast attack (`alpha = 1/2`), smooth release (`alpha = 1/4`), and 600 ms peak hold with
+    /// gentle 1 dB / 100 ms decay.
+    pub fn update(&mut self, rssi_dbm: i16, dt_ms: u16) {
+        let sample_q4 = rssi_dbm.clamp(-150, 0) << 4;
+        if !self.seeded {
+            self.ema_q4 = sample_q4;
+            self.peak_q4 = sample_q4;
+            self.peak_hold_ms = 600;
+            self.seeded = true;
+            return;
+        }
+        let diff = sample_q4 - self.ema_q4;
+        // Fast attack (>> 1), smooth decay (>> 2)
+        self.ema_q4 += if diff > 0 { diff >> 1 } else { diff >> 2 };
+
+        if self.ema_q4 >= self.peak_q4 {
+            self.peak_q4 = self.ema_q4;
+            self.peak_hold_ms = 600;
+        } else if self.peak_hold_ms > dt_ms {
+            self.peak_hold_ms -= dt_ms;
+        } else {
+            self.peak_hold_ms = 0;
+            // Decay ~0.16 dB per 16 ms (~10 dB/sec)
+            let drop_q4 = ((dt_ms as i32 * 16) / 100).max(1) as i16;
+            self.peak_q4 = (self.peak_q4 - drop_q4).max(self.ema_q4);
+        }
+    }
+
+    #[inline]
+    pub const fn smoothed_dbm(&self) -> i16 {
+        self.ema_q4 >> 4
+    }
+
+    #[inline]
+    pub const fn peak_dbm(&self) -> i16 {
+        self.peak_q4 >> 4
+    }
+
+    /// Convert a dBm value to `(s_units: 0..=9, over_s9_db: 0..=60)`.
+    pub const fn dbm_to_s_units(&self, dbm: i16) -> (u8, u8) {
+        if dbm >= self.s9_ref_dbm {
+            let over = dbm - self.s9_ref_dbm;
+            let clamped = if over > 60 { 60 } else { over as u8 };
+            return (9, clamped);
+        }
+        let below = self.s9_ref_dbm - dbm;
+        let steps = below / 6;
+        if steps >= 9 {
+            (0, 0)
+        } else {
+            ((9 - steps) as u8, 0)
+        }
+    }
+
+    /// Current smoothed `(s_units, over_s9_db)` reading.
+    #[inline]
+    pub const fn reading(&self) -> (u8, u8) {
+        self.dbm_to_s_units(self.smoothed_dbm())
+    }
+
+    /// Current peak-hold `(s_units, over_s9_db)` reading.
+    #[inline]
+    pub const fn peak_reading(&self) -> (u8, u8) {
+        self.dbm_to_s_units(self.peak_dbm())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn s_meter_filter_tracks_iaru_units_and_peak_hold() {
+        let mut sm = SMeterFilter::new_vhf(); // S9 = -93 dBm
+        assert_eq!(sm.dbm_to_s_units(-93), (9, 0));
+        assert_eq!(sm.dbm_to_s_units(-73), (9, 20));
+        assert_eq!(sm.dbm_to_s_units(-99), (8, 0));
+        assert_eq!(sm.dbm_to_s_units(-147), (0, 0));
+
+        // Seed with S3 (-129 dBm), then hit S9+20 (-73 dBm)
+        sm.update(-129, 20);
+        assert_eq!(sm.reading(), (3, 0));
+        for _ in 0..8 {
+            sm.update(-73, 20);
+        }
+        assert!(sm.smoothed_dbm() >= -75);
+        assert_eq!(sm.peak_reading().0, 9);
+
+        // Drop signal back to -129 dBm: peak stays held during 600ms window
+        for _ in 0..10 {
+            sm.update(-129, 20); // 200 ms elapsed
+        }
+        assert!(sm.peak_dbm() >= -75);
+        // After hold expires + decay, peak falls smoothly toward smoothed_dbm
+        for _ in 0..100 {
+            sm.update(-129, 50);
+        }
+        assert!(sm.peak_dbm() < -110);
+    }
 
     #[test]
     fn test_signal_metrics_voice_probability() {

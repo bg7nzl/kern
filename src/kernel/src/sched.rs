@@ -165,6 +165,172 @@ impl<const N: usize> TicklessDeadlines<N> {
     }
 }
 
+/// Target MCU power state selected by [`PowerGovernor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerTarget {
+    /// Full-speed PLL clock (e.g. 48 MHz) for UI rendering, USB, audio, or active TX.
+    ActiveHigh,
+    /// Scaled-down core clock (e.g. 16–24 MHz HSI) for light RX monitoring / housekeeping.
+    ActiveLow,
+    /// Core halted via `WFI` with SysTick/peripherals active (sub-ms wake).
+    SleepWfi,
+    /// Deep `STOP` mode with low-power regulator (`LPR=1`), waking on EXTI/LPTIM after `wake_ms`.
+    DeepStop { wake_ms: u32 },
+}
+
+/// Bitmask of active hardware/software wake locks preventing lower power states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WakeLocks(pub u16);
+
+impl WakeLocks {
+    pub const NONE: Self = Self(0);
+    pub const TX_ACTIVE: u16 = 1 << 0;
+    pub const RX_AUDIO: u16 = 1 << 1;
+    pub const UI_ANIM: u16 = 1 << 2;
+    pub const DMA_BUSY: u16 = 1 << 3;
+    pub const USB_CDC: u16 = 1 << 4;
+    pub const KEYPAD_ACTIVE: u16 = 1 << 5;
+    pub const BACKLIGHT_SW_PWM: u16 = 1 << 6;
+    pub const SERIAL_WIRE: u16 = 1 << 7;
+
+    /// Any lock that requires full-speed PLL clock (`ActiveHigh`).
+    pub const HIGH_CLOCK_MASK: u16 =
+        Self::TX_ACTIVE | Self::UI_ANIM | Self::DMA_BUSY | Self::USB_CDC | Self::SERIAL_WIRE;
+
+    /// Any lock that forbids entering `DeepStop` (may still use `SleepWfi` or `ActiveLow`).
+    pub const NO_STOP_MASK: u16 =
+        Self::HIGH_CLOCK_MASK | Self::RX_AUDIO | Self::KEYPAD_ACTIVE | Self::BACKLIGHT_SW_PWM;
+
+    #[inline]
+    pub const fn acquire(&mut self, bits: u16) {
+        self.0 |= bits;
+    }
+
+    #[inline]
+    pub const fn release(&mut self, bits: u16) {
+        self.0 &= !bits;
+    }
+
+    #[inline]
+    pub const fn any(&self, bits: u16) -> bool {
+        (self.0 & bits) != 0
+    }
+}
+
+/// Dynamic MCU clock & sleep governor with anti-thrashing hold-off hysteresis and
+/// live power-state residency accounting.
+///
+/// Sits above hardware-specific `PWR`/`RCC` drivers (`py32_hal::pwr`) and fuses
+/// [`TicklessDeadlines`] + [`WakeLocks`] into a deterministic [`PowerTarget`].
+#[derive(Debug, Clone, Copy)]
+pub struct PowerGovernor {
+    /// Minimum idle duration (ms) before dropping from `ActiveHigh` to `ActiveLow`.
+    pub low_clock_holdoff_ms: u16,
+    /// Minimum idle duration (ms) before permitting `DeepStop`.
+    pub stop_holdoff_ms: u16,
+    /// Minimum next-wakeup horizon (ms) required to make `DeepStop` worthwhile.
+    pub min_stop_window_ms: u16,
+    last_busy_ms: u32,
+    /// Cumulative residency time (ms) in each power tier: `[ActiveHigh, ActiveLow, SleepWfi, DeepStop]`.
+    pub residency_ms: [u32; 4],
+}
+
+impl Default for PowerGovernor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PowerGovernor {
+    pub const fn new() -> Self {
+        Self {
+            low_clock_holdoff_ms: 150,
+            stop_holdoff_ms: 1_500,
+            min_stop_window_ms: 25,
+            last_busy_ms: 0,
+            residency_ms: [0; 4],
+        }
+    }
+
+    /// Record a burst of foreground activity (resets idle hold-off timers).
+    #[inline]
+    pub const fn note_activity(&mut self, now_ms: u32) {
+        self.last_busy_ms = now_ms;
+    }
+
+    /// Select the lowest safe [`PowerTarget`] given current locks and next scheduled wakeup.
+    pub const fn evaluate(
+        &mut self,
+        now_ms: u32,
+        locks: WakeLocks,
+        next_wakeup_ms: u32,
+    ) -> PowerTarget {
+        if locks.any(WakeLocks::HIGH_CLOCK_MASK) {
+            self.last_busy_ms = now_ms;
+            return PowerTarget::ActiveHigh;
+        }
+        let idle_ms = now_ms.wrapping_sub(self.last_busy_ms);
+        if next_wakeup_ms == 0 {
+            return if idle_ms >= self.low_clock_holdoff_ms as u32 {
+                PowerTarget::ActiveLow
+            } else {
+                PowerTarget::ActiveHigh
+            };
+        }
+        if !locks.any(WakeLocks::NO_STOP_MASK)
+            && idle_ms >= self.stop_holdoff_ms as u32
+            && next_wakeup_ms >= self.min_stop_window_ms as u32
+        {
+            return PowerTarget::DeepStop {
+                wake_ms: next_wakeup_ms,
+            };
+        }
+        PowerTarget::SleepWfi
+    }
+
+    /// Account `elapsed_ms` spent in `state` for live battery/efficiency telemetry.
+    #[inline]
+    pub const fn record_residency(&mut self, state: PowerTarget, elapsed_ms: u32) {
+        let idx = match state {
+            PowerTarget::ActiveHigh => 0,
+            PowerTarget::ActiveLow => 1,
+            PowerTarget::SleepWfi => 2,
+            PowerTarget::DeepStop { .. } => 3,
+        };
+        self.residency_ms[idx] = self.residency_ms[idx].saturating_add(elapsed_ms);
+    }
+
+    /// Estimated average MCU current in microamps (`uA`) using PY32F071 typical tier draws
+    /// (`ActiveHigh`: 6500 uA, `ActiveLow`: 2400 uA, `SleepWfi`: 1200 uA, `DeepStop`: 15 uA).
+    pub const fn estimated_mcu_ua(&self) -> u32 {
+        let total = self.residency_ms[0] as u64
+            + self.residency_ms[1] as u64
+            + self.residency_ms[2] as u64
+            + self.residency_ms[3] as u64;
+        if total == 0 {
+            return 0;
+        }
+        let weighted = (self.residency_ms[0] as u64) * 6_500
+            + (self.residency_ms[1] as u64) * 2_400
+            + (self.residency_ms[2] as u64) * 1_200
+            + (self.residency_ms[3] as u64) * 15;
+        (weighted / total) as u32
+    }
+
+    /// Fraction of time spent in low-power sleep (`SleepWfi` + `DeepStop`) in permille (`0..=1000`).
+    pub const fn sleep_residency_permille(&self) -> u16 {
+        let total = self.residency_ms[0] as u64
+            + self.residency_ms[1] as u64
+            + self.residency_ms[2] as u64
+            + self.residency_ms[3] as u64;
+        if total == 0 {
+            return 0;
+        }
+        let sleep = self.residency_ms[2] as u64 + self.residency_ms[3] as u64;
+        ((sleep * 1000) / total) as u16
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +364,43 @@ mod tests {
         d.disarm(1);
         assert_eq!(d.next_wakeup_ms(now.wrapping_add(5), 1000), 45);
         assert!(d.is_due(0, now.wrapping_add(50)));
+    }
+
+    #[test]
+    fn power_governor_enforces_locks_holdoff_and_deep_stop_budget() {
+        let mut gov = PowerGovernor::new();
+        let mut locks = WakeLocks::NONE;
+
+        // Active TX forces ActiveHigh even with long wakeup horizon
+        locks.acquire(WakeLocks::TX_ACTIVE);
+        assert_eq!(gov.evaluate(100, locks, 500), PowerTarget::ActiveHigh);
+        locks.release(WakeLocks::TX_ACTIVE);
+
+        // Immediately after TX, holdoff keeps immediate work at ActiveHigh, idle at SleepWfi
+        assert_eq!(gov.evaluate(150, locks, 0), PowerTarget::ActiveHigh);
+        assert_eq!(gov.evaluate(150, locks, 500), PowerTarget::SleepWfi);
+
+        // Past low_clock_holdoff (150ms), immediate work drops to ActiveLow
+        assert_eq!(gov.evaluate(300, locks, 0), PowerTarget::ActiveLow);
+
+        // Past stop_holdoff (1500ms), RX_AUDIO lock still blocks DeepStop
+        locks.acquire(WakeLocks::RX_AUDIO);
+        assert_eq!(gov.evaluate(2_000, locks, 500), PowerTarget::SleepWfi);
+        locks.release(WakeLocks::RX_AUDIO);
+
+        // Short window (< min_stop_window_ms=25ms) stays in SleepWfi
+        assert_eq!(gov.evaluate(2_000, locks, 10), PowerTarget::SleepWfi);
+
+        // Idle + no locks + sufficient window enters DeepStop
+        assert_eq!(
+            gov.evaluate(2_000, locks, 500),
+            PowerTarget::DeepStop { wake_ms: 500 }
+        );
+
+        // Verify residency & current estimation
+        gov.record_residency(PowerTarget::ActiveHigh, 100);
+        gov.record_residency(PowerTarget::DeepStop { wake_ms: 900 }, 900);
+        assert_eq!(gov.sleep_residency_permille(), 900);
+        assert_eq!(gov.estimated_mcu_ua(), 663); // (100*6500 + 900*15) / 1000
     }
 }

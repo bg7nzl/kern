@@ -146,6 +146,9 @@ jobs:
       - name: Build and verify all KRX packages
         run: python3 tools/test_packages.py
 
+      - name: Publish KRX zero-trust security audit summary
+        run: python3 tools/audit_krx.py --all --markdown >> "$GITHUB_STEP_SUMMARY"
+
   firmware-build:
     name: Firmware Build (${{ matrix.target }})
     runs-on: ubuntu-latest
