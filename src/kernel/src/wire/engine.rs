@@ -200,22 +200,6 @@ impl<S: SerialPort> WireEngine<S> {
         self.port.write(&wire_buf[..frame_len]);
         Ok(frame_len)
     }
-
-    pub fn send_event(
-        &mut self,
-        channel: u8,
-        op: u8,
-        seq: u16,
-        payload: &[u8],
-    ) -> Result<usize, Status> {
-        let mut wire_uninit = core::mem::MaybeUninit::<[u8; MAX_WIRE_BUF_LEN]>::uninit();
-        let wire_buf = unsafe { &mut *wire_uninit.as_mut_ptr() };
-        let frame_len =
-            self.session
-                .frame_record_buf(channel, op, FLAG_NO_SEQ, seq, payload, wire_buf)?;
-        self.port.write(&wire_buf[..frame_len]);
-        Ok(frame_len)
-    }
 }
 
 #[cfg(test)]

@@ -515,22 +515,6 @@ impl CalibrationBlock {
         }
     }
 
-    /// Evaluate S-meter signal level (0..4) based on calibrated RSSI thresholds.
-    pub fn get_s_meter_level(&self, freq_hz: u32, raw_rssi: u16) -> u8 {
-        let th = self.get_rssi_thresholds(freq_hz);
-        if raw_rssi >= th[3] {
-            4
-        } else if raw_rssi >= th[2] {
-            3
-        } else if raw_rssi >= th[1] {
-            2
-        } else if raw_rssi >= th[0] {
-            1
-        } else {
-            0
-        }
-    }
-
     /// Convert raw register 0x67 RSSI count into calibrated dBm using a 4-point RSSI table.
     pub fn rssi_to_dbm_with_table(th: [u16; 4], raw: u16) -> i16 {
         if th[0] == 0 || th[3] == 0 || th[3] <= th[0] {
@@ -605,12 +589,6 @@ impl CalibrationBlock {
                 _ => (50, 70),
             }
         }
-    }
-
-    /// Get calibrated microphone gain in dB for levels 0..4 (or 1..5).
-    pub fn get_mic_gain_db(&self, level: u8) -> u8 {
-        let idx = level.min(4) as usize;
-        self.mic_sensitivity[idx]
     }
 
     #[inline(always)]

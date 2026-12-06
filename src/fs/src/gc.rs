@@ -292,23 +292,6 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         self.commit_inode(inode, &obs)
     }
 
-    /// Background idle maintenance hook: reclaims 1 dirty/obsolete block if pre-erased pool < 4.
-    pub fn tick_idle(&mut self) -> Result<bool, FsError> {
-        if !self.mounted || self.low_power {
-            return Ok(false);
-        }
-        let mut erased_cnt = 0usize;
-        for b in FIRST_DATA_BLOCK..D::TOTAL_BLOCKS {
-            if self.block_table[b] == BLOCK_TBL_ERASED {
-                erased_cnt += 1;
-            }
-        }
-        if erased_cnt < 4 {
-            return self.gc_reclaim_one(self.cur_alloc_block as usize);
-        }
-        Ok(false)
-    }
-
     fn spill_inline_to_page(
         &mut self,
         len: usize,

@@ -4,11 +4,6 @@ use super::badge::{draw_key_badge, draw_key_badge_right};
 use crate::text;
 use crate::{Canvas, Color};
 
-pub const MODAL_BOX_X: u8 = 2;
-pub const MODAL_BOX_Y: u8 = 14;
-pub const MODAL_BOX_W: u8 = 124;
-pub const MODAL_BOX_H: u8 = 35;
-
 /// Draw a cleared, 1px bordered box with 1px rounded outer corners.
 pub fn draw_rounded_box(canvas: &mut Canvas, x: u8, y: u8, w: u8, h: u8) {
     canvas.fill_rect(x, y, w, h, Color::Clear);

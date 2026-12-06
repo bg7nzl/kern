@@ -52,10 +52,9 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
     let mut cur = 0usize;
     if r.kind == 3 {
         let opts_len = (r.m_len as usize) | ((r.o_len as usize) << 8);
-        let t_str = intern_modal_str(
-            &mut cur,
-            unsafe { str_or_default(r.title, r.t_len as usize, "Select") },
-        );
+        let t_str = intern_modal_str(&mut cur, unsafe {
+            str_or_default(r.title, r.t_len as usize, "Select")
+        });
         if let Some(raw) = unsafe { super::ptr_slice(r.msg, opts_len) }
             && raw.iter().all(|&b| b == 0 || (0x20..=0x7E).contains(&b))
         {
@@ -74,10 +73,9 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
         static DEFS = b"Notice\0\0\0\0Confirm\0\0OK\0CANCEL\0";
     );
     unsafe fn pick_str(cur: &mut usize, p: *const u8, len: u8, idx: u8) -> &'static str {
-        intern_modal_str(
-            cur,
-            unsafe { str_or_default(p, len as usize, utils::format::nth_cstr(&DEFS, idx)) },
-        )
+        intern_modal_str(cur, unsafe {
+            str_or_default(p, len as usize, utils::format::nth_cstr(&DEFS, idx))
+        })
     }
     let base = u8::from(r.kind != 0) * 4;
     let title = unsafe { pick_str(&mut cur, r.title, r.t_len, base) };

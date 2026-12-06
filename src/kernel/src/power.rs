@@ -57,12 +57,6 @@ impl PowerControl {
         Self::reboot_with(RebootMode::Firmware)
     }
 
-    /// Reboots into Bootloader DFU Hold mode (`RebootMode::Bootloader`).
-    #[inline(always)]
-    pub fn reboot_to_bootloader() -> ! {
-        Self::reboot_with(RebootMode::Bootloader)
-    }
-
     /// Raw Cortex-M0+ SCB `AIRCR` system reset (`SYSRESETREQ`) without running high-level hooks.
     pub fn reboot_raw() -> ! {
         unsafe {

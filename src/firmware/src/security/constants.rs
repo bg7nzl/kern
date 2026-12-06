@@ -9,7 +9,6 @@ pub const DEFAULT_PASSCODE_SEED: &[u8] = b"0000";
 
 /// Standard PBKDF Key Stretching Rounds for Flash Key Containers
 pub const DEFAULT_PBKDF_ITERATIONS: u32 = 8192;
-pub const LEGACY_PBKDF_ITERATIONS: u32 = 8192;
 
 /// Default Lockout Threshold for Passcode Verification Failure
 pub const DEFAULT_MAX_TRIES: u8 = 5;

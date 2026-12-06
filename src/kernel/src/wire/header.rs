@@ -47,11 +47,6 @@ const _: () = assert!(core::mem::size_of::<WireHeader>() == HEADER_LEN);
 
 impl WireHeader {
     #[inline(always)]
-    pub const fn is_response(&self) -> bool {
-        (self.flags & FLAG_RESP) != 0
-    }
-
-    #[inline(always)]
     pub const fn is_error(&self) -> bool {
         (self.flags & FLAG_ERR) != 0
     }

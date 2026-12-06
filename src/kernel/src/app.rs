@@ -65,36 +65,6 @@ impl<'a> StatusBarConfig<'a> {
         }
     }
 
-    pub const fn iconic_home() -> Self {
-        Self {
-            visible: true,
-            partial: false,
-            context: abi::StatusBarContext::IconicHome,
-            title: None,
-            center_text: None,
-            signal_level: None,
-            left_badge: None,
-            left_icons: &[],
-            center_icons: &[],
-            show_divider: true,
-        }
-    }
-
-    pub const fn iconic_radio() -> Self {
-        Self {
-            visible: true,
-            partial: false,
-            context: abi::StatusBarContext::IconicRadio,
-            title: None,
-            center_text: None,
-            signal_level: None,
-            left_badge: None,
-            left_icons: &[],
-            center_icons: &[],
-            show_divider: true,
-        }
-    }
-
     pub const fn partial() -> Self {
         Self {
             visible: true,
@@ -123,49 +93,6 @@ impl<'a> StatusBarConfig<'a> {
             center_icons: &[],
             show_divider: false,
         }
-    }
-
-    pub const fn with_partial(mut self, partial: bool) -> Self {
-        self.partial = partial;
-        if partial {
-            self.show_divider = false;
-        }
-        self
-    }
-
-    pub const fn with_center(mut self, center: &'a str) -> Self {
-        self.center_text = Some(center);
-        self
-    }
-
-    pub const fn with_signal(mut self, level: u8) -> Self {
-        self.signal_level = Some(level);
-        self
-    }
-
-    pub const fn with_badge(mut self, badge: &'a str) -> Self {
-        self.left_badge = Some(badge);
-        self
-    }
-
-    pub const fn with_left_icons(mut self, icons: &'a [StatusGlyph]) -> Self {
-        self.left_icons = icons;
-        self
-    }
-
-    pub const fn with_center_icons(mut self, icons: &'a [StatusGlyph]) -> Self {
-        self.center_icons = icons;
-        self
-    }
-
-    pub const fn with_divider(mut self, show_divider: bool) -> Self {
-        self.show_divider = show_divider;
-        self
-    }
-
-    pub const fn with_visible(mut self, visible: bool) -> Self {
-        self.visible = visible;
-        self
     }
 }
 

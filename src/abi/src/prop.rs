@@ -227,8 +227,7 @@ pub const fn lookup_bounds(id: u8) -> Option<(u8, u8, u8)> {
 /// Canonical NUL-separated choice option lists and timing lookup tables for OS properties.
 pub mod options {
     pub const BACKLIGHT_TIME: &str = "Off\05s\010s\030s\01m\0Always On\0";
-    pub const BACKLIGHT_COLOR: &str =
-        "Ambient\0White\0Amber\0Cyan\0Emerald\0Night Red\0Violet\0";
+    pub const BACKLIGHT_COLOR: &str = "Ambient\0White\0Amber\0Cyan\0Emerald\0Night Red\0Violet\0";
     pub const SHADING: &str = "Grayscale\0Dither\0Monochrome\0";
     pub const ANIMATION: &str = "Off\0On\0";
 

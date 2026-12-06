@@ -750,40 +750,6 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         self.read_ino_at(fd.ino, off, dst)
     }
 
-    pub fn write_fd(&mut self, fd: &mut Fd, off: usize, src: &[u8]) -> Result<(), FsError> {
-        if (fd.perm & (ATTR_READ_ONLY | ATTR_SYSTEM)) != 0 {
-            return Err(FsError::AccessDenied);
-        }
-        if (fd.perm & ATTR_ENCRYPTED) != 0 {
-            return Err(FsError::EncryptedNoKey);
-        }
-        if self.low_power {
-            return Err(FsError::LowPower);
-        }
-        if !self.mounted || (self.cur_inode.ino != fd.ino && !self.read_inode(fd.ino, None)?) {
-            return Err(FsError::NotFound);
-        }
-        let new_end = off + src.len();
-        let new_size = (self.cur_inode.size as usize).max(new_end);
-        if new_size <= MAX_INLINE_LEN && self.cur_inode.is_inline() {
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    src.as_ptr(),
-                    self.cur_inode.inline_data.as_mut_ptr().add(off),
-                    src.len(),
-                );
-            }
-            self.cur_inode.size = new_size as u32;
-            self.cur_inode.generation = self.global_gen + 1;
-            self.commit_cur_inode(&[])?;
-        } else {
-            self.write_pages_at(off, src)?;
-        }
-        fd.size = self.cur_inode.size;
-        fd.flags = self.cur_inode.flags;
-        Ok(())
-    }
-
     #[inline(always)]
     pub fn read_struct<T: Copy>(&mut self, path: &str, out: &mut T) -> Result<usize, FsError> {
         let slice = unsafe {

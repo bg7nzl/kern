@@ -41,19 +41,6 @@ impl SystemIndicators {
     pub const HW_BLE_CONN: u8 = 1 << 5;
     pub const HW_GNSS_FIX: u8 = 1 << 6;
     pub const HW_AUTH_ELEVATED: u8 = 1 << 7;
-
-    /// Deterministic 64-bit digest to skip SPI1 Page-0 DMA blit when unchanged.
-    #[inline]
-    pub const fn dirty_digest(&self, ctx: StatusBarContext) -> u64 {
-        let lo = (ctx as u32)
-            | ((self.rf_flags as u32) << 8)
-            | ((self.hw_flags as u32) << 16)
-            | ((self.rssi_bars as u32) << 24);
-        let hi = (self.batt_pct as u32)
-            | ((self.aux_flags as u32) << 8)
-            | (self.title_hash.rotate_left(7) ^ self.extra_hash);
-        ((hi as u64) << 32) | (lo as u64)
-    }
 }
 
 /// Fast-attack, `150 ms` smooth-decay hysteresis filter for the 4-bar RSSI micro-meter.

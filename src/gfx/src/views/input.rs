@@ -9,10 +9,6 @@ use crate::{Canvas, Color};
 use heapless::String;
 use kernel::event::{Event, KeyCode, KeyState};
 
-pub const DICT_FILE_ID: [u8; 4] = *b"DICT";
-pub const DICT_HEADER_SIZE: usize = 16;
-pub const DICT_RECORD_SIZE: usize = 32;
-
 pub trait TextSuggestionProvider {
     fn suggest(&self, prefix: &str, out: &mut [String<12>; 3]) -> usize;
 }

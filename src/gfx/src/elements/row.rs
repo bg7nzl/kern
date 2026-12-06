@@ -272,7 +272,11 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
         if ty0 >= 0 && ty0 + 7 <= 64 {
             let x0 = tx0 as u8;
             let y0 = ty0 as u8;
-            let bg = if tc == Color::Clear { Color::Fill } else { Color::Clear };
+            let bg = if tc == Color::Clear {
+                Color::Fill
+            } else {
+                Color::Clear
+            };
             if toggle_on {
                 // Solid rounded pill with right-aligned cutout thumb
                 canvas.fill_rect(x0 + 1, y0, 12, 7, tc);

@@ -39,10 +39,6 @@ App stopped responding\0\
 App was stopped\0";
 
 impl KernelError {
-    pub const fn to_code(self) -> u8 {
-        self as u8
-    }
-
     pub const fn from_code(code: u8) -> Self {
         match code {
             2 => Self::AccessDenied,

@@ -62,15 +62,6 @@ impl AlertQueue {
         }
     }
 
-    pub fn push_raw(&mut self, title: &str, wrapped_msg: &str, overwrite: bool) {
-        if self.has_alert && !overwrite {
-            return;
-        }
-        self.has_alert = true;
-        self.slot.title.set(title);
-        self.slot.message.set(wrapped_msg);
-    }
-
     #[inline(always)]
     pub fn peek(&self) -> Option<&SystemAlert> {
         self.has_alert.then_some(&self.slot)
