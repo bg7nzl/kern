@@ -12,11 +12,11 @@
 #define DFU_FLASH_PREFIX_X   24u
 #define TAG_CONFIRM_DFU      1u
 
-/* P0 Overlay Leaf IDs (4 dedicated DFU leaves) */
-#define DFU_LEAF_SPLASH   1u
-#define DFU_LEAF_MODAL    2u
-#define DFU_LEAF_STAGE    3u
-#define DFU_LEAF_PROBE    4u
+/* P1 v2 0-based SEC_BLOCK_MAP indices (4 dedicated DFU blocks) */
+#define DFU_LEAF_SPLASH   0u
+#define DFU_LEAF_MODAL    1u
+#define DFU_LEAF_STAGE    2u
+#define DFU_LEAF_PROBE    3u
 
 typedef struct {
     void (*softbar)(const KrxApiTable* api, const char* lk, const char* ll, const char* rk, const char* rl);

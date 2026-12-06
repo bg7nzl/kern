@@ -169,6 +169,7 @@ int krx_main(u32 op, const KrxApiTable* api, const void* param) {
         enter_dfu_session(api);
     }
     if (op <= KRX_OP_RENDER) {
+        g_state.ui.softbar = root_draw_softbar;
         g_state.op = op;
         g_state.param = param;
         return (int)krx_leaf_call(api, DFU_LEAF_MODAL, (u32)&g_state);

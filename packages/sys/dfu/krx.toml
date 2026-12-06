@@ -4,7 +4,7 @@ author = "KERN-SYS"
 type = "module"
 runtime = "paged"
 icon = "UPLOAD"
-caps = ["STORAGE_READ", "DISPLAY_DIRECT", "POWER_MANAGE", "KEYPAD", "SERVICE_REGISTRY"]
+caps = ["STORAGE_READ", "DISPLAY_DIRECT", "POWER_MANAGE", "PREFERENCES", "KEYPAD", "TASK_CONTROL", "SERVICE_REGISTRY"]
 src = "src"
 root = "dfu.c"
 # Resident root must end before stage_buf.
