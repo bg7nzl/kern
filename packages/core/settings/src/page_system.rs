@@ -67,7 +67,7 @@ fn handle_sec_pin_modal(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
         if n < 4 {
             toast(api, b"Min 4 chars");
         } else {
-            let _ = copy_bytes(&mut st.pin_buf, 0, subslice(buf, 0, n));
+            let _ = copy_bytes(&mut st.fmt_buf, 0, subslice(buf, 0, n));
             st.pin_len = n as u8;
             prompt_pin(api, MODAL_SEC_CONFIRM_PIN, b"Confirm PIN", 16, TEXT_FLAG_PASSCODE | digits_flag(st.sec_status));
         }
@@ -81,7 +81,7 @@ fn handle_sec_pin_modal(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
             if b < b'0' || b > b'9' {
                 all_digits = false;
             }
-            if eq && b != byte_at(&st.pin_buf, i) {
+            if eq && b != byte_at(&st.fmt_buf, i) {
                 eq = false;
             }
             i += 1;
@@ -99,7 +99,7 @@ fn handle_sec_pin_modal(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
         } else {
             toast(api, b"Mismatch!");
         }
-        fill_bytes(&mut st.pin_buf, 0);
+        fill_bytes(&mut st.fmt_buf, 0);
         st.pin_len = 0;
     }
     fill_bytes(buf, 0);
@@ -112,7 +112,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SharedState) };
     match cmd as u8 {
         CMD_SYS_REQ_RESET => {
-            show_confirm_res(api, st, MODAL_RESET_SETTINGS, b"Reset Settings?", b"Restore defaults?", b"Hold", b"Cancel", 1200);
+            api.show_confirm(MODAL_RESET_SETTINGS, b"Reset Settings?", b"Restore defaults?", b"Hold", b"Cancel", 1200);
             0
         }
         CMD_SYS_DO_RESET => {
@@ -121,7 +121,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             chain_page(PAGE_BOOT, CMD_ASSETS_BOOT, 0)
         }
         CMD_SYS_REQ_REBOOT => {
-            show_confirm_res(api, st, MODAL_REBOOT_RADIO, b"Restart Radio?", b"Save and restart?", b"Hold", b"Cancel", 800);
+            api.show_confirm(MODAL_REBOOT_RADIO, b"Restart Radio?", b"Save and restart?", b"Hold", b"Cancel", 800);
             0
         }
         CMD_SYS_SEC_OPEN => {

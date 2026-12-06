@@ -31,7 +31,6 @@ const CAT_ICONS: [u8; 12] = [
 
 static mut STATE: core::mem::MaybeUninit<SharedState> = core::mem::MaybeUninit::uninit();
 
-#[inline(never)]
 fn cur_count(st: &SharedState) -> u8 {
     match st.view {
         VIEW_HOME => st.visible_cats(),
@@ -43,13 +42,12 @@ fn cur_count(st: &SharedState) -> u8 {
     }
 }
 
-#[inline(never)]
 fn key_dir(k: u8, nav: u8, editing: bool) -> i8 {
-    let flip = nav != 0;
+    let flip = editing ^ (nav != 0);
     if k == key::UP {
-        if editing ^ flip { 1 } else { -1 }
+        if flip { 1 } else { -1 }
     } else if k == key::DOWN {
-        if editing ^ flip { -1 } else { 1 }
+        if flip { -1 } else { 1 }
     } else if k == key::KEY2 {
         if editing { 1 } else { -1 }
     } else if k == key::KEY8 {
@@ -76,15 +74,7 @@ fn step_dir(api: &KrxApiTable, st: &mut SharedState, dir: i8) {
         return;
     }
     let anim = api.prop_get(prop::UI_ANIMATIONS) != 0;
-    const SEL_OFF: [u8; 5] = [
-        core::mem::offset_of!(SharedState, sel) as u8,
-        core::mem::offset_of!(SharedState, sel) as u8,
-        core::mem::offset_of!(SharedState, sel) as u8,
-        core::mem::offset_of!(SharedState, sel) as u8,
-        core::mem::offset_of!(SharedState, bp_sel) as u8,
-    ];
-    let off = unsafe { *SEL_OFF.get_unchecked((st.view as usize).min(4)) } as usize;
-    let s = unsafe { &mut *(st as *mut SharedState as *mut u8).add(off) };
+    let s = if st.view == VIEW_BANDPLANS { &mut st.bp_sel } else { &mut st.sel };
     let next = if dir < 0 {
         if *s == 0 { total - 1 } else { *s - 1 }
     } else if *s + 1 >= total {
@@ -108,7 +98,7 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
                 redraw = true;
             }
             if st.slide_x != 0 {
-                st.slide_x = if st.slide_x > 0 { st.slide_x >> 1 } else { -((-st.slide_x) >> 1) };
+                st.slide_x /= 2;
                 redraw = true;
             }
             if st.held_key != 0 {
@@ -206,6 +196,24 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
             let mut flags = u8::from(is_sel);
             let val: &[u8] = if cid == CAT_LANGUAGE {
                 cstr_slice(&st.str_fields[3])
+            } else if cid == CAT_BATTERY {
+                let p = api.prop_get(prop::BATT_PCT);
+                if p >= 100 {
+                    b"100%"
+                } else {
+                    let (q, r) = kern_sdk::div_rem_10(p);
+                    let dst = st.fmt_buf.as_mut_ptr();
+                    let mut n = 0usize;
+                    unsafe {
+                        if q > 0 {
+                            *dst = b'0' + q;
+                            n = 1;
+                        }
+                        *dst.add(n) = b'0' + r;
+                        *dst.add(n + 1) = b'%';
+                        core::slice::from_raw_parts(dst, n + 2)
+                    }
+                }
             } else {
                 flags |= FLAG_CHEVRON;
                 b""

@@ -179,9 +179,6 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 fmt_num(val, meta, &mut st.fmt_buf)
             } else if kind == KIND_CHOICE {
                 nth_packed_slice(choice_cache, ch_ord)
-            } else if p_or_a == ACT_AUDIO_VOICE_PROMPT {
-                flags |= FLAG_TOGGLE | if st.voice_prompt != 0 { FLAG_TOGGLE_ON } else { 0 };
-                b""
             } else if p_or_a == ACT_ASSET_SPLASH {
                 cstr_slice(&st.str_fields[0])
             } else {

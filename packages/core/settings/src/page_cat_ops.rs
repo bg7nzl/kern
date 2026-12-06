@@ -9,7 +9,7 @@ mod shared;
 
 use kern_sdk::{
     KrxApiTable, MODAL_RESULT_CONFIRMED, MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE,
-    hook_id, krx_entry, nth_packed_slice,
+    Op, hook_id, krx_entry, nth_packed_slice, prop, sub,
 };
 use shared::*;
 
@@ -77,7 +77,6 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SEC_PASSCODE => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_OPEN, 0),
         ACT_SEC_EXPOSE..=ACT_SEC_DIGITS => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TOGGLE, act - ACT_SEC_PASSCODE),
         ACT_SEC_MAX_TRIES => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TRIES_OPEN, 0),
-        ACT_AUDIO_VOICE_PROMPT => chain_page(PAGE_DEVICE, CMD_DEV_VOICE_PROMPT_TOGGLE, 0),
         _ => 0,
     }
 }
@@ -241,6 +240,10 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             let next = clamp_i16(cur + dir * step, st.sel_lo as i16, st.sel_hi as i16) as u8;
             if next != cur as u8 {
                 let _ = api.pref_set(st.sel_prop, next);
+                if (st.sel_prop == prop::VOLUME || st.sel_prop == prop::BEEP_GAIN) && next > 0 {
+                    let hz = 760usize + (next as usize) * 55;
+                    let _ = api.call_op(Op::Aud, (sub::aud::TONE as usize) | (hz << 8), 24, 0);
+                }
                 1
             } else {
                 0

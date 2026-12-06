@@ -140,16 +140,6 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             dev_apply(api, st, false, st.arg0);
             0
         }
-        CMD_DEV_VOICE_PROMPT_TOGGLE => {
-            let next = u8::from(st.voice_prompt == 0);
-            st.voice_prompt = next;
-            let cfg = unsafe { &mut *(st.sheet_buf.as_mut_ptr() as *mut [u8; 80]) };
-            if api.read_file(b"/pref/audio.cfg", cfg) >= 80 {
-                set_byte(cfg, 5, next);
-                save_cfg_crc(api, b"/pref/audio.cfg", cfg, 80);
-            }
-            0
-        }
         _ => 0,
     }
 }

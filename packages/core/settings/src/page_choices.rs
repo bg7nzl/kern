@@ -147,6 +147,9 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             if api.pref_set(st.choice_prop, st.arg0) {
                 st.dirty = 1;
             }
+            if st.choice_prop == prop::KEY_BEEP && st.arg0 > 0 {
+                api.play_beep(st.arg0);
+            }
             hydrate(api, st);
         }
         _ => {}

@@ -98,7 +98,6 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         load_short_asset(cstr_slice(subslice(cfg, 13, 44)), byte_at(cfg, 7) != 0, &mut st.str_fields[0]);
     }
     if api.read_file(b"/pref/audio.cfg", cfg) >= 80 {
-        st.voice_prompt = u8::from(byte_at(cfg, 5) != 0);
         load_short_asset(cstr_slice(subslice(cfg, 12, 44)), byte_at(cfg, 4) != 0, &mut st.str_fields[1]);
         load_short_asset(cstr_slice(subslice(cfg, 44, 76)), byte_at(cfg, 7) != 0, &mut st.str_fields[2]);
     }

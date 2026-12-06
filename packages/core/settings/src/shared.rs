@@ -298,9 +298,7 @@ pub struct SharedState {
     pub sel_step: u8,
     pub choice_prop: u8,
     pub choice_meta: u8,
-    pub choice_ord: u8,
     pub sheet_tlen: u8,
-    pub sheet_olen: u8,
     pub dirty: u8,
     pub held_key: u8,
     pub repeat_steps: u8,
@@ -309,13 +307,11 @@ pub struct SharedState {
     pub dev_model_idx: u8,
     pub asset_domain: u8,
     pub asset_count: u8,
-    pub voice_prompt: u8,
     pub sc_scope: u8,
     pub sc_slot: u8,
     pub sc_target_count: u8,
     pub bp_count: u8,
     pub bp_sel: u8,
-    pub result: u8,
     pub modal_tag: u8,
     pub modal_res: u8,
     pub arg0: u8,
@@ -326,12 +322,9 @@ pub struct SharedState {
     pub cat_hook_map: [u8; MAX_CAT_HOOKS],
     /// `[0]=Splash, [1]=Roger, [2]=Jingle, [3]=Lang, [4]=Model, [5]=Owner, [6]=Tag, [7]=RadioID`
     pub str_fields: [[u8; 12]; 8],
-    pub sheet_title: [u8; 20],
-    pub sheet_buf: [u8; 140],
-    pub confirm_ok: [u8; 8],
-    pub confirm_cancel: [u8; 8],
+    pub sheet_title: [u8; 16],
+    pub sheet_buf: [u8; 120],
     pub fmt_buf: [u8; 20],
-    pub pin_buf: [u8; 16],
     pub cache: ViewCache,
     pub hooks: [kern_sdk::KrxHookEntry; MAX_CAT_HOOKS],
 }
@@ -363,9 +356,7 @@ impl SharedState {
             sel_step: 1,
             choice_prop: 0,
             choice_meta: 0,
-            choice_ord: 0,
             sheet_tlen: 0,
-            sheet_olen: 0,
             dirty: 0,
             held_key: 0,
             repeat_steps: 0,
@@ -374,13 +365,11 @@ impl SharedState {
             dev_model_idx: 0,
             asset_domain: 0,
             asset_count: 0,
-            voice_prompt: 1,
             sc_scope: 0,
             sc_slot: 0,
             sc_target_count: 0,
             bp_count: 0,
             bp_sel: 0,
-            result: 0,
             modal_tag: 0,
             modal_res: 0,
             arg0: 0,
@@ -390,12 +379,9 @@ impl SharedState {
             hooks_scanned: 0,
             cat_hook_map: [0; MAX_CAT_HOOKS],
             str_fields: [[0; 12]; 8],
-            sheet_title: [0; 20],
-            sheet_buf: [0; 140],
-            confirm_ok: [0; 8],
-            confirm_cancel: [0; 8],
+            sheet_title: [0; 16],
+            sheet_buf: [0; 120],
             fmt_buf: [0; 20],
-            pin_buf: [0; 16],
             cache: ViewCache { raw: [0; 172] },
             hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
         }
@@ -828,31 +814,6 @@ pub fn enter_view(api: &KrxApiTable, st: &mut SharedState, view: u8, title: &[u8
     st.held_key = 0;
     st.slide_x = if api.prop_get(prop::UI_ANIMATIONS) != 0 { slide } else { 0 };
     set_status_title(api, st, title);
-}
-
-#[inline(never)]
-pub fn show_confirm_res(
-    api: &KrxApiTable,
-    st: &mut SharedState,
-    tag: u8,
-    title: &[u8],
-    msg: &[u8],
-    ok: &[u8],
-    cancel: &[u8],
-    hold_ms: u16,
-) {
-    fill_bytes(&mut st.confirm_ok, 0);
-    fill_bytes(&mut st.confirm_cancel, 0);
-    let ol = copy_bytes(&mut st.confirm_ok, 0, ok);
-    let cl = copy_bytes(&mut st.confirm_cancel, 0, cancel);
-    api.show_confirm(
-        tag,
-        title,
-        msg,
-        subslice(&st.confirm_ok, 0, ol),
-        subslice(&st.confirm_cancel, 0, cl),
-        hold_ms,
-    );
 }
 
 #[inline(never)]
