@@ -97,13 +97,6 @@ pub fn draw_bitmap(
     crate::media::draw_bitmap_clipped(canvas, x, y, width, height, data, 0, 128, color);
 }
 
-/// Decompress a 128x64 PackBits RLE page-packed bitmap into `canvas`.
-pub fn draw_rle_splash(canvas: &mut Canvas, rle: &[u8]) {
-    canvas.clear();
-    utils::codec::packbits_decompress_clamped(rle, canvas.buffer_flat_mut());
-    canvas.sync_planes();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,7 +1,6 @@
 #![no_std]
 
 pub mod assets;
-pub mod bmp;
 pub mod canvas;
 pub mod draw;
 pub mod elements;

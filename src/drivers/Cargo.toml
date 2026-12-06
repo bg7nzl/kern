@@ -8,7 +8,6 @@ abi = { path = "../abi" }
 kern-platform-traits = { path = "../hal-traits" }
 kernel = { path = "../kernel" }
 utils = { path = "../util" }
-crypto = { path = "../crypto" }
 cortex-m = { workspace = true }
 heapless = { workspace = true }
 kernfs = { path = "../fs" }

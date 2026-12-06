@@ -72,15 +72,6 @@ pub enum SquelchType {
 
 // ── BK4829 Driver ───────────────────────────────────────────────────────────
 
-/// Table-driven register bitfield patch `(reg, clear_mask, set_mask)`.
-#[derive(Debug, Clone, Copy)]
-#[repr(C)]
-pub struct RegPatch {
-    pub reg: u8,
-    pub clear: u16,
-    pub set: u16,
-}
-
 const fn build_volatile_mask() -> [u32; 4] {
     let mut m = [0u32; 4];
     const VOL: &[u8] = &[
@@ -180,12 +171,6 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     pub(crate) fn apply_reg_vals_packed(&mut self, regs: &[[u8; 3]]) {
         for &[reg, lo, hi] in regs {
             self.write_reg(reg, u16::from_le_bytes([lo, hi]));
-        }
-    }
-
-    pub fn apply_reg_patches(&mut self, patches: &[RegPatch]) {
-        for p in patches {
-            self.update_reg_bits(p.reg, p.clear, p.set);
         }
     }
 

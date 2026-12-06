@@ -629,12 +629,6 @@ impl Canvas {
         }
     }
 
-    /// Fast-path compatibility helper.
-    #[inline(always)]
-    pub fn get_subframe_byte_k(&self, page: usize, col: usize, phase: usize) -> u8 {
-        self.get_subframe_byte(page, col, phase as u8)
-    }
-
     /// Calculate 1-bit composite byte for a given display page and column using
     /// 2x2 Bayer spatial dithering.
     ///

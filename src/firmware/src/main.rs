@@ -83,11 +83,6 @@ pub fn radio_state() -> &'static mut RadioState {
     unsafe { (*core::ptr::addr_of_mut!(RADIO_STATE)).assume_init_mut() }
 }
 
-#[inline(always)]
-pub fn radio_state_ref() -> &'static RadioState {
-    radio_state()
-}
-
 pub fn system_canvas() -> &'static mut gfx::Canvas {
     unsafe { &mut *core::ptr::addr_of_mut!(CANVAS) }
 }

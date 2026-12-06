@@ -143,10 +143,6 @@ impl SystemConfig {
         self.tag = [tag4[0], tag4[1], tag4[2], tag4[3], b' ', b' ', b' ', b' '];
     }
 
-    pub fn owner_str(&self) -> &str {
-        field_str(&self.owner, "N0CALL", false)
-    }
-
     pub fn tag_str(&self) -> &str {
         let s = field_str(&self.tag, "", false);
         if s.is_empty() || s == "00000000" {
@@ -154,10 +150,6 @@ impl SystemConfig {
         } else {
             s
         }
-    }
-
-    pub fn asset_tag_str(&self) -> &str {
-        self.tag_str()
     }
 }
 

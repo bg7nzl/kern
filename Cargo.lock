@@ -37,7 +37,6 @@ name = "bsp-uv-k10pro"
 version = "0.1.0"
 dependencies = [
  "kern-platform-traits",
- "kernel",
  "py32-hal",
  "py32f071-pac",
 ]
@@ -51,9 +50,6 @@ checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 [[package]]
 name = "calib"
 version = "0.1.0"
-dependencies = [
- "utils",
-]
 
 [[package]]
 name = "cortex-m"
@@ -118,7 +114,6 @@ dependencies = [
  "abi",
  "calib",
  "cortex-m",
- "crypto",
  "embedded-hal 1.0.0",
  "heapless",
  "kern-platform-traits",
