@@ -68,6 +68,23 @@ def check_kernel_hardware_agnosticism():
 # (RadioFoundry `check_generic.py` pattern: report as [DEBT], fail on any new file).
 KNOWN_DRIVER_MCU_DEBT = set()
 
+# Shrinking allowlist of firmware files with legacy direct RF chip/TX calls (Blueprint Rev 2 §C).
+# Any NEW file in src/firmware/src/ calling chip_mut() or direct TX-capable chip methods fails CI.
+KNOWN_RF_BYPASS_DEBT = {
+    "src/firmware/src/boot.rs",
+    "src/firmware/src/boot/orchestration.rs",
+    "src/firmware/src/boot/security.rs",
+    "src/firmware/src/hardware.rs",
+    "src/firmware/src/main.rs",
+    "src/firmware/src/runtime/syscall/io.rs",
+    "src/firmware/src/runtime/syscall/radio.rs",
+    "src/firmware/src/runtime/syscall/service.rs",
+    "src/firmware/src/services.rs",
+    "src/firmware/src/services/wire.rs",
+    "src/firmware/src/system.rs",
+    "src/firmware/src/system/power.rs",
+}
+
 
 def check_apps_and_drivers_isolation():
     errors = []
@@ -118,6 +135,47 @@ def check_no_unguarded_flash_unlock_keys():
     return errors
 
 
+def check_p0_retired_in_manifests():
+    """Ensure no package manifest declares retired P0 structured overlays."""
+    errors = []
+    pkg_root = os.path.join(ROOT, "packages")
+    if not os.path.isdir(pkg_root):
+        return errors
+    p0_re = re.compile(r'^\s*(?:runtime|profile)\s*=\s*["\']p0["\']', re.IGNORECASE)
+    for d, _, files in os.walk(pkg_root):
+        for f in sorted(files):
+            if f != "krx.toml":
+                continue
+            full = os.path.join(d, f)
+            rel = os.path.relpath(full, ROOT)
+            with open(full, encoding="utf-8", errors="ignore") as fp:
+                for lineno, line in enumerate(fp, 1):
+                    if p0_re.match(line):
+                        errors.append(f"{rel}:{lineno}: retired P0 runtime mode is banned; use runtime = \"paged\"")
+    return errors
+
+
+def check_single_tx_gate_invariants():
+    """Enforce R-SINGLE-TX-GATE: prevent new direct RF chip/TX bypasses in src/firmware."""
+    errors = []
+    debt = []
+    rf_bypass_re = re.compile(
+        r"\b(chip_mut|set_tx_frequency|fsk_enable_tx|tx_prepare|set_rf_power_bias|set_tone_hz)\s*\("
+    )
+    for rel, src in iter_rs_files("src/firmware/src"):
+        clean = strip_cfg_test(src)
+        for lineno, line in enumerate(clean.splitlines(), 1):
+            stripped = line.split("//", 1)[0]
+            if rf_bypass_re.search(stripped):
+                if rel in KNOWN_RF_BYPASS_DEBT:
+                    debt.append(rel)
+                else:
+                    errors.append(
+                        f"{rel}:{lineno}: R-SINGLE-TX-GATE violation (direct RF/TX chip bypass): {stripped.strip()}"
+                    )
+    return errors, sorted(set(debt))
+
+
 def check_elf_sections(elf_path, strict_80k=False):
     warnings = []
     errors = []
@@ -165,11 +223,16 @@ def main():
     iso_errors, debt_files = check_apps_and_drivers_isolation()
     all_errors.extend(iso_errors)
     all_errors.extend(check_no_unguarded_flash_unlock_keys())
+    all_errors.extend(check_p0_retired_in_manifests())
+    tx_errors, rf_debt_files = check_single_tx_gate_invariants()
+    all_errors.extend(tx_errors)
     warnings, elf_errors = check_elf_sections(args.elf, strict_80k=args.strict_80k)
     all_errors.extend(elf_errors)
 
     if debt_files:
         print(f"[DEBT] {len(debt_files)} legacy driver file(s) still reference py32_hal/bsp: {', '.join(debt_files)}")
+    if rf_debt_files:
+        print(f"[DEBT] {len(rf_debt_files)} legacy firmware file(s) still have direct RF/chip_mut calls (ratchet to 0)")
     for w in warnings:
         print(f"[WARN] {w}")
     if all_errors:
@@ -177,7 +240,7 @@ def main():
             print(f"[FAIL] {e}")
         sys.exit(1)
 
-    print("[PASS] Kern hardware-agnosticism, chip-isolation, and flash-safety invariants verified.")
+    print("[PASS] Kern hardware-agnosticism, chip-isolation, P0-retirement, TX-gate, and flash-safety invariants verified.")
 
 
 if __name__ == "__main__":

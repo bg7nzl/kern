@@ -1,6 +1,6 @@
 name = "Hello C"
 output = "hello_c.krx"
-profile = "n1"
+runtime = "resident"
 caps = ["DISPLAY_DIRECT", "KEYPAD"]
 root = "hello_c.c"
 

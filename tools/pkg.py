@@ -33,14 +33,8 @@ CFLAGS = CPU + [
     "-Wl,--gc-sections", "-Wl,--emit-relocs", "-Wl,--no-dynamic-linker", "-Wl,--build-id=none", "-Wl,-e,0",
     "-T", os.path.join(SDK, "krx.ld"), "-I", os.path.join(SDK, "c"),
 ]
-LEAF_MAX = 1024
+DEFAULT_PAGE_SIZE = 1024
 
-PROFILES = {
-    "n0": (pack_krx.CLASS_NATIVE, pack_krx.PROFILE_N0_FIXED),
-    "n1": (pack_krx.CLASS_NATIVE, pack_krx.PROFILE_N1_PIC),
-    "p0": (pack_krx.CLASS_PAGED, pack_krx.PROFILE_P0_PAGED),
-    "p1": (pack_krx.CLASS_PAGED, pack_krx.PROFILE_P1_PAGED),
-}
 TYPES = {
     "app": pack_krx.EXEC_APP,
     "service": pack_krx.EXEC_SERVICE,
@@ -222,7 +216,11 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
         if size > blob["max"]:
             fail(f"{blob['src']}: {size} B exceeds {blob['max']} B")
 
-    app_class, profile = PROFILES[m.get("profile", "n1")]
+    runtime_mode = m.get("runtime", m.get("profile", "resident"))
+    try:
+        app_class, profile = pack_krx.resolve_runtime_mode(runtime_mode)
+    except ValueError as exc:
+        fail(f"{rel_name}: {exc}")
     builder = pack_krx.KrxPackageBuilder(m["name"], app_class, profile)
     version = tuple(int(p) for p in m.get("version", "1.0.0").split("."))
     icon = pack_krx.resolve_mask("KRX_ICON", m["icon"]) if "icon" in m else 1
@@ -236,7 +234,7 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
     if m.get("sign", False) or rel_name.startswith("sys/"):
         builder.sign = True
 
-    page_size = m.get("page_size", m.get("leaf_max", LEAF_MAX))
+    page_size = m.get("page_size", m.get("leaf_max", DEFAULT_PAGE_SIZE))
     if profile == pack_krx.PROFILE_P1_PAGED:
         builder.page_size = page_size
         if "cache_blocks" in m:

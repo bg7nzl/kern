@@ -392,42 +392,42 @@ External packages live under [`packages/`](packages/README.md) and are built fro
 
 ### Core Applications (`packages/core/`)
 
-| Package | Output | Profile | Description |
+| Package | Output | Runtime | Description |
 |---|---|---|---|
-| [`core/vfo`](packages/core/vfo/krx.toml) | `vfo.krx` | `N1` PIC (Rust) | Dual-VFO radio transceiver HUD, Dual Watch, Cross-Band, S-meter, rotary tuning |
-| [`core/settings`](packages/core/settings/krx.toml) | `settings.krx` | `P0` Paged (Rust, 17 leaves) | Full System Settings: Device identity (`Model`, `Owner`, `Tag`, `Radio ID`, `Language`, `Bandplans`, `Boot Splash`), Audio (`Roger Beep`, `Boot Jingle`), Buttons (`Shortcuts`), System Modules launcher, and 16×16 App Manager |
+| [`core/vfo`](packages/core/vfo/krx.toml) | `vfo.krx` | `resident` (Rust) | Dual-VFO radio transceiver HUD, Dual Watch, Cross-Band, S-meter, rotary tuning |
+| [`core/settings`](packages/core/settings/krx.toml) | `settings.krx` | `paged` (Rust) | Full System Settings: Device identity (`Model`, `Owner`, `Tag`, `Radio ID`, `Language`, `Bandplans`, `Boot Splash`), Audio (`Roger Beep`, `Boot Jingle`), Buttons (`Shortcuts`), System Modules launcher, and 16×16 App Manager |
 
 ### System &amp; Maintenance Modules (`packages/sys/`)
 
-| Package | Output | Profile | Description |
+| Package | Output | Runtime | Description |
 |---|---|---|---|
-| [`sys/calib`](packages/sys/calib/krx.toml) | `calib.mod` | `N1` PIC (Rust) | Factory RF and battery calibration inspector (`/sys/calib.dat`) |
-| [`sys/dfu`](packages/sys/dfu/README.md) | `dfu.mod` | `P0` Paged | Visual USB-C / UART DFU updater with hardware quiescing and SRAM flash hook |
-| [`sys/recovery`](packages/sys/recovery/README.md) | `recovery.mod` | `P0` Paged | On-device recovery shell and SRAM flasher |
-| [`sys/multiboot`](packages/sys/multiboot/README.md) | `multiboot.mod` | `P0` Paged | Multi-slot firmware bootloader manager |
-| [`sys/panic`](packages/sys/panic/krx.toml) | `panic.mod` | `P0` Paged | Crash inspector, stack/register dump, Thumb-1 disassembler, and QR report generator |
-| [`sys/sysinfo`](packages/sys/sysinfo/README.md) | `sysinfo.krx` | `P0` Paged | Hardware identity, OTP certificate, power/thermal/storage telemetry, and regulatory info |
+| [`sys/calib`](packages/sys/calib/krx.toml) | `calib.mod` | `paged` (Rust) | Factory RF and battery calibration inspector (`/sys/calib.dat`) |
+| [`sys/dfu`](packages/sys/dfu/README.md) | `dfu.mod` | `paged` | Visual USB-C / UART DFU updater with hardware quiescing and SRAM flash hook |
+| [`sys/recovery`](packages/sys/recovery/README.md) | `recovery.mod` | `paged` | On-device recovery shell and SRAM flasher |
+| [`sys/multiboot`](packages/sys/multiboot/README.md) | `multiboot.mod` | `paged` | Multi-slot firmware bootloader manager |
+| [`sys/panic`](packages/sys/panic/krx.toml) | `panic.mod` | `paged` | Crash inspector, stack/register dump, Thumb-1 disassembler, and QR report generator |
+| [`sys/sysinfo`](packages/sys/sysinfo/README.md) | `sysinfo.krx` | `paged` | Hardware identity, OTP certificate, power/thermal/storage telemetry, and regulatory info |
 
 ### Optional Apps &amp; Templates (`packages/apps/`, `packages/examples/`)
 
-| Package | Output | Profile | Description |
+| Package | Output | Runtime | Description |
 |---|---|---|---|
-| `apps/beacon` | `beacon.krx` | `N1` PIC | Radio and display beacon utility |
-| `apps/bench` | `bench.krx` | `N1` PIC | C-ABI and capability validation benchmark suite |
-| `examples/hello_rust` | `hello_rust.krx` | `N1` PIC (Rust) | Minimal `#![no_std]` Rust `kern-sdk` starter app |
-| `examples/hello_c` | `hello_c.krx` | `N1` PIC (C) | Minimal C `sdk/c/krx.h` starter app |
+| `apps/beacon` | `beacon.krx` | `resident` | Radio and display beacon utility |
+| `apps/bench` | `bench.krx` | `paged` | C-ABI and capability validation benchmark suite |
+| `examples/hello_rust` | `hello_rust.krx` | `resident` (Rust) | Minimal `#![no_std]` Rust `kern-sdk` starter app |
+| `examples/hello_c` | `hello_c.krx` | `resident` (C) | Minimal C `sdk/c/krx.h` starter app |
 
-### KRX Binary Format &amp; Execution Profiles
+### KRX Binary Format &amp; Runtime Modes
 
 Every `.krx` / `.mod` binary starts with the 4-byte format identifier `C0 DE 01 FE`, a fixed 24-byte preamble, and 4-byte-aligned TLV sections:
 
 - `0x0001` (`SECTION_IDENTITY`) — Display name, semantic version, author callsign, and default icon ID.
 - `0x0004` (`SECTION_ASSETS`) — Embedded 1-bit pixel bitmaps (16×16 launcher icon, 8×8 list icon, 5×5 tray badge) read directly by both the radio Launcher and Kern Dock.
 - `0x0009` (`SECTION_LIFECYCLE`) — Executable kind (`App`, `Service`, `Daemon`, `Driver`, `Module`), lifecycle flags (`startup`, `persistent`, `restart_on_fail`, `singleton`), and required hardware capability mask (`Cap`).
-- **Execution profiles**:
-  - **`N0` / `N1` (Native PIC)** — Position-independent Thumb-1 code loaded directly into the 8 KB SRAM execution arena.
-  - **`P0` (Structured Paged)** — Root stub plus up to 1 KB on-demand leaves swapped from SPI Flash (used by `settings.krx`, `dfu.mod`, `sysinfo.krx`).
-  - **`P1` (Demand-Paged)** — Transparent page-faulting window cache (~1.1 KB Flash overhead) for larger binaries.
+- **Runtime modes** (owner-trusted native code on MPU-less Cortex-M0+):
+  - **`resident`** (`0x12`, PIC) — Position-independent code loaded directly into the SRAM execution arena.
+  - **`paged`** (`0x13`, demand-paged) — Transparent page-faulting window cache streaming blocks from SPI Flash for larger apps and system modules (replaces legacy `P0`, which is retired and rejected).
+  - **`fixed`** (`0x10`, optional) — Fixed-VMA resident image for specialized low-level modules.
 
 ---
 
@@ -504,7 +504,7 @@ The unified cross-platform CLI (`./kern` on Linux/macOS, `kern.cmd` on Windows) 
 
 - **hardware**: `radio` (BK4829), `fm_radio` (BK1080), `uart`, `usb`, `usb_cdc`, `wire` (RigWire), `usb_msc`, `usb_msc_fat`
 - **storage_security**: `filesystem` (KernFS), `secure_fs` (Ascon-128), `passcode` (boot PIN KDF), `app_hibernation`
-- **runtime**: `krx_native` (N0/N1/P0), `krx_paged` (P1 demand-paged window cache)
+- **runtime**: `krx_native` (resident SRAM PIC), `krx_paged` (demand-paged window cache)
 - **provisioning**: `provision_apps`, `provision_rogers`, `extra_rogers`, `boot_assets`, `boot_jingle`
 - **display**: `animations` (60–90 Hz kinetic transitions), `grayscale` (2-bit 4-level temporal FRC)
 - **diagnostics**: `overclock_72mhz`, `settings_info`, `settings_calib`, `settings_debug`
@@ -581,7 +581,7 @@ flowchart TB
     end
 
     subgraph Kernel["Resident Microkernel &amp; Firmware (128 KB Flash / 16 KB SRAM)"]
-        K1["Orchestrator, Compositor, Modals, Keypad Lock &amp; KRX Loader (N0/N1/P0/P1)"]
+        K1["Orchestrator, Compositor, Modals, Keypad Lock &amp; KRX Loader (resident/paged)"]
         K2["RadioCoordinator, ScanPlan, Vernier, VOX &amp; RF Arbitration"]
         K3["RigWire Host, Power / STOP Sleep, Headless Node &amp; Telemetry"]
         K4["KernFS CoW Engine • 2D Canvas GFX &amp; GUI • Ascon Crypto &amp; Calib"]
@@ -611,7 +611,7 @@ flowchart TB
 | Crate | Path | Responsibility |
 |---|---|---|
 | **`abi`** | [`src/abi/`](src/abi/) | Single source of truth for the 22 orthogonal ABI v5 syscall opcodes (`ops.rs`), capabilities (`cap.rs`), unified `0x00..=0xFE` durable &amp; live properties (`prop.rs`), typed `Status` (`status.rs`), package headers (`pkg.rs`), C-ABI types (`types.rs`), and `abigen` (`./kern abi`) |
-| **`kernel`** | [`src/kernel/`](src/kernel/) | Pure `#![no_std]` microkernel contracts: `app`, `boot`, `caps`, `dev`, `event` (`Key`, `Char`, `Encoder`, `Bus`, `Usb`, `Tick`), lock-free `EventRing` `ipc`, `mem`, `nav`, `power`, `32 B` `Pcb` `proc`, `runtime` (`N0`/`N1`/`P0`/`P1 v2`), `sched`, `security`, `service` (radio coordinator, tone gen, vernier, VOX, power, storage, `SerialRouter`), `store`, `tag`, `ui`, and `wire` (`WireEngine` + RigWire v2) |
+| **`kernel`** | [`src/kernel/`](src/kernel/) | Pure `#![no_std]` microkernel contracts: `app`, `boot`, `caps`, `dev`, `event` (`Key`, `Char`, `Encoder`, `Bus`, `Usb`, `Tick`), lock-free `EventRing` `ipc`, `mem`, `nav`, `power`, `32 B` `Pcb` `proc`, `runtime` (`resident`/`paged`), `sched`, `security`, `service` (radio coordinator, tone gen, vernier, VOX, power, storage, `SerialRouter`), `store`, `tag`, `ui`, and `wire` (`WireEngine` + RigWire v2) |
 | **`kernfs`** | [`src/fs/`](src/fs/) | Power-loss-safe copy-on-write 256-byte page SPI Flash filesystem v2.1 (`64 B` 12-root `Inode` up to `384 KiB`/file, `device`, `format`, `fs`, `gc`) with host test suite |
 | **`drivers`** | [`src/drivers/`](src/drivers/) | Peripheral drivers implementing `Driver` (`descriptor`, `bus`, `init`): `bk4829` (`af`, `agc`, `fsk`, `registers`, `squelch`, `subaudible`, `tuning`), `bk1080`, `audio` (LN4898 PA + hangover), `backlight`, `battery`, `keyboard` (19-key debounced matrix), `st7565` (dirty-span DMA), `py25q16`, `filesystem`, `usb` (`cdc`, `descriptors`, `msc`, `fat`), `gnss`, and `registry` |
 | **`gfx`** | [`src/gfx/`](src/gfx/) | 4-layer 2D graphics stack: `canvas` (`1,024 B` 1-bit VRAM + `dirty_x0/x1` DMA spans), `assets` (`FNT1` fonts &amp; `8×8`/`16×16` icons), `elements` (`frame`, `badge`, `row`, `tab_bar`, `meter`), and `views` (`dialog`, `list`, `grid`, `sheet`, `input`, `status_bar`, `toast`) |
@@ -665,7 +665,7 @@ name = "Hello Rust"
 author = "YOUR-CALLSIGN"
 version = "1.0.0"
 type = "app"              # app | service | daemon | driver | module
-profile = "n1"            # n0 | n1 (PIC) | p0 (structured leaves) | p1 (demand-paged)
+runtime = "resident"      # resident (PIC) | paged (demand-paged) | fixed
 root = "main.rs"          # entry source file (C or Rust)
 root_max = 4096           # optional maximum size guard in bytes
 output = "hello_rust.krx"

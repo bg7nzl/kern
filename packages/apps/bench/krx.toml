@@ -1,6 +1,6 @@
 name = "Bench"
 output = "bench.krx"
-profile = "p1"
+runtime = "paged"
 page_size = 2048
 icon = "APP_DIAG"
 caps = [

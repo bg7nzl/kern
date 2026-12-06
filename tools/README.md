@@ -28,7 +28,7 @@ Most workflows are exposed through the root `./kern` CLI (`./kern help`).
 ### Packaging & Assets
 - `kfw.py` — `.kfw` v1.0 firmware container packer, inspector, verifier, signer, and extractor (`./kern kfw`). Zero-dependency Python stdlib implementation using 100% Ascon cryptography (`Ascon-Hash256`, `Ascon-AEAD128`, `Ascon-128-MAC`, post-quantum `LMS-Ascon`) and Solid `ARMTHUMB+LZMA2` compression.
 - `pkg.py` — `./kern pkg` backend: builds or lists every package from its `packages/<group>/<name>/krx.toml` manifest with one compiler invocation, the shared `sdk/krx.ld`, and one set of position-independence and size guards.
-- `pack_krx.py` — KRX relocatable package packer and verifier used by `pkg.py`. Capability, icon and scope names resolve against the generated `sdk/c/krx_ops.h`. Validates headers, capability bitmasks, P0/P1 paged sections, and CRC-32 checksums.
+- `pack_krx.py` — KRX relocatable package packer and verifier used by `pkg.py`. Capability, icon and scope names resolve against the generated `sdk/c/krx_ops.h`. Supports architecture-agnostic runtime modes (`resident`, `paged`, `fixed`), validates headers, capability bitmasks, demand-paged sections, and CRC-32 checksums, and explicitly rejects retired P0 (`0x11` / `LeafMap`) images.
 - `pack_media.py` — Asset and icon pack builder for firmware/UI resources.
 - `pack.py` — Stock Quansheng bootloader XOR obfuscator called by `builder.py` to emit `target/firmware_packed.bin`.
 - `png_to_splash.py` — Converts PNG artwork to 128×64 1-bit monochrome splash images (`.img` or PackBits `.rle`).

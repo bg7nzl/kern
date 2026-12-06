@@ -116,9 +116,9 @@ FLAG_SINGLETON = 1 << 3
 FLAG_AUTO_UPDATE_OK = 1 << 4
 FLAG_RTC = 1 << 5
 
-# KRX Profiles (raw codes)
+# KRX Runtime Profiles (wire codes)
 PROFILE_N0_FIXED = 0x10
-PROFILE_P0_PAGED = 0x11
+RETIRED_PROFILE_P0 = 0x11  # Retired: StructuredPaged / LeafMap — rejected by packer & verifier
 PROFILE_N1_PIC = 0x12
 PROFILE_P1_PAGED = 0x13
 PROFILE_V0_VM = 0x20
@@ -126,14 +126,35 @@ PROFILE_D0_DECLARE = 0x30
 PROFILE_F0_FLOW = 0x31
 
 PROFILE_NAMES = {
-    PROFILE_N0_FIXED: "N0 (NativeFixed)",
-    PROFILE_P0_PAGED: "P0 (StructuredPaged)",
-    PROFILE_N1_PIC: "N1 (NativePic)",
-    PROFILE_P1_PAGED: "P1 (TransparentPaged)",
-    PROFILE_V0_VM: "V0 (ResidentVm)",
-    PROFILE_D0_DECLARE: "D0 (DeclareGraph)",
-    PROFILE_F0_FLOW: "F0 (FlowApp)",
+    PROFILE_N0_FIXED: "fixed (0x10)",
+    PROFILE_N1_PIC: "resident (0x12)",
+    PROFILE_P1_PAGED: "paged (0x13)",
+    PROFILE_V0_VM: "vm (0x20)",
+    PROFILE_D0_DECLARE: "declare (0x30)",
+    PROFILE_F0_FLOW: "flow (0x31)",
 }
+
+RUNTIME_MODES = {
+    "resident": (CLASS_NATIVE, PROFILE_N1_PIC),
+    "paged": (CLASS_PAGED, PROFILE_P1_PAGED),
+    "fixed": (CLASS_NATIVE, PROFILE_N0_FIXED),
+    "declare": (CLASS_DECLARE, PROFILE_D0_DECLARE),
+    # Legacy aliases (accepted during migration)
+    "n1": (CLASS_NATIVE, PROFILE_N1_PIC),
+    "p1": (CLASS_PAGED, PROFILE_P1_PAGED),
+    "n0": (CLASS_NATIVE, PROFILE_N0_FIXED),
+    "d0": (CLASS_DECLARE, PROFILE_D0_DECLARE),
+}
+
+
+def resolve_runtime_mode(mode: str) -> tuple[int, int]:
+    """Resolve an architecture-agnostic runtime mode ('resident', 'paged', 'fixed', 'declare')."""
+    key = mode.strip().lower()
+    if key == "p0":
+        raise ValueError("Runtime mode 'p0' (StructuredPaged / LeafMap) is retired; use 'paged' instead.")
+    if key not in RUNTIME_MODES:
+        raise ValueError(f"Unknown KRX runtime mode '{mode}'; expected one of: resident, paged, fixed, declare")
+    return RUNTIME_MODES[key]
 
 # Section IDs
 SEC_IDENTITY = 0x0001
@@ -205,6 +226,8 @@ def align4(data: bytearray) -> bytearray:
 
 class KrxPackageBuilder:
     def __init__(self, name: str, app_class: int, profile: int):
+        if profile == RETIRED_PROFILE_P0:
+            raise ValueError("Retired P0 profile (0x11) cannot be packed; use runtime = 'paged' (0x13).")
         self.name = name
         self.app_class = app_class
         self.profile = profile
@@ -227,9 +250,7 @@ class KrxPackageBuilder:
         self.caps = resolve_mask("KRX_CAP", "DISPLAY_DIRECT|KEYPAD")
         self.payload = bytearray()
         self.cap_imports = []
-        self.leaf_map = []
         self.block_map = []
-        self.leaf_files = []
         self.block_files = []
         self.resident_payload_size = 0
         self.service_exports = []
@@ -271,14 +292,6 @@ class KrxPackageBuilder:
     def add_cap_import(self, interface_id: int, slot_idx: int, min_abi: int = 1, mandatory: bool = True):
         flags = 0x0001 if mandatory else 0x0000
         self.cap_imports.append((interface_id, min_abi, flags, slot_idx))
-
-    def add_leaf(self, leaf_id: int, entry_offset: int, size: int, flash_offset: int, flags: int = 0):
-        self.leaf_map.append((leaf_id, flags, size, entry_offset, flash_offset))
-
-    def add_leaf_file(self, leaf_id: int, file_path: str, flags: int = 0):
-        with open(file_path, "rb") as f:
-            data = f.read()
-        self.leaf_files.append((leaf_id, flags, data))
 
     def add_block(self, block_id: int, size: int, flash_offset: int, flags: int = 0):
         self.block_map.append((block_id, flags, size, flash_offset))
@@ -364,8 +377,7 @@ class KrxPackageBuilder:
                 a_off = 0xFFFF
             setting_pool_offs.append((l_off, a_off))
 
-        # Pre-compute total_header_len to resolve leaf / block flash offsets
-        num_leaves = len(self.leaf_files) if self.leaf_files else len(self.leaf_map)
+        # Pre-compute total_header_len to resolve block flash offsets
         if self.block_files:
             num_blocks = len(self.block_files)
         elif self.block_map:
@@ -386,8 +398,6 @@ class KrxPackageBuilder:
             sec_sizes.append(4 + len(self.cap_imports) * 8)
         if num_blocks > 0:
             sec_sizes.append(4 + num_blocks * 8)
-        if num_leaves > 0:
-            sec_sizes.append(4 + num_leaves * 16)
         if self.service_exports:
             sec_sizes.append(4 + len(self.service_exports) * 16)
         if self.actions:
@@ -416,21 +426,6 @@ class KrxPackageBuilder:
         tot_hdr = str_pool_off + len(string_pool)
         h_pad = (4 - (tot_hdr % 4)) % 4
         tot_hdr += h_pad
-
-        # Resolve leaf files into payload with exact flash offsets
-        if self.leaf_files:
-            root_data = bytes(self.payload)
-            self.resident_payload_size = len(root_data)
-            self.payload = bytearray(root_data)
-            self.leaf_map = []
-            cur_flash_off = tot_hdr + len(root_data)
-            for leaf_id, flags, ldata in self.leaf_files:
-                pad = (4 - (len(self.payload) % 4)) % 4
-                self.payload.extend(b"\x00" * pad)
-                cur_flash_off += pad
-                self.leaf_map.append((leaf_id, flags, len(ldata), 0, cur_flash_off))
-                self.payload.extend(ldata)
-                cur_flash_off += len(ldata)
 
         # Resolve block files into payload with exact flash offsets (preserving any resident root)
         if self.block_files:
@@ -535,21 +530,7 @@ class KrxPackageBuilder:
                 block_body.extend(struct.pack("<I", flash_off))
             sections.append((SEC_BLOCK_MAP, block_body))
 
-        # 6. LeafMap Section (if present, 16 bytes per entry)
-        if self.leaf_map:
-            leaf_body = bytearray()
-            for leaf_id, flags, size, entry_off, flash_off in self.leaf_map:
-                leaf_body.append(leaf_id)
-                leaf_body.append(flags)
-                leaf_body.extend(struct.pack("<H", size))
-                leaf_body.extend(struct.pack("<I", flash_off))
-                leaf_body.extend(struct.pack("<H", entry_off))
-                leaf_body.extend(struct.pack("<H", 0))  # ram_scratch_bytes
-                leaf_body.extend(b"\x00" * 4)           # reserved
-            assert len(leaf_body) % 16 == 0
-            sections.append((SEC_LEAF_MAP, leaf_body))
-
-        # 7. ServiceExports Section (if present, 16 bytes per entry)
+        # 6. ServiceExports Section (if present, 16 bytes per entry)
         if self.service_exports:
             export_body = bytearray()
             for iface_id, abi_ver, vtable_off, flags in self.service_exports:
@@ -685,18 +666,27 @@ def verify_package(package_bytes: bytes) -> dict:
     # Inspect sections
     offset = 24
     seen_sections = []
+    profile_code = None
     while offset + 4 <= total_header_len:
         sec_id, sec_len = struct.unpack("<HH", package_bytes[offset : offset + 4])
         if sec_id not in SEC_NAMES:
             break  # string pool reached
         if sec_len < 4 or offset + sec_len > total_header_len:
             raise ValueError(f"Invalid section 0x{sec_id:04X} length: {sec_len}")
+        if sec_id == SEC_LEAF_MAP:
+            raise ValueError("Retired P0 LeafMap section (0x000A) is unsupported; rebuild with runtime = 'paged'.")
+        if sec_id == SEC_EXECUTION and sec_len >= 32:
+            profile_code = package_bytes[offset + 4 + 26]
+            if profile_code == RETIRED_PROFILE_P0:
+                raise ValueError("Retired P0 profile (0x11) is unsupported; rebuild with runtime = 'paged'.")
         seen_sections.append((sec_id, SEC_NAMES.get(sec_id, f"0x{sec_id:04X}"), sec_len))
         offset += (sec_len + 3) & ~3
 
     return {
         "class": app_class,
         "class_name": CLASS_NAMES.get(app_class, f"Unknown ({app_class})"),
+        "profile": profile_code,
+        "runtime": PROFILE_NAMES.get(profile_code, f"Unknown ({profile_code})"),
         "version": version,
         "sections": seen_sections,
         "header_len": total_header_len,
@@ -712,10 +702,12 @@ def main():
     parser.add_argument("--name", default="App", help="Application display name")
     parser.add_argument("--author", default="KERN-TEAM", help="Author name")
     parser.add_argument(
+        "--runtime",
         "--profile",
-        choices=["n0", "n1", "p0", "p1", "d0"],
-        default="n1",
-        help="KRX execution profile",
+        dest="runtime",
+        choices=["resident", "paged", "fixed", "declare", "n0", "n1", "p1", "d0"],
+        default="resident",
+        help="KRX runtime mode (resident, paged, fixed, declare)",
     )
     parser.add_argument(
         "--type",
@@ -739,7 +731,6 @@ def main():
     parser.add_argument("--cache-blocks", type=int, default=2, help="Number of cache blocks")
     parser.add_argument("--auto-page", action="store_true", help="Automatically partition continuous payload into page-sized demand blocks")
     parser.add_argument("--caps", type=lambda x: resolve_mask("KRX_CAP", x), default=None, help="Capabilities: `|`-separated KRX_CAP_* names or a bitmask")
-    parser.add_argument("--leaf", action="append", default=[], help="Add leaf overlay: <id>:<path>")
     parser.add_argument("--block", action="append", default=[], help="Add demand block: <id>:<path>")
     parser.add_argument(
         "--service-export",
@@ -771,14 +762,6 @@ def main():
 
     args = parser.parse_args()
 
-    profile_map = {
-        "n0": (CLASS_NATIVE, PROFILE_N0_FIXED),
-        "n1": (CLASS_NATIVE, PROFILE_N1_PIC),
-        "p0": (CLASS_PAGED, PROFILE_P0_PAGED),
-        "p1": (CLASS_PAGED, PROFILE_P1_PAGED),
-        "d0": (CLASS_DECLARE, PROFILE_D0_DECLARE),
-    }
-
     type_map = {
         "app": EXEC_APP,
         "service": EXEC_SERVICE,
@@ -787,7 +770,7 @@ def main():
         "module": EXEC_MODULE,
     }
 
-    app_class, profile_code = profile_map[args.profile]
+    app_class, profile_code = resolve_runtime_mode(args.runtime)
     builder = KrxPackageBuilder(args.name, app_class, profile_code)
     builder.auto_page = args.auto_page
     builder.sign = args.sign
@@ -828,12 +811,6 @@ def main():
     else:
         # Default minimal NOP Thumb-1 payload: bx lr (0x4770)
         builder.set_payload(struct.pack("<H", 0x4770))
-
-    for item in args.leaf:
-        parts = item.split(":", 1)
-        lid = int(parts[0], 0)
-        lpath = parts[1]
-        builder.add_leaf_file(lid, lpath)
 
     for item in args.block:
         parts = item.split(":", 1)

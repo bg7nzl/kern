@@ -1,6 +1,6 @@
 name = "Radio"
 output = "vfo.krx"
-profile = "n1"
+runtime = "resident"
 icon = "APP_RADIO"
 caps = [
     "DISPLAY_DIRECT",

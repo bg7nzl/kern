@@ -21,6 +21,7 @@ import tomllib
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "tools"))
+import pack_krx  # noqa: E402
 import pkg as pkg_tool  # noqa: E402
 
 
@@ -81,20 +82,71 @@ def check_source_invariants() -> list[str]:
     return errs
 
 
+def check_p0_retired() -> list[str]:
+    """Verify legacy P0 (0x11 / LeafMap) is explicitly rejected by packer and verifier."""
+    errs: list[str] = []
+    try:
+        pack_krx.resolve_runtime_mode("p0")
+        errs.append("pack_krx.resolve_runtime_mode('p0') did not reject retired P0 mode")
+    except ValueError:
+        pass
+    try:
+        pack_krx.KrxPackageBuilder("BadP0", pack_krx.CLASS_PAGED, pack_krx.RETIRED_PROFILE_P0)
+        errs.append("KrxPackageBuilder allowed retired P0 profile (0x11)")
+    except ValueError:
+        pass
+
+    # Build a valid paged image, then mutate its Execution profile byte to 0x11 and assert rejection.
+    good = pack_krx.KrxPackageBuilder("Probe", pack_krx.CLASS_PAGED, pack_krx.PROFILE_P1_PAGED)
+    good.set_payload(b"\x70\x47")
+    raw = bytearray(good.build())
+    # Locate SEC_EXECUTION (0x0002) and patch profile_code at +4+26, then recompute header CRC.
+    hdr_len = struct.unpack_from("<H", raw, 8)[0]
+    off = 24
+    patched = False
+    while off + 4 <= hdr_len:
+        sid, slen = struct.unpack_from("<HH", raw, off)
+        if sid == pack_krx.SEC_EXECUTION and slen >= 32:
+            raw[off + 4 + 26] = pack_krx.RETIRED_PROFILE_P0
+            patched = True
+            break
+        off += (slen + 3) & ~3
+    if not patched:
+        errs.append("Failed to locate SEC_EXECUTION in synthetic probe package")
+    else:
+        import zlib
+        struct.pack_into("<I", raw, 16, zlib.crc32(raw[24:hdr_len]) & 0xFFFFFFFF)
+        try:
+            pack_krx.verify_package(bytes(raw))
+            errs.append("verify_package() accepted a retired P0 (0x11) image")
+        except ValueError:
+            pass
+    return errs
+
+
 def main() -> int:
     pkg_map = pkg_tool.discover_packages()
     unique_dirs = sorted(set(pkg_map.values()))
     errors: list[str] = []
 
     print(f"=== Kern Standard KRX Package Suite ({len(unique_dirs)} packages) ===")
+    errors.extend(check_p0_retired())
     for pdir in unique_dirs:
         rel = os.path.relpath(pdir, os.path.join(REPO_ROOT, "packages"))
         pkg_tool.build_package(rel, pkg_map)
         with open(os.path.join(pdir, "krx.toml"), "rb") as f:
             m = tomllib.load(f)
+        out_path = os.path.join(pdir, m["output"])
+        info = pack_krx.verify_package(open(out_path, "rb").read())
+        if info["profile"] not in (
+            pack_krx.PROFILE_N0_FIXED,
+            pack_krx.PROFILE_N1_PIC,
+            pack_krx.PROFILE_P1_PAGED,
+        ):
+            errors.append(f"{rel}: unexpected runtime profile 0x{info['profile']:02X}")
         hooks = [(a["hook"], a["label"]) for a in m.get("action", []) if "hook" in a]
         if hooks:
-            errors.extend(check_hooks_binary(os.path.join(pdir, m["output"]), hooks))
+            errors.extend(check_hooks_binary(out_path, hooks))
 
     errors.extend(check_source_invariants())
 

@@ -2,7 +2,7 @@ name = "HexView"
 output = "hexview.krx"
 author = "KERN-SYS"
 type = "app"
-profile = "n1"
+runtime = "resident"
 icon = "FILE_BIN"
 caps = [
     "DISPLAY_DIRECT",

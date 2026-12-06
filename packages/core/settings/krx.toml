@@ -1,6 +1,6 @@
 name = "Settings"
 output = "settings.krx"
-profile = "p1"
+runtime = "paged"
 page_size = 2048
 cache_blocks = 0
 root_max = 3200

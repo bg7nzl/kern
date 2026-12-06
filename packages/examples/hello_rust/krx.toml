@@ -1,6 +1,6 @@
 name = "Hello Rust"
 output = "hello_rust.krx"
-profile = "n1"
+runtime = "resident"
 icon = "APP_RADIO"
 caps = ["DISPLAY_DIRECT", "KEYPAD"]
 root = "main.rs"
