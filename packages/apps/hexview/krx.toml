@@ -2,7 +2,10 @@ name = "HexView"
 output = "hexview.krx"
 author = "KERN-SYS"
 type = "app"
-runtime = "resident"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
 icon = "FILE_BIN"
 caps = [
     "DISPLAY_DIRECT",
@@ -12,6 +15,11 @@ caps = [
     "STORAGE_WRITE",
 ]
 root = "main.rs"
+blocks = [
+    "page_scan.rs",
+    "page_picker.rs",
+    "page_hex.rs",
+]
 
 icon_8 = """
 .##.....

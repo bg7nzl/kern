@@ -200,15 +200,8 @@ impl PinPrompt {
     }
 
     fn render(&self, canvas: &mut gfx::Canvas) {
-        use gfx::assets::{Font, TextStyle};
         canvas.clear();
-        canvas.fill_rect(0, 0, 128, 10, true);
-        canvas.draw_text(
-            3,
-            2,
-            "Enter Passcode",
-            TextStyle::new(Font::TomThumb).inverted(),
-        );
+        gfx::elements::draw_negated_header(canvas, 0, "Enter Passcode");
         let slots = if self.expose_len {
             self.max_len
         } else {
@@ -219,17 +212,13 @@ impl PinPrompt {
         for i in 0..slots {
             let x = x0 + (i as i16) * 10;
             if i < self.len {
-                canvas.fill_rect(x + 2, 28, 6, 6, true);
+                canvas.fill_rect((x + 2) as u8, 28, 6, 6, gfx::Color::Fill);
             } else {
-                canvas.draw_rect_i(x + 2, 28, 6, 6, true);
+                canvas.draw_rect_i(x + 2, 28, 6, 6, gfx::Color::Fill);
             }
         }
-        canvas.draw_text(
-            18,
-            52,
-            "0-9:PIN  MENU:OK  EXIT:DEL",
-            TextStyle::new(Font::TomThumb),
-        );
+        gfx::elements::draw_key_badge(canvas, 2, 56, "EXIT", "Del");
+        gfx::elements::draw_key_badge_right(canvas, 126, 56, "M", "Unlock");
     }
 }
 
@@ -318,11 +307,10 @@ pub fn run_boot_unlock_prompt(
                 if !stealth {
                     hw.backlight.wake();
                     if master_cfg.audio.key_beep != 0 {
-                        hw.radio
-                            .chip_mut()
-                            .play_beep(crate::services::melody::BeepType::from_u8(
-                                master_cfg.audio.key_beep,
-                            ));
+                        play_boot_notes(
+                            hw.radio.chip_mut(),
+                            &[drivers::audio::ToneNote::new(1200, 12)],
+                        );
                     }
                 }
             }
