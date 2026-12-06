@@ -73,7 +73,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         CMD_ACT_FORMAT => {
             let rc = api.call_op(Op::FsMeta, sub::fs_meta::FORMAT as usize, 0, 0);
-            api.show_toast(if rc == 0 { b"Storage Formatted" } else { b"Format Failed" }, 1500);
+            api.show_toast(
+                if rc == 0 {
+                    b"Storage formatted safely"
+                } else {
+                    b"Format blocked or failed"
+                },
+                1600,
+            );
             1 // signal rescan
         }
         c if c >= CMD_ACT_PICK_BASE => match c - CMD_ACT_PICK_BASE {
@@ -106,20 +113,20 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 1 // signal rescan
             }
             4 => {
-                let tlen = copy_bytes(&mut st.sheet_buf, 0, b"Format Storage?");
+                let tlen = copy_bytes(&mut st.sheet_buf, 0, b"Format Flash Storage?");
                 let mend = copy_bytes(
                     &mut st.sheet_buf,
-                    20,
-                    b"Erases apps & user data.\nCalibration is preserved.",
+                    24,
+                    b"Erases apps, logs & user files.\nRadio calibration is kept safe.",
                 );
-                let ok_end = copy_bytes(&mut st.sheet_buf, 80, b"Hold");
-                let c_end = copy_bytes(&mut st.sheet_buf, 92, b"Cancel");
+                let ok_end = copy_bytes(&mut st.sheet_buf, 96, b"Hold");
+                let c_end = copy_bytes(&mut st.sheet_buf, 108, b"Cancel");
                 api.show_confirm(
                     MODAL_FORMAT,
                     subslice(&st.sheet_buf, 0, tlen),
-                    subslice(&st.sheet_buf, 20, mend),
-                    subslice(&st.sheet_buf, 80, ok_end),
-                    subslice(&st.sheet_buf, 92, c_end),
+                    subslice(&st.sheet_buf, 24, mend),
+                    subslice(&st.sheet_buf, 96, ok_end),
+                    subslice(&st.sheet_buf, 108, c_end),
                     1500,
                 );
                 0

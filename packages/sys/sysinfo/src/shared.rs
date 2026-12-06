@@ -13,7 +13,7 @@ pub const PAGE_ID: u8 = 2;
 pub const PAGE_REG: u8 = 3;
 
 /// Total continuous scroll height (`y = 9..62` = `53 px` viewport).
-pub const CONTENT_H: i16 = 458;
+pub const CONTENT_H: i16 = 508;
 pub const VIEW_H: i16 = 53;
 pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
 
@@ -33,7 +33,14 @@ pub fn cstr(b: &[u8]) -> &[u8] {
     while n < b.len() && byte_at(b, n) != 0 {
         n += 1;
     }
-    subslice(b, 0, n)
+    while n > 0 && byte_at(b, n - 1) <= b' ' {
+        n -= 1;
+    }
+    let mut s = 0usize;
+    while s < n && byte_at(b, s) <= b' ' {
+        s += 1;
+    }
+    subslice(b, s, n)
 }
 
 pub fn push_hex2(dst: &mut [u8], off: usize, v: u8) -> usize {

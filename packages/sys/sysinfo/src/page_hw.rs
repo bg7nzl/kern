@@ -6,7 +6,7 @@ mod shared;
 
 use kern_sdk::{
     KRX_SYS_INFO_FLAG_CALIB_VALID, KRX_SYS_INFO_FLAG_HAS_CERT, KRX_SYS_INFO_FLAG_RDP_PROTECTED,
-    KrxApiTable, krx_entry, prop,
+    KrxApiTable, Op, krx_entry, prop, sub,
 };
 use shared::*;
 
@@ -106,29 +106,21 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         kv_row(api, ycal, b"XTAL Trim", subslice(&st.fmt_buf, 0, p));
     }
 
-    let ys = 188 - sy;
-    if ys >= 6 && ys <= 65 {
-        let f = st.info.flags;
-        let mut p = copy_bytes(
-            &mut st.fmt_buf,
-            0,
-            if (f & KRX_SYS_INFO_FLAG_RDP_PROTECTED) != 0 { b"RDP / " } else { b"OPEN / " },
-        );
-        p = copy_bytes(
-            &mut st.fmt_buf,
-            p,
-            if (f & KRX_SYS_INFO_FLAG_CALIB_VALID) != 0 { b"CAL / " } else { b"DEF / " },
-        );
-        p = copy_bytes(
-            &mut st.fmt_buf,
-            p,
-            if (f & KRX_SYS_INFO_FLAG_HAS_CERT) != 0 { b"CERT" } else { b"NONE" },
-        );
-        kv_row(api, ys, b"Security", subslice(&st.fmt_buf, 0, p));
-    }
+    draw_uid_half(api, st, 188 - sy, b"UID High", 0);
+    draw_uid_half(api, st, 198 - sy, b"UID Low", 6);
 
-    draw_uid_half(api, st, 198 - sy, b"UID High", 0);
-    draw_uid_half(api, st, 208 - sy, b"UID Low", 6);
+    // ── Section: SECURITY (y = 212..260, 10px pitch) ────────────────────────
+    let f = st.info.flags;
+    let rdp = (f & KRX_SYS_INFO_FLAG_RDP_PROTECTED) != 0;
+    let cal = (f & KRX_SYS_INFO_FLAG_CALIB_VALID) != 0;
+    let cert = (f & KRX_SYS_INFO_FLAG_HAS_CERT) != 0;
+    let sec_st = api.call_op(Op::SysSec, sub::sys_sec::STATUS as usize, 0, 0);
+    let pin_set = (sec_st & 1) != 0;
+    sec_hdr(api, 212 - sy, b"SECURITY", if rdp { b"Locked" } else { b"Open" });
+    kv_row(api, 223 - sy, b"Flash Lock", if rdp { b"RDP Protected" } else { b"Unlocked" });
+    kv_row(api, 233 - sy, b"Calib Seal", if cal { b"Verified OK" } else { b"Fallback" });
+    kv_row(api, 243 - sy, b"Factory Cert", if cert { b"QS-1 Present" } else { b"Not Found" });
+    kv_row(api, 253 - sy, b"Passcode", if pin_set { b"Active" } else { b"Not Set" });
 
     0
 }

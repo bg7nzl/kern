@@ -5,7 +5,8 @@
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry, nth_packed_slice,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, icon, krx_entry,
+    nth_packed_slice, prop,
 };
 use shared::*;
 
@@ -53,7 +54,15 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let m = st.graph_metric.min(2);
     let sp = st.graph_span.min(2);
 
-    // Top-left: live value (e.g. "7.84V  16s")
+    // Top-left: live battery icon + value (e.g. "7.84V 16s")
+    let bat_ic = if api.prop_get(prop::CHARGING) != 0 {
+        icon::BATTERY_CHG
+    } else if st.pct <= 15 {
+        icon::BATTERY_LOW
+    } else {
+        icon::BATTERY
+    };
+    api.draw_icon(2, 9, bat_ic, COLOR_FILL);
     let cur = if m == 1 {
         st.i_ma
     } else if m == 2 {
@@ -64,23 +73,24 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let mut n = fmt_metric(api, &mut st.fmt_buf, 0, m, cur);
     set_byte(&mut st.fmt_buf, n, b' ');
     n = copy_bytes(&mut st.fmt_buf, n + 1, nth_packed_slice(b"8s\016s\032s\0", sp));
-    api.draw_text(4, 15, subslice(&st.fmt_buf, 0, n), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    api.draw_text(12, 15, subslice(&st.fmt_buf, 0, n), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
     let mut avg = cur;
     let mut delta = 0u16;
 
-    // Chart frame: x=24..124 (100 px), y=18..51 (33 px)
+    // Borderless L-axis instrument chart: x=24..124 (100 px), y=19..50 (31 px)
     const PX: i16 = 24;
-    const PY: i16 = 18;
+    const PY: i16 = 19;
     const PW: u8 = 100;
-    const PH: u8 = 33;
-    api.draw_rect(PX, PY, PW, PH, COLOR_FILL);
+    const PH: u8 = 31;
+    api.draw_line(PX, PY, PX, PY + PH as i16, COLOR_FILL);
+    api.draw_line(PX, PY + PH as i16, PX + PW as i16, PY + PH as i16, COLOR_FILL);
 
     // Dotted horizontal midline
-    let mut gx = PX + 2;
-    while gx < PX + PW as i16 - 2 {
+    let mut gx = PX + 3;
+    while gx < PX + PW as i16 - 1 {
         api.fill_rect(gx, PY + (PH as i16 >> 1), 1, 1, COLOR_FILL);
-        gx += 4;
+        gx += 5;
     }
 
     let win = if sp == 0 { 16usize } else if sp == 1 { 32usize } else { RING_CAP };
@@ -127,12 +137,13 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             let v = sample_metric(api, st, idx);
             let x = PX + 2 + udiv32(api, (j as u32) * 95, denom) as i16;
             let rel = v.saturating_sub(plot_lo) as u32;
-            let dy = udiv32(api, rel.saturating_mul(28), span).min(28) as i16;
-            let y = (PY + PH as i16 - 3) - dy;
+            let dy = udiv32(api, rel.saturating_mul(26), span).min(26) as i16;
+            let y = (PY + PH as i16 - 2) - dy;
             if j > 0 {
                 api.draw_line(prev_x, prev_y, x, y, COLOR_FILL);
-            } else {
-                api.fill_rect(x, y, 2, 2, COLOR_FILL);
+            }
+            if j + 1 == len {
+                api.fill_rect(x - 1, y - 1, 3, 3, COLOR_FILL);
             }
             prev_x = x;
             prev_y = y;

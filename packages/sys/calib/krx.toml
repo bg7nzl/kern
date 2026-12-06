@@ -16,6 +16,7 @@ caps = [
     "HARDWARE_CRC",
     "RADIO_RX",
     "RADIO_TX",
+    "RAW_PERIPHERAL",
     "BUS_ACCESS",
     "STORAGE_READ",
     "STORAGE_WRITE",

@@ -75,7 +75,7 @@ pub struct StorageState {
     pub ok: u8,
     pub scanned: u8,
     pub fmt_buf: [u8; 36],
-    pub sheet_buf: [u8; 112],
+    pub sheet_buf: [u8; 128],
 }
 
 impl StorageState {
@@ -98,7 +98,7 @@ impl StorageState {
             ok: 0,
             scanned: 0,
             fmt_buf: [0; 36],
-            sheet_buf: [0; 112],
+            sheet_buf: [0; 128],
         }
     }
 }

@@ -61,11 +61,11 @@ fn handle_sec_pin_modal(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
         if res == 0 {
             open_sheet(api, st, MODAL_SEC_ACTION, b"Passcode", b"Change\0Disable\0", 0, false);
         } else {
-            toast(api, b"Wrong Passcode");
+            toast(api, b"Incorrect passcode");
         }
     } else if tag == MODAL_SEC_NEW_PIN {
         if n < 4 {
-            toast(api, b"Min 4 chars");
+            toast(api, b"Use at least 4 chars");
         } else {
             let _ = copy_bytes(&mut st.fmt_buf, 0, subslice(buf, 0, n));
             st.pin_len = n as u8;
@@ -97,7 +97,7 @@ fn handle_sec_pin_modal(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
             st.sec_status = api.sec_status();
             toast(api, if ok { b"Passcode Saved" } else { b"Save Failed" });
         } else {
-            toast(api, b"Mismatch!");
+            toast(api, b"Passcodes do not match");
         }
         fill_bytes(&mut st.fmt_buf, 0);
         st.pin_len = 0;
@@ -112,7 +112,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SharedState) };
     match cmd as u8 {
         CMD_SYS_REQ_RESET => {
-            api.show_confirm(MODAL_RESET_SETTINGS, b"Reset Settings?", b"Restore defaults?", b"Hold", b"Cancel", 1200);
+            api.show_confirm(
+                MODAL_RESET_SETTINGS,
+                b"Reset Preferences?",
+                b"Restore factory settings?\nApps & calib stay safe.",
+                b"Hold",
+                b"Cancel",
+                1200,
+            );
             0
         }
         CMD_SYS_DO_RESET => {
@@ -121,7 +128,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             chain_page(PAGE_BOOT, CMD_ASSETS_BOOT, 0)
         }
         CMD_SYS_REQ_REBOOT => {
-            api.show_confirm(MODAL_REBOOT_RADIO, b"Restart Radio?", b"Save and restart?", b"Hold", b"Cancel", 800);
+            api.show_confirm(
+                MODAL_REBOOT_RADIO,
+                b"Restart Radio?",
+                b"Save pending changes\nand reboot into Kern OS?",
+                b"Hold",
+                b"Cancel",
+                800,
+            );
             0
         }
         CMD_SYS_SEC_OPEN => {

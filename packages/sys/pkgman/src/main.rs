@@ -264,8 +264,8 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 } else if st.btn == 1 {
                     api.show_confirm(
                         MODAL_CONFIRM_DEL,
-                        b"Uninstall?",
                         cstr(&st.detail.name),
+                        b"Remove package & saved\npermissions from flash?",
                         b"Hold",
                         b"Cancel",
                         1000,

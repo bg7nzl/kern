@@ -6,8 +6,8 @@
 mod shared;
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable,
-    krx_entry, prop,
+    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB,
+    KrxApiTable, krx_entry, prop,
 };
 use shared::*;
 
@@ -42,8 +42,12 @@ fn write_batt_tweak(api: &KrxApiTable, st: &mut PowerState, internal_auto: bool)
             st.cal_tweak_mv = next;
             let _ = api.call_op(kern_sdk::Op::SysQuery, kern_sdk::sub::sys_query::RELOAD as usize, 0, 0);
             api.show_toast(
-                if internal_auto { b"VREFINT Calibrated" } else { b"Meter Trim Saved" },
-                1100,
+                if internal_auto {
+                    b"Auto VREFINT saved"
+                } else {
+                    b"Multimeter trim saved"
+                },
+                1200,
             );
             return;
         }
@@ -67,54 +71,63 @@ fn fmt_trim(buf: &mut [u8; 28], val: i16) -> usize {
     copy_bytes(buf, d, b"mV")
 }
 
-fn render_auto_calib(api: &KrxApiTable, st: &mut PowerState) {
-    let r_c = udiv32(api, st.v_mv as u32, 10) as u16;
-    if st.cal_mode == 0 {
-        // ── Mode 0: Internal Auto (MCU 1.2V VREFINT Bandgap + Factory ADC) ──
-        api.draw_text(2, 16, b"INTERNAL AUTO", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        api.draw_line(2, 18, 125, 18, COLOR_FILL);
-
-        let p = push_fixed2(&mut st.fmt_buf, 0, r_c);
-        let p = copy_bytes(&mut st.fmt_buf, p, b" V");
-        api.draw_text(64, 29, subslice(&st.fmt_buf, 0, p), FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
-
-        api.draw_text(64, 38, b"Uses 1.2V bandgap + ADC", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
-
-        let a = copy_bytes(&mut st.fmt_buf, 0, b"ADC ");
-        let a = push_u16_dec(&mut st.fmt_buf, a, st.adc_raw, 1);
-        api.draw_text(2, 49, subslice(&st.fmt_buf, 0, a), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-
-        let d = fmt_trim(&mut st.fmt_buf, st.cal_tweak_mv);
-        api.draw_text(125, 49, subslice(&st.fmt_buf, 0, d), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-
-        draw_key_badge(api, 2, 56, b"*", b"Meter");
-        draw_key_badge_right(api, 126, 56, b"M", b"Auto Cal");
+#[inline(never)]
+fn draw_mode_tab(api: &KrxApiTable, x: i16, w: u8, label: &[u8], active: bool) {
+    if active {
+        api.fill_rect(x, 10, w, 9, COLOR_FILL);
+        api.clear_corners(x, 10, w, 9);
+        api.draw_text(x + ((w as i16) >> 1), 17, label, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_CENTER);
     } else {
-        // ── Mode 1: External Multimeter Precision Trim ──────────────────────
-        api.draw_text(2, 16, b"MULTIMETER (full=8.40V)", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        api.draw_line(2, 18, 125, 18, COLOR_FILL);
+        api.draw_text(x + ((w as i16) >> 1), 17, label, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+    }
+}
 
+fn render_auto_calib(api: &KrxApiTable, st: &mut PowerState) {
+    let is_auto = st.cal_mode == 0;
+    let r_c = udiv32(api, st.v_mv as u32, 10) as u16;
+    draw_mode_tab(api, 2, 58, b"Auto VREF", is_auto);
+    draw_mode_tab(api, 64, 62, b"Multimeter", !is_auto);
+
+    let big_n = if is_auto {
+        let p = push_fixed2(&mut st.fmt_buf, 0, r_c);
+        copy_bytes(&mut st.fmt_buf, p, b" V")
+    } else {
         let v_c = udiv32(api, st.cal_ref_mv as u32, 10) as u16;
-        let n = copy_bytes(&mut st.fmt_buf, 0, b"< ");
-        let n = push_fixed2(&mut st.fmt_buf, n, v_c);
-        let n = copy_bytes(&mut st.fmt_buf, n, b" V >");
-        api.draw_text(64, 29, subslice(&st.fmt_buf, 0, n), FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+        let p = copy_bytes(&mut st.fmt_buf, 0, b"< ");
+        let p = push_fixed2(&mut st.fmt_buf, p, v_c);
+        copy_bytes(&mut st.fmt_buf, p, b" V >")
+    };
+    api.draw_text(64, 30, subslice(&st.fmt_buf, 0, big_n), FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+    api.draw_text(
+        64,
+        39,
+        if is_auto { b"1.2V bandgap auto-trim" } else { b"Match meter (hold=fast)" },
+        FONT_TOMTHUMB,
+        COLOR_FILL,
+        ALIGN_CENTER,
+    );
 
-        api.draw_text(64, 38, b"Hold arrows for fast step", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
-
+    let left_n = if is_auto {
+        let a = copy_bytes(&mut st.fmt_buf, 0, b"ADC ");
+        push_u16_dec(&mut st.fmt_buf, a, st.adc_raw, 1)
+    } else {
         let m = copy_bytes(&mut st.fmt_buf, 0, b"Now ");
         let m = push_fixed2(&mut st.fmt_buf, m, r_c);
-        let m = copy_bytes(&mut st.fmt_buf, m, b"V");
-        api.draw_text(2, 49, subslice(&st.fmt_buf, 0, m), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        copy_bytes(&mut st.fmt_buf, m, b"V")
+    };
+    api.draw_text(2, 49, subslice(&st.fmt_buf, 0, left_n), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
+    let trim_val = if is_auto {
+        st.cal_tweak_mv
+    } else {
         let diff = clamp_i16((st.cal_ref_mv as i32 - st.v_mv as i32) as i16, -500, 500);
-        let total = clamp_i16(st.cal_tweak_mv + diff, -500, 500);
-        let d = fmt_trim(&mut st.fmt_buf, total);
-        api.draw_text(125, 49, subslice(&st.fmt_buf, 0, d), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        clamp_i16(st.cal_tweak_mv + diff, -500, 500)
+    };
+    let d = fmt_trim(&mut st.fmt_buf, trim_val);
+    api.draw_text(125, 49, subslice(&st.fmt_buf, 0, d), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-        draw_key_badge(api, 2, 56, b"*", b"Auto");
-        draw_key_badge_right(api, 126, 56, b"M", b"Save");
-    }
+    draw_key_badge(api, 2, 56, b"*", if is_auto { b"Meter" } else { b"Auto" });
+    draw_key_badge_right(api, 126, 56, b"M", if is_auto { b"Calibrate" } else { b"Save" });
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {

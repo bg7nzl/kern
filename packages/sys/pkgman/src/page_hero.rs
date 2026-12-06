@@ -39,8 +39,9 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     // ── Borderless Hero Header (y = 11..38) ─────────────────────────────────
     let hy = 11 - sy;
     if hy + 26 >= 9 && hy <= 62 {
+        // Generous 20x20 left icon bay so 16x16 app artwork breathes cleanly
         if it.has_icon16 != 0 {
-            api.draw_bitmap(4, hy + 2, 16, 16, &it.icon16);
+            api.draw_bitmap(5, hy + 3, 16, 16, &it.icon16);
         } else {
             let ic = if it.icon_id != 0 {
                 it.icon_id
@@ -49,15 +50,20 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             } else {
                 icon::APPS
             };
-            api.draw_icon(8, hy + 6, ic, COLOR_FILL);
+            api.draw_icon(9, hy + 7, ic, COLOR_FILL);
         }
 
-        api.draw_text(24, hy + 9, cstr(&it.name), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+        // Full human-readable package type pill on the right (App / Service / Daemon / Driver / Module)
+        let tb = nth_packed_slice(
+            b"App\0Service\0Daemon\0Driver\0Module\0",
+            it.exec_type.saturating_sub(1).min(4),
+        );
+        let tw = ((tb.len() as i16) * 4 + 4).min(36);
+        let tx = 122 - tw;
+        api.fill_rect(tx, hy + 2, tw as u8, 7, COLOR_FILL);
+        api.draw_text(120, hy + 7, tb, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
 
-        // Crisp inverted type tag pill on right (no outer card box)
-        let tb = nth_packed_slice(b"APP\0SVC\0DMN\0DRV\0MOD\0", it.exec_type.saturating_sub(1).min(4));
-        api.fill_rect(104, hy + 3, 17, 7, COLOR_FILL);
-        api.draw_text(119, hy + 8, tb, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
+        api.draw_text(26, hy + 9, cstr(&it.name), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
         // Version + Size + Trust
         set_byte(&mut buf, 0, b'v');
@@ -69,13 +75,13 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         set_byte(&mut buf, p, b' ');
         let p = push_size_short(&mut buf, p + 1, it.size);
         let p = if it.signed != 0 { copy_bytes(&mut buf, p, b" Signed") } else { p };
-        api.draw_text(24, hy + 17, subslice(&buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(26, hy + 17, subslice(&buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
         let auth = cstr(&it.author);
         if !auth.is_empty() {
             let ap = copy_bytes(&mut buf, 0, b"by ");
             let ap = copy_bytes(&mut buf, ap, auth);
-            api.draw_text(24, hy + 25, subslice(&buf, 0, ap), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            api.draw_text(26, hy + 25, subslice(&buf, 0, ap), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
         }
     }
 
