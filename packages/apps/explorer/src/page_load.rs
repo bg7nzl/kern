@@ -29,6 +29,24 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     st.preview_len = 0;
     if st.is_dir_sel == 0 {
         let path = subslice(&st.cur_path, 0, end);
+        // Image viewing intent: open supported image/splash formats directly in Gallery
+        if _cmd == CMD_LOAD_DETAIL
+            && st.preview_off == 0
+            && (ends_with_ci(path, b".rle")
+                || ends_with_ci(path, b".bmp")
+                || ends_with_ci(path, b".pbm")
+                || ends_with_ci(path, b".raw")
+                || ends_with_ci(path, b".fb")
+                || ends_with_ci(path, b".spl")
+                || ends_with_ci(path, b".kbm")
+                || ends_with_ci(path, b".img"))
+        {
+            let _ = api.ipc_handoff_put(7, path);
+            if api.launch_pkg(b"/apps/gallery.krx") {
+                st.preview_mode = 255;
+                return 1;
+            }
+        }
         let n = api.read_file_at(path, st.preview_off, &mut st.preview);
         if n > 0 {
             st.preview_len = (n as usize).min(160) as u8;

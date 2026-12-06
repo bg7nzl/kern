@@ -51,12 +51,14 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::action("Roger Tone", ACT_ASSET_ROGER),
     ItemSpec::action("Startup Chime", ACT_ASSET_JINGLE),
     ItemSpec::action("Voice & DSP", ACT_SUB_AUDIO_TWEAKS),
-    // Buttons (12..17)
+    // Buttons (12..19)
     ItemSpec::action("Shortcuts", ACT_SHORTCUTS),
-    ItemSpec::choice("PTT Mode", prop::PTT_MODE, CH_PTT_MODE),
     ItemSpec::choice("Auto Lock", prop::AUTO_LOCK, CH_AUTO_LOCK),
+    ItemSpec::choice("PTT Mode", prop::PTT_MODE, CH_PTT_MODE),
+    ItemSpec::choice("Nav Layout", prop::NAV_LAYOUT, CH_NAV_LAYOUT),
+    ItemSpec::toggle("F-Key Drawer", prop::F_DRAWER),
     ItemSpec::choice("Sticky F-Key", prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
-    ItemSpec::action("Key Timing", ACT_SUB_BTN_TWEAKS),
+    ItemSpec::action("Hold & Repeat", ACT_SUB_BTN_TWEAKS),
     // Device (17..22)
     ItemSpec::action("Model", ACT_DEV_MODEL),
     ItemSpec::action("Owner", ACT_DEV_OWNER),

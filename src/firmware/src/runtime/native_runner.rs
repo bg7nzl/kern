@@ -24,13 +24,13 @@ pub const NATIVE_EXEC_BUFFER_WORDS: usize = crate::data::arena::TRANSIENT_ARENA_
 pub const PAGED_CACHE_MAX_BYTES: usize = 4096; // Up to 8 x 512B or 4 x 1024B streamed cache slots
 pub const MICRO_DAEMON_ARENA_BYTES: usize = crate::data::arena::ZONE_A_MAX_BYTES;
 pub const TRANSIENT_SCRATCH_OFFSET: usize = crate::data::arena::TRANSIENT_SCRATCH_OFFSET;
-pub const INLINE_BMAP_CAP: usize = 16;
+pub const INLINE_BMAP_CAP: usize = 12;
 
 #[cfg(feature = "krx_paged")]
 #[repr(C)]
 pub(crate) struct PagedWindowState {
     pub(crate) cache: StreamedWindowCache<8>,
-    pub(crate) shadow_stack: ShadowReturnStack<16, PageReturnFrame>,
+    pub(crate) shadow_stack: ShadowReturnStack<8, PageReturnFrame>,
 }
 
 #[repr(C, align(4))]
@@ -58,6 +58,10 @@ pub(crate) struct NativeExecSlot {
     pub(crate) window: PagedWindowState,
     // ── Cold arrays & sub-structs at tail ───────────────────────────────────
     pub(crate) l1_pages: [u16; kernfs::format::MAX_L1_ROOTS],
+    /// Cached 16-entry L1 indirect page window (`l1_win_base` = starting logical page, `0xFFFF` = empty).
+    pub(crate) l1_win_base: u16,
+    pub(crate) l1_win_len: u8,
+    pub(crate) l1_win_pages: [u16; 16],
     #[cfg(feature = "krx_paged")]
     pub(crate) inline_bmap: [kernel::runtime::BlockEntry; INLINE_BMAP_CAP],
     pub(crate) pkg_path: utils::format::InlineStr<31>,
@@ -320,15 +324,32 @@ fn read_slot_pkg_bytes(
                 let off_in_l1 = start_lpage & 0x7F;
                 batch_pages = batch_pages.min(128 - off_in_l1);
                 if s < kernfs::format::MAX_L1_ROOTS && slot.l1_pages[s] != 0 {
-                    let idx_addr = ((slot.l1_pages[s] as u32) << 8) + ((off_in_l1 as u32) << 1);
-                    let raw = unsafe {
-                        core::slice::from_raw_parts_mut(
-                            phys_buf.as_mut_ptr() as *mut u8,
-                            batch_pages << 1,
-                        )
-                    };
-                    if storage.dev.read_data(idx_addr, raw).is_err() {
-                        return false;
+                    let hit = slot.l1_win_len != 0
+                        && start_lpage >= slot.l1_win_base as usize
+                        && (start_lpage + batch_pages)
+                            <= (slot.l1_win_base as usize + slot.l1_win_len as usize);
+                    if !hit {
+                        let fill_count = (128 - off_in_l1).min(16);
+                        let idx_addr =
+                            ((slot.l1_pages[s] as u32) << 8) + ((off_in_l1 as u32) << 1);
+                        let raw = unsafe {
+                            core::slice::from_raw_parts_mut(
+                                slot.l1_win_pages.as_mut_ptr() as *mut u8,
+                                fill_count << 1,
+                            )
+                        };
+                        if storage.dev.read_data(idx_addr, raw).is_err() {
+                            slot.l1_win_len = 0;
+                            return false;
+                        }
+                        slot.l1_win_base = start_lpage as u16;
+                        slot.l1_win_len = fill_count as u8;
+                    }
+                    let win_off = start_lpage - slot.l1_win_base as usize;
+                    let mut i = 0usize;
+                    while i < batch_pages {
+                        phys_buf[i] = slot.l1_win_pages[win_off + i];
+                        i += 1;
                     }
                 }
             }
@@ -835,6 +856,8 @@ pub unsafe fn native_on_start() {
     let res = unsafe { invoke_guest(KRX_OP_START, arg as usize as *const ()) };
     if res == 0xFFFF_FFFF {
         slot_mut().is_loaded = false;
+    } else if res == 0 && arg != 0 {
+        super::syscall::service::post_shortcut(crate::apps::Shortcut::CloseApp);
     }
 }
 

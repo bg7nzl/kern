@@ -4,7 +4,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, icon, krx_entry, nth_packed_slice};
+use kern_sdk::{KrxApiTable, KrxDirEntry, hash_app_action, icon, krx_entry, nth_packed_slice};
 use shared::*;
 
 const SLOT_LABELS: &[u8] =
@@ -20,16 +20,125 @@ const BUILTIN_ICONS: [u8; 6] = [
     icon::SLEEP,
 ];
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+#[inline(never)]
+fn push_sc_entry(
+    sc: &mut ShortcutCache,
+    n: &mut usize,
+    full: &[u8],
+    aid: u16,
+    aicon: u8,
+    label: &[u8],
+) {
+    if *n >= MAX_SC_APPS || label.is_empty() {
+        return;
+    }
+    let idx = *n;
+    unsafe {
+        *sc.app_hashes.get_unchecked_mut(idx) = hash_app_action(full, aid);
+        *sc.app_icons.get_unchecked_mut(idx) = aicon;
+    }
+    let dst = unsafe { sc.app_names.get_unchecked_mut(idx) };
+    fill_bytes(dst, 0);
+    let _ = copy_bytes(dst, 0, subslice(label, 0, label.len().min(11)));
+    let c0 = byte_at(dst, 0);
+    if c0 >= b'a' && c0 <= b'z' {
+        set_byte(dst, 0, c0 - 32);
+    }
+    *n = idx + 1;
+}
+
+#[inline(never)]
+fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
+    let _ = api.read_file(b"/pref/keys.cfg", &mut st.sc_mut().keys_cfg);
+    let mut ent_slot = core::mem::MaybeUninit::<KrxDirEntry>::uninit();
+    let ent = unsafe { ent_slot.assume_init_mut() };
+    let mut pbuf_slot = core::mem::MaybeUninit::<[u8; 32]>::uninit();
+    let pbuf = unsafe { pbuf_slot.assume_init_mut() };
+    let mut n = 0usize;
+    let mut off = 0u32;
+    while n < MAX_SC_APPS {
+        if api.list_dir_page(b"/apps", off, core::slice::from_mut(ent)) == 0 {
+            break;
+        }
+        off += 1;
+        let short = strip_apps_prefix(cstr_slice(&ent.name));
+        let pl = copy_bytes(pbuf, 0, b"/apps/");
+        let pl = copy_bytes(pbuf, pl, short);
+        let full = subslice(pbuf, 0, pl);
+
+        let mut aicon = icon::APPS;
+        let mut found_act = false;
+        let hdr = subslice_mut(&mut st.sheet_buf, 0, 192);
+        let rlen = api.read_file_at(full, 0, hdr);
+        if rlen >= 56 && rd16(hdr, 0) == 0xDEC0 {
+            if rd16(hdr, 24) == 1 {
+                let ic = byte_at(hdr, 51);
+                if ic != 0 {
+                    aicon = ic;
+                }
+            }
+            let nsec = (rd16(hdr, 20) as usize).min(14);
+            let mut act_off = 0u32;
+            let mut act_sz = 0usize;
+            let mut s = 0usize;
+            while s < nsec && 24 + (s + 1) * 12 <= rlen as usize {
+                let b = 24 + s * 12;
+                if rd16(hdr, b) == 0x000B {
+                    act_off = rd16(hdr, b + 4) as u32;
+                    act_sz = rd16(hdr, b + 8) as usize;
+                    break;
+                }
+                s += 1;
+            }
+            if act_off > 0 && act_sz >= 20 {
+                let abuf = subslice_mut(&mut st.sheet_buf, 0, act_sz.min(196));
+                let alen = api.read_file_at(full, act_off, abuf) as usize;
+                if alen >= 20 {
+                    let cnt = (rd16(abuf, 0) as usize).min((alen - 4) >> 4);
+                    let mut k = 0usize;
+                    while k < cnt && n < MAX_SC_APPS {
+                        let eb = 4 + k * 16;
+                        if (byte_at(abuf, eb + 2) & 1) != 0 {
+                            let lbl = cstr_slice(subslice(abuf, eb + 4, eb + 16));
+                            let sc = unsafe { &mut st.cache.sc };
+                            push_sc_entry(sc, &mut n, full, rd16(abuf, eb), aicon, lbl);
+                            found_act = true;
+                        }
+                        k += 1;
+                    }
+                }
+            }
+        }
+        if !found_act && !is_mod_name(short) && n < MAX_SC_APPS {
+            let stem = if short.len() > 4 && byte_at(short, short.len() - 4) == b'.' {
+                short.len() - 4
+            } else {
+                short.len()
+            };
+            let sc = unsafe { &mut st.cache.sc };
+            push_sc_entry(sc, &mut n, full, 0, aicon, subslice(short, 0, stem));
+        }
+    }
+    st.sc_mut().app_n = n as u8;
+    st.sc_scope = 0;
+    st.top_row = 0;
+    enter_view(api, st, VIEW_SHORTCUTS, b"Shortcuts", 16);
+}
+
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
+    if cmd == 1 {
+        sc_load(api, st);
+        return 0;
+    }
     let sy = st.cur_y;
     let sel = st.sel;
     let scope = st.sc_scope;
     let sc = unsafe { &*(st.sc() as *const ShortcutCache) };
-    let app_n = (sc.app_n as usize).min(8);
+    let app_n = (sc.app_n as usize).min(MAX_SC_APPS);
     let mut row = 0u8;
     while row < 21 {
         let y = ROW_START_Y + (row as i16) * ROW_STEP_Y - sy;

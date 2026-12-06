@@ -69,7 +69,7 @@ fn post_sys_event(target: u8, command: u8, arg: u16) {
 }
 
 #[inline(always)]
-fn post_shortcut(sc: crate::apps::Shortcut) {
+pub(crate) fn post_shortcut(sc: crate::apps::Shortcut) {
     let ev: kernel::ipc::SysEvent = sc.into();
     post_sys_event(ev.target, ev.command, ev.arg);
 }
@@ -121,17 +121,16 @@ unsafe fn fill_sys_info(out_info: *mut KrxSysInfo) -> usize {
     out.fw_patch = meta.version_patch;
     out.target_id = meta.target_id;
 
-    copy_cstr(&mut out.model, model);
-    copy_cstr(&mut out.mcu, b"PY32F071xB");
-    copy_cstr(
-        &mut out.boot_ver,
-        bsp::uid::bootloader_version_str().as_bytes(),
-    );
-    copy_cstr(&mut out.git_hash, crate::build_info::GIT_HASH.as_bytes());
-    copy_cstr(
-        &mut out.build_date,
-        crate::build_info::BUILD_DATE.as_bytes(),
-    );
+    let fields: [(&mut [u8], &[u8]); 5] = [
+        (&mut out.model, model),
+        (&mut out.mcu, b"PY32F071xB"),
+        (&mut out.boot_ver, bsp::uid::bootloader_version_str().as_bytes()),
+        (&mut out.git_hash, crate::build_info::GIT_HASH.as_bytes()),
+        (&mut out.build_date, crate::build_info::BUILD_DATE.as_bytes()),
+    ];
+    for (dst, src) in fields {
+        copy_cstr(dst, src);
+    }
 
     if let Some(cert) = py32_hal::uid::SystemInfo::factory_cert_slice() {
         out.flags |= KRX_SYS_INFO_FLAG_HAS_CERT;

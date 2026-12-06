@@ -140,6 +140,10 @@ fn open_selected(api: &KrxApiTable, st: &mut State) {
     st.preview_off = 0;
     st.preview_mode = 0;
     call_block(api, 3, CMD_LOAD_DETAIL, st as *const State);
+    if st.preview_mode == 255 {
+        st.preview_mode = 0;
+        return;
+    }
     st.view = 1;
     set_title(api, cstr(&ent.name));
 }

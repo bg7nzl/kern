@@ -51,26 +51,26 @@ pub const CAT_NAMES: &[u8] =
 pub const CAT_SLICES: [(u8, u8); 12] = [
     (0, 6),  // Display
     (6, 6),  // Audio
-    (12, 5), // Buttons
+    (12, 7), // Buttons (Shortcuts, Auto Lock, PTT Mode, Nav Layout, F-Key Drawer, Sticky F-Key, Hold & Repeat)
     (0, 0),  // Battery     (direct hook "settings.battery" -> power.mod)
     (0, 0),  // Storage     (direct hook "settings.storage" -> storage.mod)
-    (17, 5), // Device
-    (22, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
+    (19, 5), // Device
+    (24, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
     (0, 0),  // Language    (direct sheet)
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
-    (27, 4), // System      (CPU Clock, UART Baud, Reset, Restart + dynamic "settings.system" hooks)
-    (31, 5), // Security
+    (29, 4), // System      (CPU Clock, UART Baud, Reset, Restart + dynamic "settings.system" hooks)
+    (33, 5), // Security
     (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
 ];
 pub const SUB_SLICES: [(u8, u8); 5] = [
     (0, 3),  // Boot Splash
     (3, 5),  // Display Tweaks (+ Backlight Color RGB, Animations speed picker)
     (8, 6),  // Audio Tweaks (Beep Vol, RX Profile, Compander, AF Filter, Squelch Tail, Voice Prompt)
-    (14, 5), // Button Tweaks
-    (19, 6), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap)
+    (14, 3), // Hold & Repeat (Hold Delay, Repeat Rate, Fast Scroll)
+    (17, 6), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap)
 ];
 pub const SUB_TITLES: &[u8] =
-    b"Boot Splash\0Display Effects\0Voice & DSP\0Key Timing\0Runtime\0";
+    b"Boot Splash\0Display Effects\0Voice & DSP\0Hold & Repeat\0Runtime\0";
 
 // ── Action IDs ───────────────────────────────────────────────────────────────
 pub const ACT_INSTALLED_APPS: u8 = 1;
@@ -249,13 +249,15 @@ pub const FLAG_SHORTCUT: u8 = 1 << 7;
 
 pub const MAX_BP: usize = 8;
 
+pub const MAX_SC_APPS: usize = 11;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ShortcutCache {
     pub keys_cfg: [u8; 64],
-    pub app_hashes: [u16; 8],
-    pub app_names: [[u8; 10]; 8],
-    pub app_icons: [u8; 8],
+    pub app_hashes: [u16; MAX_SC_APPS],
+    pub app_names: [[u8; 12]; MAX_SC_APPS],
+    pub app_icons: [u8; MAX_SC_APPS],
     pub app_n: u8,
 }
 
@@ -271,7 +273,7 @@ pub struct BandplanCache {
 pub union ViewCache {
     pub sc: ShortcutCache,
     pub bp: BandplanCache,
-    pub raw: [u8; 172],
+    pub raw: [u8; 232],
 }
 
 /// Resident shared state (`~644 B`, 4-byte aligned, permanently live in Zone B root).
@@ -385,7 +387,7 @@ impl SharedState {
             sheet_title: [0; 16],
             sheet_buf: [0; 120],
             fmt_buf: [0; 20],
-            cache: ViewCache { raw: [0; 172] },
+            cache: ViewCache { raw: [0; 232] },
             hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
         }
     }
@@ -438,7 +440,7 @@ impl SharedState {
         unsafe { &mut self.cache.bp }
     }
     #[inline(always)]
-    pub fn raw_mut(&mut self) -> &mut [u8; 172] {
+    pub fn raw_mut(&mut self) -> &mut [u8; 232] {
         unsafe { &mut self.cache.raw }
     }
 }

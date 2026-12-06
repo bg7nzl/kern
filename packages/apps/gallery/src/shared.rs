@@ -3,14 +3,9 @@
 
 pub use kern_sdk::util::{
     byte_at, call_paged, copy_bytes, draw_key_badge, draw_key_badge_right, fill_bytes,
-    push_u16_dec, set_byte, set_status_title as set_title, subslice,
+    push_u16_dec, set_byte, set_status_title as set_title, subslice, subslice_mut,
 };
 use kern_sdk::{KrxApiTable, Op, sub};
-
-#[inline(always)]
-pub fn fb_ptr(api: &KrxApiTable) -> *mut u8 {
-    api.call_op(Op::GfxDraw, sub::gfx_draw::FB as usize, 0, 0) as *mut u8
-}
 
 pub const PAGE_SCAN: u8 = 0;
 pub const PAGE_GRID: u8 = 1;
@@ -22,6 +17,9 @@ pub const VIEW_IMAGE: u8 = 1;
 
 pub const MODAL_ACTIONS: u8 = 60;
 pub const MODAL_DELETE: u8 = 61;
+
+/// IPC handoff slot for File Explorer -> Gallery image viewing intent.
+pub const HANDOFF_GALLERY_PATH: u8 = 7;
 
 pub const CMD_OPS_CAPTURE: u8 = 0;
 pub const CMD_OPS_SHEET: u8 = 1;
@@ -39,10 +37,32 @@ pub const THUMB_H: usize = 16;
 pub const THUMB_BYTES: usize = 64;
 
 /// Supported embedded image format tags.
-pub const FMT_RAW: u8 = 0; // 1024 B ST7565 column-major framebuffer
-pub const FMT_KRIM: u8 = 1; // 8 B "KRIM" header + PackBits RLE or raw
-pub const FMT_BMP: u8 = 2; // 1-bit monochrome Windows BMP
-pub const FMT_PBM: u8 = 3; // Netpbm P4 binary 1-bit bitmap
+pub const FMT_RAW: u8 = 0;  // 1024 B ST7565 column-major framebuffer / splash (.raw, .fb, .spl)
+pub const FMT_KRIM: u8 = 1; // 8 B "KRIM" header + PackBits RLE or raw (.rle)
+pub const FMT_BMP: u8 = 2;  // 1-bit monochrome Windows BMP (.bmp)
+pub const FMT_PBM: u8 = 3;  // Netpbm P4 binary 1-bit bitmap (.pbm)
+pub const FMT_ROW: u8 = 4;  // 1024 B row-major 1-bit monochrome (.kbm, .img)
+
+#[inline(always)]
+pub fn fb_ptr(api: &KrxApiTable) -> *mut u8 {
+    api.call_op(Op::GfxDraw, sub::gfx_draw::FB as usize, 0, 0) as *mut u8
+}
+
+/// Show or completely hide the top status bar (prevents overlap in full-screen viewer).
+#[inline(never)]
+pub fn set_fullscreen_bar(api: &KrxApiTable, st: &mut GalleryState, fullscreen: bool) {
+    if fullscreen {
+        fill_bytes(subslice_mut(&mut st.sheet_buf, 0, 64), 0);
+        let _ = api.call_op(
+            Op::UiModal,
+            sub::ui_modal::SET_BAR as usize,
+            st.sheet_buf.as_ptr() as usize,
+            0,
+        );
+    } else {
+        set_title(api, b"Gallery");
+    }
+}
 
 #[inline(always)]
 pub fn cstr_len(buf: &[u8]) -> usize {
@@ -58,7 +78,7 @@ pub fn ascii_lower(b: u8) -> u8 {
     if b >= b'A' && b <= b'Z' { b + 32 } else { b }
 }
 
-/// Detect supported image format by filename extension; returns `0xFF` if unsupported.
+/// Detect supported embedded image format by filename extension; returns `0xFF` if unsupported.
 #[inline(never)]
 pub fn detect_ext(name: &[u8]) -> u8 {
     let len = cstr_len(name);
@@ -78,36 +98,80 @@ pub fn detect_ext(name: &[u8]) -> u8 {
         return 0xFF;
     }
     let ext_len = len - dot - 1;
-    let c0 = ascii_lower(byte_at(name, dot + 1));
-    let c1 = if ext_len >= 2 { ascii_lower(byte_at(name, dot + 2)) } else { 0 };
-    let c2 = if ext_len >= 3 { ascii_lower(byte_at(name, dot + 3)) } else { 0 };
-    if ext_len == 3 && c0 == b'r' && c1 == b'l' && c2 == b'e' {
-        FMT_KRIM
-    } else if ext_len == 3 && c0 == b'b' && c1 == b'm' && c2 == b'p' {
-        FMT_BMP
-    } else if ext_len == 3 && c0 == b'p' && c1 == b'b' && c2 == b'm' {
-        FMT_PBM
-    } else if (ext_len == 3 && c0 == b'r' && c1 == b'a' && c2 == b'w')
-        || (ext_len == 2 && c0 == b'f' && c1 == b'b')
-    {
-        FMT_RAW
-    } else {
-        0xFF
+    if ext_len < 2 || ext_len > 3 {
+        return 0xFF;
+    }
+    let c0 = ascii_lower(byte_at(name, dot + 1)) as u32;
+    let c1 = ascii_lower(byte_at(name, dot + 2)) as u32;
+    let c2 = if ext_len == 3 { ascii_lower(byte_at(name, dot + 3)) as u32 } else { 0 };
+    match (c0 << 16) | (c1 << 8) | c2 {
+        0x726C65 => FMT_KRIM,                         // rle
+        0x626D70 => FMT_BMP,                          // bmp
+        0x70626D => FMT_PBM,                          // pbm
+        0x6B626D | 0x696D67 => FMT_ROW,               // kbm, img
+        0x726177 | 0x73706C | 0x666200 => FMT_RAW,    // raw, spl, fb
+        _ => 0xFF,
     }
 }
 
-/// Build `/user/media/<name>` into `dst` and return byte length.
+/// Build full path for entry `idx` (`/user/media/<name>` or `/sys/<name>`, or intent path).
 #[inline(never)]
-pub fn build_media_path(dst: &mut [u8; 40], name: &[u8; 16]) -> usize {
-    let mut p = copy_bytes(dst, 0, b"/user/media/");
-    let nlen = cstr_len(name).min(16);
-    p = copy_bytes(dst, p, subslice(name, 0, nlen));
-    p
+pub fn build_entry_path(st: &mut GalleryState, idx: usize) -> usize {
+    if st.from_intent != 0 {
+        return st.intent_len as usize;
+    }
+    let dir_id = unsafe { *st.dirs.get_unchecked(idx) };
+    let name = unsafe { *st.names.get_unchecked(idx) };
+    let prefix: &[u8] = if dir_id == 1 { b"/sys/" } else { b"/user/media/" };
+    let p = copy_bytes(&mut st.path_buf, 0, prefix);
+    let nlen = cstr_len(&name).min(16);
+    copy_bytes(&mut st.path_buf, p, subslice(&name, 0, nlen))
 }
 
-/// Decode a `KRIM` (fmt 0=raw, 1=PackBits RLE), `BMP` (1-bit), `PBM` (P4), or `RAW` (1024 B)
+#[inline(never)]
+fn blit_1bit_rows(
+    src: &[u8],
+    slen: usize,
+    off: usize,
+    bw: usize,
+    bh: usize,
+    stride: usize,
+    top_down: bool,
+    fb: &mut [u8; 1024],
+) -> bool {
+    if bw == 0 || bh == 0 || off >= slen {
+        return false;
+    }
+    let ox = if bw < 128 { (128 - bw) >> 1 } else { 0 };
+    let oy = if bh < 64 { (64 - bh) >> 1 } else { 0 };
+    let max_y = bh.min(64);
+    let max_x = bw.min(128);
+    let mut y = 0usize;
+    while y < max_y {
+        let src_row = if top_down { y } else { bh - 1 - y };
+        let row_off = off + src_row * stride;
+        let dy = oy + y;
+        let page = dy >> 3;
+        let bit = 1u8 << (dy & 7);
+        let mut x = 0usize;
+        while x < max_x {
+            let bi = row_off + (x >> 3);
+            if bi < slen && (byte_at(src, bi) & (0x80u8 >> (x & 7))) != 0 {
+                let fi = (page << 7) + (ox + x);
+                if fi < 1024 {
+                    let cur = byte_at(fb, fi);
+                    set_byte(fb, fi, cur | bit);
+                }
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    true
+}
+
+/// Decode a `KRIM` (`.rle`), `BMP` (1-bit), `PBM` (P4), `ROW` (`.kbm`/`.img`), or `RAW` (`.raw`/`.fb`/`.spl`)
 /// file buffer `src[..slen]` into a 1024-byte ST7565 column-major framebuffer `fb`.
-/// Returns `true` if decoded cleanly.
 #[inline(never)]
 pub fn decode_to_fb(src: &[u8], slen: usize, fmt: u8, fb: &mut [u8; 1024]) -> bool {
     fill_bytes(fb, 0);
@@ -115,6 +179,9 @@ pub fn decode_to_fb(src: &[u8], slen: usize, fmt: u8, fb: &mut [u8; 1024]) -> bo
         let n = slen.min(1024);
         let _ = copy_bytes(fb, 0, subslice(src, 0, n));
         return n >= 128;
+    }
+    if fmt == FMT_ROW {
+        return slen >= 128 && blit_1bit_rows(src, slen, 0, 128, 64, 16, true, fb);
     }
     if fmt == FMT_KRIM {
         if slen < 8
@@ -132,7 +199,6 @@ pub fn decode_to_fb(src: &[u8], slen: usize, fmt: u8, fb: &mut [u8; 1024]) -> bo
             return true;
         }
         if kind == 1 {
-            // PackBits RLE decode into 1024 B ST7565 page-major buffer
             let mut si = 8usize;
             let mut di = 0usize;
             while si < slen && di < 1024 {
@@ -180,42 +246,15 @@ pub fn decode_to_fb(src: &[u8], slen: usize, fmt: u8, fb: &mut [u8; 1024]) -> bo
         let bw = u32_le(18) as i32;
         let bh_raw = u32_le(22) as i32;
         let bpp = (byte_at(src, 28) as u16) | ((byte_at(src, 29) as u16) << 8);
-        if bpp != 1 || bw <= 0 || bh_raw == 0 || off >= slen {
+        if bpp != 1 || bw <= 0 || bh_raw == 0 {
             return false;
         }
         let top_down = bh_raw < 0;
         let bh = if top_down { -bh_raw } else { bh_raw } as usize;
         let bw = bw as usize;
-        let stride = ((bw + 31) >> 5) << 2;
-        let ox = if bw < 128 { (128 - bw) >> 1 } else { 0 };
-        let oy = if bh < 64 { (64 - bh) >> 1 } else { 0 };
-        let max_y = bh.min(64);
-        let max_x = bw.min(128);
-        let mut y = 0usize;
-        while y < max_y {
-            let src_row = if top_down { y } else { bh - 1 - y };
-            let row_off = off + src_row * stride;
-            let dy = oy + y;
-            let page = dy >> 3;
-            let bit = 1u8 << (dy & 7);
-            let mut x = 0usize;
-            while x < max_x {
-                let bi = row_off + (x >> 3);
-                if bi < slen && (byte_at(src, bi) & (0x80u8 >> (x & 7))) != 0 {
-                    let fi = (page << 7) + (ox + x);
-                    if fi < 1024 {
-                        let cur = byte_at(fb, fi);
-                        set_byte(fb, fi, cur | bit);
-                    }
-                }
-                x += 1;
-            }
-            y += 1;
-        }
-        return true;
+        return blit_1bit_rows(src, slen, off, bw, bh, ((bw + 31) >> 5) << 2, top_down, fb);
     }
     if fmt == FMT_PBM {
-        // Netpbm P4 binary 1-bit bitmap: "P4\n<w> <h>\n<packed rows>"
         if slen < 7 || byte_at(src, 0) != b'P' || byte_at(src, 1) != b'4' {
             return false;
         }
@@ -252,43 +291,14 @@ pub fn decode_to_fb(src: &[u8], slen: usize, fmt: u8, fb: &mut [u8; 1024]) -> bo
         skip_ws(&mut p);
         let bh = read_num(&mut p);
         if p < slen {
-            p += 1; // single whitespace delimiter after height
+            p += 1;
         }
-        if bw == 0 || bh == 0 || p >= slen {
-            return false;
-        }
-        let stride = (bw + 7) >> 3;
-        let ox = if bw < 128 { (128 - bw) >> 1 } else { 0 };
-        let oy = if bh < 64 { (64 - bh) >> 1 } else { 0 };
-        let max_y = bh.min(64);
-        let max_x = bw.min(128);
-        let mut y = 0usize;
-        while y < max_y {
-            let row_off = p + y * stride;
-            let dy = oy + y;
-            let page = dy >> 3;
-            let bit = 1u8 << (dy & 7);
-            let mut x = 0usize;
-            while x < max_x {
-                let bi = row_off + (x >> 3);
-                if bi < slen && (byte_at(src, bi) & (0x80u8 >> (x & 7))) != 0 {
-                    let fi = (page << 7) + (ox + x);
-                    if fi < 1024 {
-                        let cur = byte_at(fb, fi);
-                        set_byte(fb, fi, cur | bit);
-                    }
-                }
-                x += 1;
-            }
-            y += 1;
-        }
-        return true;
+        return blit_1bit_rows(src, slen, p, bw, bh, (bw + 7) >> 3, true, fb);
     }
     false
 }
 
-/// Downscale a 1024 B ST7565 framebuffer into a 32x16 (64 B) packed row-major thumbnail
-/// using 4x4 block majority sampling (>= 4 lit pixels out of 16 lights the thumbnail pixel).
+/// Downscale a 1024 B ST7565 framebuffer into a 32x16 (64 B) packed row-major thumbnail.
 #[inline(never)]
 pub fn downscale_fb_to_thumb(fb: &[u8; 1024], thumb: &mut [u8; THUMB_BYTES]) {
     fill_bytes(thumb, 0);
@@ -296,16 +306,16 @@ pub fn downscale_fb_to_thumb(fb: &[u8; 1024], thumb: &mut [u8; THUMB_BYTES]) {
     while ty < THUMB_H {
         let base_y = ty << 2;
         let page = base_y >> 3;
-        let nibble_shift = base_y & 7; // 0 or 4
+        let nibble_shift = base_y & 7;
         let mut tx = 0usize;
         while tx < THUMB_W {
             let base_x = tx << 2;
             let mut lit = 0u8;
+            const POP4: [u8; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
             let mut dx = 0usize;
             while dx < 4 {
                 let nib = (byte_at(fb, (page << 7) + base_x + dx) >> nibble_shift) & 0x0F;
-                // Count set bits in 4-bit nibble
-                lit += (nib & 1) + ((nib >> 1) & 1) + ((nib >> 2) & 1) + ((nib >> 3) & 1);
+                lit += unsafe { *POP4.get_unchecked(nib as usize) };
                 dx += 1;
             }
             if lit >= 4 {
@@ -324,6 +334,7 @@ pub struct GalleryState {
     pub names: [[u8; 16]; MAX_IMAGES],
     pub sizes: [u16; MAX_IMAGES],
     pub fmts: [u8; MAX_IMAGES],
+    pub dirs: [u8; MAX_IMAGES], // 0 = /user/media/, 1 = /sys/
     pub thumb_ready: [u8; MAX_IMAGES],
     pub thumbs: [[u8; THUMB_BYTES]; MAX_IMAGES],
     pub count: u8,
@@ -331,12 +342,18 @@ pub struct GalleryState {
     pub view: u8,
     pub scanned: u8,
     pub thumb_cursor: u8,
-    pub show_hud: u8,
     pub invert: u8,
     pub img_loaded: u8,
+    pub from_intent: u8,
+    pub intent_len: u8,
+    pub intent_fmt: u8,
+    pub hud_div: u8,
     pub cur_y: i16,
     pub target_y: i16,
     pub slide_x: i16,
+    pub hud_y: i16,      // 0 = visible at y=54, 12 = slid smoothly off-screen
+    pub hud_target: i16, // 0 or 12
+    pub hud_timer_ms: u16,
     pub path_buf: [u8; 40],
     pub fmt_buf: [u8; 32],
     pub sheet_buf: [u8; 96],

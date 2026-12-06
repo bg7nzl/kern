@@ -4,70 +4,13 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, KrxDirEntry, icon, krx_entry, nth_packed_slice};
+use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice};
 use shared::*;
 
 const SLOT_LABELS: &[u8] =
     b"S1\0S1+\0S2\0S2+\0M+\0F+1\0F+2\0F+3\0F+4\0F+5\0F+6\0F+7\0F+8\0F+9\0F+0\0F+*\0F+M\0F+S1\0F+S2\0";
 const CTX_NAMES: &[u8] = b"Global\0VFO\0Home\0Settings\0Apps\0";
 const BUILTIN_NAMES: &[u8] = b"None\0Flashlight\0Settings\0Lock Keypad\0Home\0Sleep\0";
-
-#[inline(never)]
-fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
-    let _ = api.read_file(b"/pref/keys.cfg", &mut st.sc_mut().keys_cfg);
-    let mut ent_slot = core::mem::MaybeUninit::<KrxDirEntry>::uninit();
-    let ent = unsafe { ent_slot.assume_init_mut() };
-    let mut pbuf_slot = core::mem::MaybeUninit::<[u8; 32]>::uninit();
-    let pbuf = unsafe { pbuf_slot.assume_init_mut() };
-    let mut n = 0usize;
-    let mut off = 0u32;
-    while n < 8 {
-        if api.list_dir_page(b"/apps", off, core::slice::from_mut(ent)) == 0 {
-            break;
-        }
-        off += 1;
-        let short = strip_apps_prefix(cstr_slice(&ent.name));
-        if is_mod_name(short) {
-            continue;
-        }
-        let pl = copy_bytes(pbuf, 0, b"/apps/");
-        let pl = copy_bytes(pbuf, pl, short);
-        let full = subslice(pbuf, 0, pl);
-        let h = hash_app_path(full);
-        let stem = if short.len() > 4 && byte_at(short, short.len() - 4) == b'.' {
-            short.len() - 4
-        } else {
-            short.len()
-        };
-        let mut aicon = icon::APPS;
-        let hdr = subslice_mut(&mut st.sheet_buf, 0, 56);
-        if api.read_file_at(full, 0, hdr) >= 56 && rd16(hdr, 0) == 0xDEC0 && rd16(hdr, 24) == 1 {
-            let ic = rd16(hdr, 51);
-            if ic > 0 && ic < 255 {
-                aicon = ic as u8;
-            }
-        }
-        let sc = unsafe { &mut st.cache.sc };
-        unsafe {
-            *sc.app_hashes.get_unchecked_mut(n) = h;
-            *sc.app_icons.get_unchecked_mut(n) = aicon;
-        }
-        let dst = unsafe { sc.app_names.get_unchecked_mut(n) };
-        fill_bytes(dst, 0);
-        let _ = copy_bytes(dst, 0, subslice(short, 0, stem));
-        let c0 = byte_at(dst, 0);
-        if c0 >= b'a' && c0 <= b'z' {
-            set_byte(dst, 0, c0 - 32);
-        }
-        n += 1;
-    }
-    st.sc_mut().app_n = n as u8;
-    st.sel = 0;
-    st.sc_scope = 0;
-    st.top_row = 0;
-    scroll_adjust(st, 0, 21, false);
-    enter_view(api, st, VIEW_SHORTCUTS, b"Shortcuts", 16);
-}
 
 #[inline(never)]
 fn sc_open(api: &KrxApiTable, st: &mut SharedState, row: u8) {
@@ -88,7 +31,7 @@ fn sc_open(api: &KrxApiTable, st: &mut SharedState, row: u8) {
         let (cur_act, _) = get_slot_action_override(&sc.keys_cfg, slot, st.sc_scope);
         let mut sel = if cur_act < 6 { cur_act as u8 } else { 0u8 };
         let mut pos = copy_bytes(&mut st.sheet_buf, 0, BUILTIN_NAMES);
-        let app_n = (sc.app_n as usize).min(8);
+        let app_n = (sc.app_n as usize).min(MAX_SC_APPS);
         let mut tcnt = 6u8;
         let mut i = 0usize;
         while i < app_n {
@@ -121,7 +64,7 @@ fn sc_apply_pick(api: &KrxApiTable, st: &mut SharedState, pick: u8) {
     let p = pick as usize;
     let target = if p < 6 {
         p as u16
-    } else if p - 6 < (st.sc().app_n as usize).min(8) {
+    } else if p - 6 < (st.sc().app_n as usize).min(MAX_SC_APPS) {
         unsafe { *st.sc().app_hashes.get_unchecked(p - 6) }
     } else {
         return;
@@ -166,7 +109,6 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
     match cmd as u8 {
-        CMD_SC_LOAD => sc_load(api, st),
         CMD_SC_OPEN => sc_open(api, st, st.arg0),
         CMD_SC_APPLY_PICK => sc_apply_pick(api, st, st.arg0),
         CMD_SC_TOGGLE_DRAWER => {

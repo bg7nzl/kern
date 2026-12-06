@@ -47,7 +47,7 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SHORTCUTS => {
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
-            chain_page(PAGE_SC_OPS, CMD_SC_LOAD, 0)
+            chain_page(PAGE_SC_RENDER, 1, 0)
         }
         ACT_BANDPLANS => {
             st.saved_cat_sel = st.sel;

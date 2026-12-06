@@ -142,8 +142,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         CMD_OPS_DO_DEL => {
             if st.count > 0 {
-                let name = unsafe { *st.names.get_unchecked(st.sel as usize) };
-                let plen = build_media_path(&mut st.path_buf, &name);
+                let idx = (st.sel as usize).min(MAX_IMAGES - 1);
+                let plen = build_entry_path(st, idx);
                 let ok = api.remove_file(subslice(&st.path_buf, 0, plen));
                 api.show_toast(if ok { b"Image deleted" } else { b"Delete failed" }, 1000);
             }

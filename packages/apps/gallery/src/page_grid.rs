@@ -1,4 +1,4 @@
-//! P1 v2 Block 1 (`PAGE_GRID`): Animated 3x2 Downscaled Thumbnail Grid Renderer.
+//! P1 v2 Block 1 (`PAGE_GRID`): Clean Animated 3x2 Thumbnail Grid (Zero Status Bar Overlap).
 #![no_std]
 #![no_main]
 
@@ -12,28 +12,28 @@ use shared::*;
 
 fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
     if st.count == 0 {
-        api.draw_text(64, 28, b"No images yet", FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+        api.draw_text(64, 27, b"No images yet", FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
         api.draw_text(
             64,
-            39,
-            b"Press * to snap screen",
+            38,
+            b"Press * to capture screen",
             FONT_TOMTHUMB,
             COLOR_FILL,
             ALIGN_CENTER,
         );
         draw_key_badge(api, 2, 56, b"*", b"Snap");
-        draw_key_badge_right(api, 126, 56, b"Hold EXIT", b"Close");
+        draw_key_badge_right(api, 126, 56, b"E", b"Back");
         return;
     }
 
-    // Scrollable 3-column thumbnail grid (viewport y = 9..54)
+    // Scrollable 3-column thumbnail grid strictly inside viewport y = 10..52 (zero overlap!)
     let mut i = 0u8;
     while i < st.count {
         let col = (i % 3) as i16;
         let row = (i / 3) as i16;
         let tx = 4 + col * 40;
-        let ty = 10 + row * 22 - st.cur_y;
-        if ty + 20 >= 8 && ty <= 54 {
+        let ty = 10 + row * 21 - st.cur_y;
+        if ty >= 9 && ty + 18 <= 53 {
             let is_sel = i == st.sel;
             if is_sel {
                 api.fill_rect(tx - 1, ty - 1, 38, 20, COLOR_FILL);
@@ -51,17 +51,20 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
         i += 1;
     }
 
+    // Clean top mask above y=8 so scrolled tiles never touch the status bar
+    api.fill_rect(0, 0, 128, 8, COLOR_CLEAR);
+
     // Thin right-edge scrollbar when > 6 images
     if st.count > 6 {
         let total_rows = ((st.count + 2) / 3) as i16;
-        let max_scroll = (total_rows * 22 - 44).max(1);
-        let track_h = 42i16;
+        let max_scroll = (total_rows * 21 - 42).max(1);
+        let track_h = 40i16;
         let thumb_h = ((track_h * 2) / total_rows).clamp(8, track_h);
         let thumb_y = 10 + ((st.cur_y as i32 * (track_h - thumb_h) as i32) / max_scroll as i32) as i16;
         api.fill_rect(126, thumb_y, 2, thumb_h as u8, COLOR_FILL);
     }
 
-    // Clear footer bar and draw selected filename + keybind badges
+    // Crisp bottom footer bar
     api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
     api.draw_line(0, 54, 127, 54, COLOR_FILL);
     let sel_name = unsafe { st.names.get_unchecked(st.sel as usize) };
@@ -71,11 +74,25 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
     draw_key_badge_right(api, 126, 56, b"M", b"View");
 }
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut GalleryState) };
+    if cmd == 250 {
+        let n = api.ipc_handoff_take(HANDOFF_GALLERY_PATH, &mut st.path_buf);
+        if n >= 5 {
+            let fmt = detect_ext(subslice(&st.path_buf, 0, n));
+            if fmt != 0xFF {
+                st.from_intent = 1;
+                st.intent_len = n as u8;
+                st.intent_fmt = fmt;
+                st.count = 1;
+                return 1;
+            }
+        }
+        return 0;
+    }
     render_grid(api, st);
     1
 }
