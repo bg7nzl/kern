@@ -145,7 +145,7 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             } else if st.thumb_cursor < st.count {
                 let idx = st.thumb_cursor;
                 st.thumb_cursor += 1;
-                let _ = run_pg(api, st, PAGE_SCAN, idx.wrapping_add(1));
+                let _ = run_pg(api, st, PAGE_DECODE, idx.wrapping_add(1));
                 dirty = true;
             }
             if ease_to(&mut st.cur_y, st.target_y) {
@@ -327,6 +327,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 api.clear();
                 let _ = run_pg(api, st, PAGE_GRID, 0);
             } else {
+                let _ = run_pg(api, st, PAGE_DECODE, 0);
                 let _ = run_pg(api, st, PAGE_VIEW, 0);
             }
             1

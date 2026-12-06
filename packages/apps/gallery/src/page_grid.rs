@@ -30,7 +30,7 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
             ALIGN_CENTER,
         );
         dither_rect(api, 0, 53, 128, 1, 8);
-        draw_key_badge(api, 3, 55, b"*", b"Refresh");
+        api.draw_key_badge(3, 55, b"*", b"Refresh");
         draw_key_badge_right(api, 125, 55, b"E", b"Back");
         return;
     }
@@ -55,11 +55,13 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
                 // Subtle dithered border on unselected tiles for refined visual hierarchy
                 api.draw_rect(tx, ty, 36, 18, COLOR_FILL);
             }
-            if unsafe { *st.thumb_ready.get_unchecked(i as usize) } != 0 {
+            let ready = unsafe { *st.thumb_ready.get_unchecked(i as usize) };
+            if ready == 1 {
                 let bmp = unsafe { st.thumbs.get_unchecked(i as usize) };
                 api.draw_bitmap(tx + 2, ty + 1, THUMB_W as u8, THUMB_H as u8, bmp);
             } else {
-                api.draw_text(tx + 18, ty + 11, b"...", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+                let tag: &[u8] = if ready == 2 { b"!" } else { b"..." };
+                api.draw_text(tx + 18, ty + 11, tag, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
             }
         }
         i += 1;
@@ -78,13 +80,15 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
         api.fill_rect(126, thumb_y, 2, thumb_h as u8, COLOR_FILL);
     }
 
-    // Crisp bottom footer bar with 50% dithered top divider & balanced 3px side padding
+    // Crisp bottom footer bar with 50% dithered top divider & native rounded key badge
     api.fill_rect(0, 53, 128, 11, COLOR_CLEAR);
     dither_rect(api, 0, 53, 128, 1, 8);
     let sel_name = unsafe { st.names.get_unchecked(st.sel as usize) };
     let nlen = cstr_len(sel_name).min(15);
     api.draw_text(3, 61, subslice(sel_name, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    draw_key_badge_right(api, 125, 55, b"M", if st.pick_mode != 0 { b"Pick" } else { b"View" });
+    let lbl: &[u8] = if st.pick_mode != 0 { b"Pick" } else { b"View" };
+    let bw = api.measure_text(lbl, FONT_TOMTHUMB) + 12;
+    api.draw_key_badge(125 - bw, 55, b"M", lbl);
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {

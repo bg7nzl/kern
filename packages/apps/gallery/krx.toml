@@ -22,6 +22,7 @@ blocks = [
     "page_grid.rs",
     "page_view.rs",
     "page_ops.rs",
+    "page_decode.rs",
 ]
 
 [[action]]

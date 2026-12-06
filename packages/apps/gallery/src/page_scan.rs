@@ -1,4 +1,4 @@
-//! P1 v2 Block 0 (`PAGE_SCAN`): Multi-Dir Media + Splash Scanner & Incremental Thumbnail Decoder.
+//! P1 v2 Block 0 (`PAGE_SCAN`): Multi-Dir Media + Boot Splash Scanner (Zero Decoder Bloat).
 #![no_std]
 #![no_main]
 
@@ -36,9 +36,8 @@ fn scan_one_dir(api: &KrxApiTable, st: &mut GalleryState, dir: &[u8], dir_id: u8
             len += 1;
         }
         let short = subslice(&ent.name, start, len);
-        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(11)));
+        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(23)));
         unsafe {
-            *st.sizes.get_unchecked_mut(idx) = ent.size.min(65535) as u16;
             *st.fmts.get_unchecked_mut(idx) = fmt;
             *st.dirs.get_unchecked_mut(idx) = dir_id;
             *st.thumb_ready.get_unchecked_mut(idx) = 0;
@@ -47,43 +46,17 @@ fn scan_one_dir(api: &KrxApiTable, st: &mut GalleryState, dir: &[u8], dir_id: u8
     }
 }
 
-fn scan_media_dirs(api: &KrxApiTable, st: &mut GalleryState) {
+fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+    if arg.is_null() {
+        return 0;
+    }
+    let st = unsafe { &mut *(arg as *mut GalleryState) };
     st.count = 0;
     st.thumb_cursor = 0;
     scan_one_dir(api, st, b"/user/media", 0);
     scan_one_dir(api, st, b"/user/splash", 1);
     if st.sel >= st.count {
         st.sel = st.count.saturating_sub(1);
-    }
-}
-
-fn decode_one_thumb(api: &KrxApiTable, st: &mut GalleryState, idx: usize) {
-    if idx >= st.count as usize {
-        return;
-    }
-    let fmt = unsafe { *st.fmts.get_unchecked(idx) };
-    let plen = build_entry_path(st, idx);
-    let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.io_buf);
-    let fb = fb_ptr(api);
-    if n > 0 && !fb.is_null() {
-        let fb = unsafe { &mut *(fb as *mut [u8; 1024]) };
-        if decode_to_fb(&st.io_buf, n as usize, fmt, fb) {
-            let dst = unsafe { st.thumbs.get_unchecked_mut(idx) };
-            downscale_fb_to_thumb(fb, dst);
-            unsafe { *st.thumb_ready.get_unchecked_mut(idx) = 1 };
-        }
-    }
-}
-
-fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
-    if arg.is_null() {
-        return 0;
-    }
-    let st = unsafe { &mut *(arg as *mut GalleryState) };
-    if cmd == 0 {
-        scan_media_dirs(api, st);
-    } else {
-        decode_one_thumb(api, st, (cmd - 1) as usize);
     }
     1
 }

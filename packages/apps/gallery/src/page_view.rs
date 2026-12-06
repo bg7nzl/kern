@@ -1,4 +1,4 @@
-//! P1 v2 Block 2 (`PAGE_VIEW`): Full-Screen Image Viewer with Smooth Slide & Auto-Hiding HUD Bar.
+//! P1 v2 Block 2 (`PAGE_VIEW`): Full-Screen Viewer FX, Error Card & Floating Dithered HUD.
 #![no_std]
 #![no_main]
 
@@ -12,68 +12,59 @@ use shared::*;
 
 fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
     let idx = (st.sel as usize).min(MAX_IMAGES - 1);
-    if st.img_loaded == 0 && st.count > 0 {
-        let plen = build_entry_path(st, idx);
-        let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.io_buf);
-        st.img_loaded = if n > 0 {
-            unsafe { *st.sizes.get_unchecked_mut(idx) = (n as usize).min(1056) as u16 };
-            1
-        } else {
-            2
-        };
-    }
     let fbp = fb_ptr(api);
     if !fbp.is_null() {
         let fb = unsafe { &mut *(fbp as *mut [u8; 1024]) };
-        if st.img_loaded == 1 && st.count > 0 {
-            let slen = unsafe { *st.sizes.get_unchecked(idx) } as usize;
-            let fmt = if st.from_intent != 0 {
-                st.intent_fmt
-            } else {
-                unsafe { *st.fmts.get_unchecked(idx) }
-            };
-            let _ = decode_to_fb(&st.io_buf, slen, fmt, fb);
-        } else {
+        if st.img_err != ERR_NONE {
             fill_bytes(fb, 0);
-        }
-        let sx = st.slide_x;
-        if sx != 0 {
-            let mut page = 0usize;
-            while page < 8 {
-                let base = page << 7;
-                if sx > 0 {
-                    let s = (sx as usize).min(128);
-                    let mut x = 128usize;
-                    while x > s {
-                        x -= 1;
-                        let v = byte_at(fb, base + x - s);
-                        set_byte(fb, base + x, v);
+            let msg: &[u8] = if st.img_err == ERR_READ {
+                b"File not found"
+            } else if st.img_err == ERR_UNSUP {
+                b"Unsupported format"
+            } else {
+                b"Corrupt image"
+            };
+            api.draw_text(64, 29, msg, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+        } else {
+            let sx = st.slide_x;
+            if sx != 0 {
+                let mut page = 0usize;
+                while page < 8 {
+                    let base = page << 7;
+                    if sx > 0 {
+                        let s = (sx as usize).min(128);
+                        let mut x = 128usize;
+                        while x > s {
+                            x -= 1;
+                            let v = byte_at(fb, base + x - s);
+                            set_byte(fb, base + x, v);
+                        }
+                        fill_bytes(subslice_mut(fb, base, base + s), 0);
+                    } else {
+                        let s = ((-sx) as usize).min(128);
+                        let mut x = 0usize;
+                        while x + s < 128 {
+                            let v = byte_at(fb, base + x + s);
+                            set_byte(fb, base + x, v);
+                            x += 1;
+                        }
+                        fill_bytes(subslice_mut(fb, base + x, base + 128), 0);
                     }
-                    fill_bytes(subslice_mut(fb, base, base + s), 0);
-                } else {
-                    let s = ((-sx) as usize).min(128);
-                    let mut x = 0usize;
-                    while x + s < 128 {
-                        let v = byte_at(fb, base + x + s);
-                        set_byte(fb, base + x, v);
-                        x += 1;
-                    }
-                    fill_bytes(subslice_mut(fb, base + x, base + 128), 0);
+                    page += 1;
                 }
-                page += 1;
             }
-        }
-        if st.invert != 0 {
-            let mut i = 0usize;
-            while i < 1024 {
-                let v = byte_at(fb, i) ^ 0xFF;
-                set_byte(fb, i, v);
-                i += 1;
+            if st.invert != 0 {
+                let mut i = 0usize;
+                while i < 1024 {
+                    let v = byte_at(fb, i) ^ 0xFF;
+                    set_byte(fb, i, v);
+                    i += 1;
+                }
             }
         }
     }
 
-    // Smoothly sliding bottom HUD footer with 50% dithered top edge & proper Kern key badge
+    // Smoothly sliding bottom HUD footer with 50% dithered top edge & native rounded key badge
     if st.hud_y < 11 && st.count > 0 {
         let by = 53 + st.hud_y;
         api.fill_rect(0, by, 128, 11, COLOR_CLEAR);
@@ -101,8 +92,8 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
         } else {
             0
         };
-        p = copy_bytes(&mut st.fmt_buf, p, nm);
-        api.draw_text(3, ty, subslice(&st.fmt_buf, 0, p.min(14)), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        p = copy_bytes(&mut st.fmt_buf, p, subslice(nm, 0, nm.len().min(12)));
+        api.draw_text(3, ty, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
         let mut r = push_u16_dec(&mut st.fmt_buf, 0, (st.sel + 1) as u16, 1);
         set_byte(&mut st.fmt_buf, r, b'/');
@@ -110,9 +101,8 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
         if st.count > 1 {
             r = copy_bytes(&mut st.fmt_buf, r, b" >");
         }
-        api.draw_text(113, ty, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-        api.fill_rect(117, by + 2, 8, 7, COLOR_FILL);
-        api.draw_text(121, by + 8, b"M", FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_CENTER);
+        api.draw_text(112, ty, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        api.draw_key_badge(116, by + 2, b"M", b"");
     }
 }
 
