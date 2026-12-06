@@ -2,7 +2,7 @@
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{
-    byte_at, call_paged, copy_bytes, draw_key_badge, fill_bytes, push_u16_dec, set_byte,
+    byte_at, call_paged, copy_bytes, fill_bytes, push_u16_dec, set_byte,
     set_status_title as set_title, subslice, udiv32,
 };
 use kern_sdk::{ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, KrxSysInfo, Op};
@@ -13,9 +13,14 @@ pub const PAGE_ID: u8 = 2;
 pub const PAGE_REG: u8 = 3;
 
 /// Total continuous scroll height (`y = 9..62` = `53 px` viewport).
-pub const CONTENT_H: i16 = 344;
+pub const CONTENT_H: i16 = 434;
 pub const VIEW_H: i16 = 53;
 pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
+
+#[inline(always)]
+pub const fn clamp_i16(v: i16, lo: i16, hi: i16) -> i16 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
 
 pub fn udivmod32(api: &KrxApiTable, n: u32, d: u32) -> (u32, u32) {
     let mut rem = 0u32;
@@ -51,9 +56,22 @@ pub fn push_hex_u32(dst: &mut [u8], mut off: usize, v: u32, nibbles: u8) -> usiz
     off
 }
 
+/// Clean section header with uppercase title, optional right tag, and 1px hairline divider.
+#[inline(never)]
+pub fn sec_hdr(api: &KrxApiTable, y: i16, title: &[u8], tag: &[u8]) {
+    if y >= 5 && y <= 66 {
+        api.draw_text(4, y, title, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        if !tag.is_empty() {
+            api.draw_text(121, y, tag, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        }
+        api.draw_line(4, y + 2, 121, y + 2, COLOR_FILL);
+    }
+}
+
+/// Breathable left-key / right-value row.
 #[inline(never)]
 pub fn kv_row(api: &KrxApiTable, y: i16, k: &[u8], v: &[u8]) {
-    if y >= 8 && y <= 63 {
+    if y >= 6 && y <= 65 {
         api.draw_text(4, y, k, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
         api.draw_text(121, y, v, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
     }

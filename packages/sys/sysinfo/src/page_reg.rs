@@ -1,12 +1,11 @@
-//! P1 v2 Block 3 (`PAGE_REG`): Continuous Regulatory Marks (FCC & CE Logos), Model FCC ID & Compliance Text.
+//! P1 v2 Block 3 (`PAGE_REG`): Framed Regulatory Cards (FCC & CE Marks), Model FCC ID & Compliance Text.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable,
-    krx_entry, nth_packed_slice,
+    ALIGN_LEFT, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable, krx_entry, nth_packed_slice,
 };
 use shared::*;
 
@@ -55,58 +54,51 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let sy = st.cur_y;
     let fcc = model_fcc_id(st);
 
-    // ── Section 5: REGULATORY & COMPLIANCE (y = 228..342) ───────────────────
-    let yr = 228 - sy;
-    if yr >= 4 && yr <= 62 {
-        draw_key_badge(api, 4, yr, b"REGULATORY", b"");
-        api.draw_text(121, yr + 5, fcc, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-    }
+    // ── Section: REGULATORY (y = 284..434) ──────────────────────────────────
+    sec_hdr(api, 284 - sy, b"REGULATORY", fcc);
 
-    // FCC Monogram Card (15x11 bitmap)
-    let yf = 240 - sy;
-    if yf >= -10 && yf <= 62 {
-        api.draw_bitmap(5, yf, 15, 11, &FCC_BMP);
-        api.draw_text(25, yf + 5, b"FCC Pt 15B / 97", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+    // Framed FCC Monogram Card (y = 291..313)
+    let yf = 291 - sy;
+    if yf + 22 >= 9 && yf <= 62 {
+        api.draw_rect(4, yf, 118, 22, COLOR_FILL);
+        api.draw_bitmap(8, yf + 5, 15, 11, &FCC_BMP);
+        api.draw_text(28, yf + 10, b"FCC Part 15B / 97", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
         let p = copy_bytes(&mut st.fmt_buf, 0, b"FCC ID: ");
         let p = copy_bytes(&mut st.fmt_buf, p, fcc);
-        api.draw_text(25, yf + 12, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(28, yf + 18, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
 
-    // CE Conformity Card (14x10 bitmap)
-    let yc = 258 - sy;
-    if yc >= -10 && yc <= 62 {
-        api.draw_bitmap(5, yc, 14, 10, &CE_BMP);
-        api.draw_text(25, yc + 5, b"CE RED 2014/53/EU", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
-        api.draw_text(25, yc + 12, b"SAR EN 62209-1528", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    // Framed CE Conformity Card (y = 317..339)
+    let yc = 317 - sy;
+    if yc + 22 >= 9 && yc <= 62 {
+        api.draw_rect(4, yc, 118, 22, COLOR_FILL);
+        api.draw_bitmap(8, yc + 6, 14, 10, &CE_BMP);
+        api.draw_text(28, yc + 10, b"CE RED 2014/53/EU", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(28, yc + 18, b"SAR EN 62209-1528", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
 
-    // Full contained compliance, RF exposure & battery safety lines
+    // Breathable 8px compliance, RF exposure & battery safety notice
     const LINES: &[u8] = b"\
-Complies w/ FCC Part 15.\0\
-1. No harmful interf.\0\
-2. Accept all interf.\0\
+Complies with FCC Part 15.\0\
+No harmful interference.\0\
+Must accept interference.\0\
 Mods void user authority.\0\
 Hold TX 25mm from face.\0\
-Belt clip for body-worn.\0\
-Op: 0-40 C, alt < 2000m.\0\
-Valid license reqd to TX.\0\
-Use std pack & charger.\0\
-Never short/burn battery.\0\
-No TX without antenna.\0";
+Use belt clip body-worn.\0\
+Temp 0-40C, alt < 2000m.\0\
+Amateur license to TX.\0\
+Never TX without antenna.\0\
+Use approved Li-Ion pack.\0";
 
     let mut i = 0u8;
-    while i < 11 {
-        let yl = 278 + (i as i16) * 6 - sy;
-        if yl >= 8 && yl <= 63 {
+    while i < 10 {
+        let yl = 350 + (i as i16) * 8 - sy;
+        if yl >= 6 && yl <= 65 {
             api.draw_text(4, yl, nth_packed_slice(LINES, i), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
         }
         i += 1;
     }
 
-    // Top/bottom viewport clip guard + exact Settings proportional scrollbar
-    api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
-    api.fill_rect(0, 62, 128, 2, COLOR_CLEAR);
-    api.draw_scrollbar(125, 10, 52, sy.max(0) as u16, CONTENT_H as u16, VIEW_H as u16);
     0
 }
 

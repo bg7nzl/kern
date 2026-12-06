@@ -1,29 +1,33 @@
-//! Kern System Info (`sysinfo.krx`, P1 Paged, Pure Read-Only Continuous Kinetic Scroll).
+//! Kern Information (`sysinfo.krx`, P1 Paged, Pure Read-Only Continuous Kinetic Scroll).
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
+    COLOR_CLEAR, KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
 };
 use shared::*;
 
-static mut STATE: SysInfoState = SysInfoState::new();
+static mut STATE: core::mem::MaybeUninit<SysInfoState> = core::mem::MaybeUninit::uninit();
 
 #[inline(never)]
 fn scroll_by(st: &mut SysInfoState, delta: i16) {
-    st.target_y = (st.target_y + delta).clamp(0, MAX_SCROLL);
+    st.target_y = clamp_i16(st.target_y + delta, 0, MAX_SCROLL);
 }
 
 fn dir_of(k: u8, flip: bool) -> i16 {
-    match k {
-        key::UP => if flip { 18 } else { -18 },
-        key::DOWN => if flip { -18 } else { 18 },
-        key::KEY2 => -18,
-        key::KEY8 => 18,
-        _ => 0,
+    if k == key::UP {
+        if flip { 20 } else { -20 }
+    } else if k == key::DOWN {
+        if flip { -20 } else { 20 }
+    } else if k == key::KEY2 {
+        -20
+    } else if k == key::KEY8 {
+        20
+    } else {
+        0
     }
 }
 
@@ -93,10 +97,7 @@ fn on_event(api: &KrxApiTable, st: &mut SysInfoState, ev: &KrxEvent) -> u32 {
                 st.held_key = 0;
                 return 0;
             }
-            if ev.payload != key::STATE_PRESSED {
-                return 0;
-            }
-            if ev.key == key::EXIT {
+            if ev.payload != key::STATE_PRESSED || ev.key == key::EXIT {
                 return 0;
             }
             let d = dir_of(ev.key, api.prop_get(prop::NAV_LAYOUT) != 0);
@@ -114,7 +115,7 @@ fn on_event(api: &KrxApiTable, st: &mut SysInfoState, ev: &KrxEvent) -> u32 {
 }
 
 fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
-    let st = unsafe { &mut *core::ptr::addr_of_mut!(STATE) };
+    let st = unsafe { (*core::ptr::addr_of_mut!(STATE)).assume_init_mut() };
     match op {
         KRX_OP_START => {
             let raw = unsafe {
@@ -124,22 +125,31 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 )
             };
             fill_bytes(raw, 0);
-            set_title(api, b"System Info");
+            set_title(api, b"Information");
             1
         }
         KRX_OP_EVENT => {
-            if param.is_null() {
-                0
-            } else {
-                on_event(api, st, unsafe { &*(param as *const KrxEvent) })
-            }
+            if param.is_null() { 0 } else { on_event(api, st, unsafe { &*(param as *const KrxEvent) }) }
         }
         KRX_OP_RENDER => {
             api.clear();
-            let _ = call_paged(api, PAGE_TOP, st, 0);
-            let _ = call_paged(api, PAGE_HW, st, 0);
-            let _ = call_paged(api, PAGE_ID, st, 0);
-            let _ = call_paged(api, PAGE_REG, st, 0);
+            // Viewport-culled P1 dispatch: only page in sections currently visible on screen!
+            let sy = st.cur_y;
+            if sy < 110 {
+                let _ = call_paged(api, PAGE_TOP, st, 0);
+            }
+            if sy + 64 >= 102 && sy < 196 {
+                let _ = call_paged(api, PAGE_HW, st, 0);
+            }
+            if sy + 64 >= 186 && sy < 284 {
+                let _ = call_paged(api, PAGE_ID, st, 0);
+            }
+            if sy + 64 >= 274 {
+                let _ = call_paged(api, PAGE_REG, st, 0);
+            }
+            api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
+            api.fill_rect(0, 62, 128, 2, COLOR_CLEAR);
+            api.draw_scrollbar(125, 10, 52, sy.max(0) as u16, CONTENT_H as u16, VIEW_H as u16);
             1
         }
         KRX_OP_EXIT => 1,
