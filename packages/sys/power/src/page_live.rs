@@ -160,7 +160,7 @@ Live Graph\0Load-Sag Test\0Cell Stats\0Auto Calibrate\0";
                 y,
                 len0: lbl.len() as u16,
                 len1: val.len() as u16,
-                extra: 0,
+                extra: 1,
                 w: 120,
                 h: 13,
                 a: flags,

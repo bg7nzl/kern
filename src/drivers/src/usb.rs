@@ -228,24 +228,35 @@ impl<B: UsbBus> UsbDriver<B> {
     }
 
     /// Update configured device identity (e.g. "Quansheng UV-K1 1D9E") for USB product descriptor.
+    /// Uses custom `tag` when configured, otherwise appends the last 2 bytes of `self.mac_addr` in hex.
     pub fn update_device_identity(&mut self, model: &str, tag: &str) {
         let m_bytes = utils::format::trim_ascii_bytes(model.as_bytes());
         let t_bytes = utils::format::trim_ascii_bytes(tag.as_bytes());
         let m_len = m_bytes.len().min(12);
-        let t_len = t_bytes.len().min(8);
+        let has_custom_tag = !t_bytes.is_empty() && t_bytes.iter().any(|&b| b != b'0');
+        let t_len = if has_custom_tag { t_bytes.len().min(8) } else { 0 };
 
         const PREFIX: &[u8] = b"Quansheng ";
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
         let dst = self.product_name.as_mut_ptr();
         unsafe {
             core::ptr::copy_nonoverlapping(PREFIX.as_ptr(), dst, PREFIX.len());
             let mut pos = PREFIX.len();
             core::ptr::copy_nonoverlapping(m_bytes.as_ptr(), dst.add(pos), m_len);
             pos += m_len;
+            *dst.add(pos) = b' ';
+            pos += 1;
             if t_len > 0 {
-                *dst.add(pos) = b' ';
-                pos += 1;
                 core::ptr::copy_nonoverlapping(t_bytes.as_ptr(), dst.add(pos), t_len);
                 pos += t_len;
+            } else {
+                let b4 = self.mac_addr[4];
+                let b5 = self.mac_addr[5];
+                *dst.add(pos) = HEX[(b4 >> 4) as usize];
+                *dst.add(pos + 1) = HEX[(b4 & 0xF) as usize];
+                *dst.add(pos + 2) = HEX[(b5 >> 4) as usize];
+                *dst.add(pos + 3) = HEX[(b5 & 0xF) as usize];
+                pos += 4;
             }
             self.product_len = pos as u8;
         }

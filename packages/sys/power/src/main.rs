@@ -9,7 +9,7 @@
 mod shared;
 
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    COLOR_CLEAR, KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
     KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_SHEET_SELECTED, key,
     krx_entry, nth_packed_slice, prop,
 };
@@ -156,8 +156,10 @@ fn step_nav(api: &KrxApiTable, st: &mut PowerState, dir: i8) {
             };
         }
         VIEW_CALIB => {
-            let next = (st.cal_ref_mv as i32) + (dir as i32) * 10;
-            st.cal_ref_mv = next.clamp(6000, 8600) as u16;
+            if st.cal_mode != 0 {
+                let next = (st.cal_ref_mv as i32) + (dir as i32) * 10;
+                st.cal_ref_mv = next.clamp(6000, 8600) as u16;
+            }
         }
         _ => {}
     }
@@ -189,6 +191,28 @@ fn on_confirm_home(api: &KrxApiTable, st: &mut PowerState) {
 }
 
 #[inline(never)]
+fn key_step(k: u8, view: u8, editing: bool, nav: u8) -> i8 {
+    let is_adj = view == VIEW_CALIB || (view == VIEW_HOME && editing);
+    let mut d: i8 = if k == key::UP || k == key::KEY2 || k == key::KEY4 || k == key::SIDE1 {
+        -1
+    } else if k == key::DOWN || k == key::KEY8 || k == key::KEY6 || k == key::SIDE2 {
+        1
+    } else {
+        0
+    };
+    if ((k == key::UP || k == key::DOWN) && nav != 0 && !is_adj)
+        || ((k == key::KEY2 || k == key::KEY8) && is_adj)
+    {
+        d = -d;
+    }
+    if view == VIEW_CALIB && (k == key::KEY4 || k == key::SIDE1 || k == key::KEY6 || k == key::SIDE2) {
+        d * 10
+    } else {
+        d
+    }
+}
+
+#[inline(never)]
 fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
     match ev.kind {
         KRX_EV_TICK => {
@@ -199,6 +223,24 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
                 redraw = true;
             }
             let dt = (ev.payload as u32).max(16);
+            if st.held_key != 0 {
+                let dtu = dt as u16;
+                if st.repeat_ms > dtu {
+                    st.repeat_ms -= dtu;
+                } else {
+                    let step = key_step(st.held_key - 1, st.view, st.editing != 0, api.prop_get(prop::NAV_LAYOUT));
+                    if step != 0 {
+                        step_nav(api, st, step);
+                        redraw = true;
+                    }
+                    let mut ms = 30u16 + (api.prop_get(prop::REPEAT_RATE).min(3) as u16) * 25;
+                    if api.prop_get(prop::FAST_SCROLL) != 0 && st.repeat_steps >= 4 {
+                        ms = (ms >> 1).max(20);
+                    }
+                    st.repeat_steps = st.repeat_steps.saturating_add(1);
+                    st.repeat_ms = ms;
+                }
+            }
             st.sample_ms = st.sample_ms.saturating_add(dt);
             if st.sample_ms >= 500 {
                 st.sample_ms -= 500;
@@ -222,13 +264,24 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
             1
         }
         KRX_EV_KEY => {
+            if ev.payload == key::STATE_RELEASED {
+                st.held_key = 0;
+                return 0;
+            }
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
-            let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
-            let is_adj = st.view == VIEW_CALIB || (st.view == VIEW_HOME && st.editing != 0);
+            let step = key_step(ev.key, st.view, st.editing != 0, api.prop_get(prop::NAV_LAYOUT));
+            if step != 0 {
+                st.held_key = ev.key.wrapping_add(1);
+                st.repeat_steps = 0;
+                st.repeat_ms = 250 + (api.prop_get(prop::HOLD_DELAY).min(3) as u16) * 125;
+                step_nav(api, st, step);
+                return 1;
+            }
             match ev.key {
                 key::EXIT => {
+                    st.held_key = 0;
                     if st.editing != 0 {
                         st.editing = 0;
                         let _ = call_page(api, PAGE_PREFS, st, 3);
@@ -241,37 +294,16 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
                         0
                     }
                 }
-                key::UP => {
-                    step_nav(api, st, if is_adj ^ flip { 1 } else { -1 });
-                    1
-                }
-                key::DOWN => {
-                    step_nav(api, st, if is_adj ^ flip { -1 } else { 1 });
-                    1
-                }
-                key::KEY2 => {
-                    step_nav(api, st, if is_adj { 1 } else { -1 });
-                    1
-                }
-                key::KEY8 => {
-                    step_nav(api, st, if is_adj { -1 } else { 1 });
-                    1
-                }
-                key::KEY4 | key::SIDE1 => {
-                    let step = if st.view == VIEW_CALIB { -10 } else { -1 };
-                    step_nav(api, st, step);
-                    1
-                }
-                key::KEY6 | key::SIDE2 => {
-                    let step = if st.view == VIEW_CALIB { 10 } else { 1 };
-                    step_nav(api, st, step);
-                    1
-                }
                 key::STAR => {
                     match st.view {
                         VIEW_GRAPH => step_nav(api, st, 1),
                         VIEW_TEST => st.load_mode = u8::from(st.load_mode == 0),
-                        VIEW_CALIB => { let _ = call_page(api, PAGE_CALIB, st, 2); }
+                        VIEW_CALIB => {
+                            st.cal_mode = u8::from(st.cal_mode == 0);
+                            if st.cal_mode != 0 && st.v_mv >= 6000 {
+                                st.cal_ref_mv = (st.v_mv / 10) * 10;
+                            }
+                        }
                         _ => {}
                     }
                     1
@@ -284,7 +316,10 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
                         }
                         VIEW_TEST => { let _ = call_page(api, PAGE_LAB, st, 1); }
                         VIEW_STATS => { let _ = call_page(api, PAGE_LAB, st, 3); }
-                        VIEW_CALIB => { let _ = call_page(api, PAGE_CALIB, st, 1); }
+                        VIEW_CALIB => {
+                            let cmd = if st.cal_mode == 0 { 2 } else { 1 };
+                            let _ = call_page(api, PAGE_CALIB, st, cmd);
+                        }
                         _ => {}
                     }
                     1
@@ -330,6 +365,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 _ => PAGE_CALIB,
             };
             let _ = call_page(api, pg, st, 0);
+            api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
             1
         }
         KRX_OP_EXIT => {

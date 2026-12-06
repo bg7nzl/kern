@@ -367,9 +367,6 @@ impl LauncherApp {
             }
             LauncherTarget::Shortcut(sc) => {
                 let _ = crate::services::post_event(sc.into());
-                if crate::services::config().audio.key_beep != 0 {
-                    crate::services::play_beep(crate::services::melody::BeepType::Click);
-                }
             }
             LauncherTarget::Package(_pkg_idx) => {
                 #[cfg(feature = "filesystem")]

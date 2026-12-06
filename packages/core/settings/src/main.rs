@@ -43,22 +43,21 @@ fn cur_count(st: &SharedState) -> u8 {
 }
 
 fn key_dir(k: u8, nav: u8, editing: bool) -> i8 {
-    let flip = editing ^ (nav != 0);
-    if k == key::UP {
-        if flip { 1 } else { -1 }
-    } else if k == key::DOWN {
-        if flip { -1 } else { 1 }
-    } else if k == key::KEY2 {
-        if editing { 1 } else { -1 }
-    } else if k == key::KEY8 {
-        if editing { -1 } else { 1 }
-    } else if k == key::KEY4 {
+    // UV-K1 (nav == 0): UP=◀ (-1), DOWN=▶ (+1) for BOTH list navigation and number editing.
+    // UV-K5 (nav != 0): vertical rocker flips in list nav; DOWN=▲ (+1) increases when editing.
+    let mut d: i8 = if k == key::UP || k == key::KEY2 || k == key::KEY4 {
         -1
-    } else if k == key::KEY6 {
+    } else if k == key::DOWN || k == key::KEY8 || k == key::KEY6 {
         1
     } else {
         0
+    };
+    if ((k == key::UP || k == key::DOWN) && nav != 0 && !editing)
+        || ((k == key::KEY2 || k == key::KEY8) && editing)
+    {
+        d = -d;
     }
+    d
 }
 
 #[inline(never)]

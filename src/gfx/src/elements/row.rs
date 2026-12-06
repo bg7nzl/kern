@@ -74,7 +74,7 @@ fn draw_row_right_value(
     let arrow_left = (s.flags & ROW_ARROW_LEFT) != 0;
     let arrow_right = (s.flags & ROW_ARROW_RIGHT) != 0;
     let val_right = if is_outline && (arrow_left || arrow_right) {
-        let arrow_y = s.y + i16::from(s.h >= 12) * 2 + i16::from(s.h < 12);
+        let arrow_y = s.y + if s.h >= 12 { 3 } else { 2 };
         if arrow_right {
             icons::draw_icon_8(canvas, right_edge - 8, arrow_y, icons::ARROW_RIGHT, tc);
         }
@@ -277,17 +277,25 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
             } else {
                 Color::Clear
             };
+            let thumb_dx = if is_sel && s.chevron_dx > 0 {
+                ((s.chevron_dx as u8) - 1).min(7)
+            } else if toggle_on {
+                7
+            } else {
+                0
+            };
+            let filled = thumb_dx >= 4;
             canvas.fill_rect(x0 + 1, y0, 12, 7, tc);
             canvas.fill_rect(x0, y0 + 1, 14, 5, tc);
-            if !toggle_on {
+            if !filled {
                 canvas.fill_rect(x0 + 1, y0 + 1, 12, 5, bg);
             }
             canvas.fill_rect(
-                x0 + if toggle_on { 9 } else { 2 },
+                x0 + 2 + thumb_dx,
                 y0 + 2,
                 3,
                 3,
-                if toggle_on { bg } else { tc },
+                if filled { bg } else { tc },
             );
         }
     } else if sw == 0 && has_chevron {
