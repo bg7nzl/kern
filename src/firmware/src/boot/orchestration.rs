@@ -210,11 +210,7 @@ fn boot_stage_security_check(
 
     #[cfg(not(feature = "passcode"))]
     {
-        let status = crate::security::sync_filesystem_security(hw.filesystem, passcode_state);
-        let mut msg = utils::format::InlineStr::<88>::new();
-        if let Some(title) = crate::security::format_storage_alert_message(status, &mut msg) {
-            crate::orchestrator::compositor::queue_system_alert(title, msg.as_str());
-        }
+        let _ = crate::security::sync_filesystem_security(hw.filesystem, passcode_state);
     }
     false
 }
