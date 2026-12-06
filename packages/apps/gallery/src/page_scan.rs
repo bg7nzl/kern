@@ -51,7 +51,7 @@ fn scan_media_dirs(api: &KrxApiTable, st: &mut GalleryState) {
     st.count = 0;
     st.thumb_cursor = 0;
     scan_one_dir(api, st, b"/user/media", 0);
-    scan_one_dir(api, st, b"/sys", 1);
+    scan_one_dir(api, st, b"/user/splash", 1);
     if st.sel >= st.count {
         st.sel = st.count.saturating_sub(1);
     }

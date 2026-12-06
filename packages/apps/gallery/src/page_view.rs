@@ -84,7 +84,7 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
         let by = 54 + st.hud_y;
         api.fill_rect(0, by, 128, 10, COLOR_FILL);
         let ty = by + 8;
-        if st.from_intent != 0 {
+        let nm: &[u8] = if st.from_intent != 0 {
             let plen = st.intent_len as usize;
             let mut start = 0usize;
             let mut k = 0usize;
@@ -94,19 +94,20 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
                 }
                 k += 1;
             }
-            let nm = subslice(&st.path_buf, start, plen);
-            api.draw_text(2, ty, subslice(nm, 0, nm.len().min(16)), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
-            api.draw_text(126, ty, b"[M]", FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
+            subslice(&st.path_buf, start, plen)
         } else {
             let name = unsafe { st.names.get_unchecked(idx) };
-            let nlen = cstr_len(name).min(14);
-            api.draw_text(2, ty, subslice(name, 0, nlen), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
-            let mut p = push_u16_dec(&mut st.fmt_buf, 0, (st.sel + 1) as u16, 1);
-            set_byte(&mut st.fmt_buf, p, b'/');
-            p = push_u16_dec(&mut st.fmt_buf, p + 1, st.count as u16, 1);
-            p = copy_bytes(&mut st.fmt_buf, p, b" [M]");
-            api.draw_text(126, ty, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
-        }
+            subslice(name, 0, cstr_len(name))
+        };
+        let mut p = if st.count > 1 { copy_bytes(&mut st.fmt_buf, 0, b"< ") } else { 0 };
+        p = copy_bytes(&mut st.fmt_buf, p, subslice(nm, 0, nm.len().min(13)));
+        api.draw_text(2, ty, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
+
+        let mut r = push_u16_dec(&mut st.fmt_buf, 0, (st.sel + 1) as u16, 1);
+        set_byte(&mut st.fmt_buf, r, b'/');
+        r = push_u16_dec(&mut st.fmt_buf, r + 1, st.count as u16, 1);
+        r = copy_bytes(&mut st.fmt_buf, r, if st.count > 1 { b" >" } else { b" [M]" });
+        api.draw_text(126, ty, subslice(&st.fmt_buf, 0, r), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
     }
 }
 

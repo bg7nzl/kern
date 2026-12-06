@@ -1,4 +1,4 @@
-//! P1 v2 Block 3 (`PAGE_OPS`): PackBits RLE Screenshot Capture, Action Sheet, Splash & Delete.
+//! P1 v2 Block 3 (`PAGE_OPS`): Native PackBits RLE Capture, Boot Splash Writer, Pick & Delete.
 #![no_std]
 #![no_main]
 
@@ -7,12 +7,11 @@ mod shared;
 use kern_sdk::{KrxApiTable, KrxDirEntry, krx_entry};
 use shared::*;
 
-/// PackBits RLE compress a 1024 B ST7565 framebuffer into `KRIM` format (`out`).
-fn encode_krim_rle(fb: &[u8], out: &mut [u8; 1056]) -> usize {
-    let _ = copy_bytes(out, 0, b"KRIM\x80\x40\x01\x00");
-
+/// Encode a 1024 B ST7565 framebuffer into Kern native headerless PackBits RLE.
+/// Directly readable by BOTH Gallery AND Kern's <10ms boot splash engine!
+fn encode_packbits_rle(fb: &[u8], out: &mut [u8; 1032]) -> usize {
     let mut si = 0usize;
-    let mut di = 8usize;
+    let mut di = 0usize;
     while si < 1024 && di + 2 < out.len() {
         let b0 = byte_at(fb, si);
         let mut run = 1usize;
@@ -20,13 +19,11 @@ fn encode_krim_rle(fb: &[u8], out: &mut [u8; 1056]) -> usize {
             run += 1;
         }
         if run >= 3 {
-            // Repeat run: header = (1 - run) as i8 as u8
-            set_byte(out, di, (1i16 - run as i16) as i8 as u8);
+            set_byte(out, di, (257usize - run) as u8);
             set_byte(out, di + 1, b0);
             di += 2;
             si += run;
         } else {
-            // Literal run until next >=3 repeat or 128 bytes
             let start = si;
             let mut lit = 0usize;
             while si < 1024 && lit < 128 {
@@ -52,12 +49,6 @@ fn encode_krim_rle(fb: &[u8], out: &mut [u8; 1056]) -> usize {
             }
         }
     }
-    // Fallback to raw KRIM if RLE somehow expanded past 1032 B
-    if di > 1032 {
-        set_byte(out, 6, 0);
-        let _ = copy_bytes(out, 8, fb);
-        return 1032;
-    }
     di
 }
 
@@ -68,9 +59,8 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
         return;
     }
     let fb_slice = unsafe { core::slice::from_raw_parts(fbp, 1024) };
-    let out_len = encode_krim_rle(fb_slice, &mut st.io_buf);
+    let out_len = encode_packbits_rle(fb_slice, &mut st.io_buf);
 
-    // Find next free slot shot_00.rle .. shot_99.rle
     let mut existing = 0u16;
     let mut ent = core::mem::MaybeUninit::<KrxDirEntry>::uninit();
     let ent_ref = unsafe { ent.assume_init_mut() };
@@ -79,9 +69,8 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
         off += 1;
         existing = if existing >= 99 { 0 } else { existing + 1 };
     }
-    let idx = existing;
     let mut p = copy_bytes(&mut st.path_buf, 0, b"/user/media/shot_");
-    p = push_u16_dec(&mut st.path_buf, p, idx, 2);
+    p = push_u16_dec(&mut st.path_buf, p, existing, 2);
     p = copy_bytes(&mut st.path_buf, p, b".rle");
 
     let ok = api.write_file(subslice(&st.path_buf, 0, p), subslice(&st.io_buf, 0, out_len));
@@ -93,15 +82,42 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
     }
 }
 
+/// Save current framebuffer as `/user/splash/gallery.rle` AND activate it in `/pref/display.cfg`.
+fn set_boot_splash(api: &KrxApiTable, st: &mut GalleryState) {
+    let fbp = fb_ptr(api);
+    if fbp.is_null() {
+        api.show_toast(b"Splash failed", 1000);
+        return;
+    }
+    let fb_slice = unsafe { core::slice::from_raw_parts(fbp, 1024) };
+    let out_len = encode_packbits_rle(fb_slice, &mut st.io_buf);
+    let spath = b"/user/splash/gallery.rle";
+    if !api.write_file(spath, subslice(&st.io_buf, 0, out_len)) {
+        api.show_toast(b"Splash write failed", 1100);
+        return;
+    }
+    // Activate in /pref/display.cfg (48 B: byte 7 = boot_splash_mode=1, bytes 13..44 = path, 44..48 = CRC32)
+    let cfg = subslice_mut(&mut st.sheet_buf, 0, 48);
+    if api.read_file(b"/pref/display.cfg", cfg) >= 48 {
+        set_byte(cfg, 7, 1);
+        fill_bytes(subslice_mut(cfg, 13, 44), 0);
+        let _ = copy_bytes(cfg, 13, spath);
+        let cb = api.crc32(subslice(cfg, 0, 44)).to_le_bytes();
+        let _ = copy_bytes(cfg, 44, &cb);
+        if api.write_file(b"/pref/display.cfg", cfg) {
+            let _ = api.reload_config();
+        }
+    }
+    api.show_toast(b"Boot splash active!", 1100);
+}
+
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut GalleryState) };
     match cmd as u8 {
-        CMD_OPS_CAPTURE => {
-            capture_screenshot(api, st);
-        }
+        CMD_OPS_CAPTURE => capture_screenshot(api, st),
         CMD_OPS_SHEET => {
             let tlen = copy_bytes(&mut st.sheet_buf, 0, b"Image Options");
             let oend = copy_bytes(
@@ -117,19 +133,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 false,
             );
         }
-        CMD_OPS_SPLASH => {
-            let fbp = fb_ptr(api);
-            let ok = if !fbp.is_null() {
-                let fb_slice = unsafe { core::slice::from_raw_parts(fbp, 1024) };
-                api.write_file(b"/sys/splash.raw", fb_slice)
-            } else {
-                false
-            };
-            api.show_toast(
-                if ok { b"Boot splash updated" } else { b"Splash write failed" },
-                1100,
-            );
-        }
+        CMD_OPS_SPLASH => set_boot_splash(api, st),
         CMD_OPS_ASK_DEL => {
             api.show_confirm(
                 MODAL_DELETE,
@@ -146,6 +150,13 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 let plen = build_entry_path(st, idx);
                 let ok = api.remove_file(subslice(&st.path_buf, 0, plen));
                 api.show_toast(if ok { b"Image deleted" } else { b"Delete failed" }, 1000);
+            }
+        }
+        CMD_OPS_PICK_DONE => {
+            if st.count > 0 {
+                let idx = (st.sel as usize).min(MAX_IMAGES - 1);
+                let plen = build_entry_path(st, idx);
+                let _ = api.ipc_handoff_put(HANDOFF_GALLERY_PATH, subslice(&st.path_buf, 0, plen));
             }
         }
         _ => {}

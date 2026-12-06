@@ -18,7 +18,7 @@ pub const VIEW_IMAGE: u8 = 1;
 pub const MODAL_ACTIONS: u8 = 60;
 pub const MODAL_DELETE: u8 = 61;
 
-/// IPC handoff slot for File Explorer -> Gallery image viewing intent.
+/// IPC handoff slot for File Explorer / SSTV -> Gallery image viewing & picking intents.
 pub const HANDOFF_GALLERY_PATH: u8 = 7;
 
 pub const CMD_OPS_CAPTURE: u8 = 0;
@@ -26,6 +26,7 @@ pub const CMD_OPS_SHEET: u8 = 1;
 pub const CMD_OPS_SPLASH: u8 = 2;
 pub const CMD_OPS_ASK_DEL: u8 = 3;
 pub const CMD_OPS_DO_DEL: u8 = 4;
+pub const CMD_OPS_PICK_DONE: u8 = 5;
 
 /// Maximum gallery entries indexed in memory (3x3 scrollable grid).
 pub const MAX_IMAGES: usize = 9;
@@ -114,7 +115,7 @@ pub fn detect_ext(name: &[u8]) -> u8 {
     }
 }
 
-/// Build full path for entry `idx` (`/user/media/<name>` or `/sys/<name>`, or intent path).
+/// Build full path for entry `idx` (`/user/media/<name>` or `/user/splash/<name>`, or intent path).
 #[inline(never)]
 pub fn build_entry_path(st: &mut GalleryState, idx: usize) -> usize {
     if st.from_intent != 0 {
@@ -122,7 +123,7 @@ pub fn build_entry_path(st: &mut GalleryState, idx: usize) -> usize {
     }
     let dir_id = unsafe { *st.dirs.get_unchecked(idx) };
     let name = unsafe { *st.names.get_unchecked(idx) };
-    let prefix: &[u8] = if dir_id == 1 { b"/sys/" } else { b"/user/media/" };
+    let prefix: &[u8] = if dir_id == 1 { b"/user/splash/" } else { b"/user/media/" };
     let p = copy_bytes(&mut st.path_buf, 0, prefix);
     let nlen = cstr_len(&name).min(16);
     copy_bytes(&mut st.path_buf, p, subslice(&name, 0, nlen))
@@ -184,53 +185,50 @@ pub fn decode_to_fb(src: &[u8], slen: usize, fmt: u8, fb: &mut [u8; 1024]) -> bo
         return slen >= 128 && blit_1bit_rows(src, slen, 0, 128, 64, 16, true, fb);
     }
     if fmt == FMT_KRIM {
-        if slen < 8
-            || byte_at(src, 0) != b'K'
-            || byte_at(src, 1) != b'R'
-            || byte_at(src, 2) != b'I'
-            || byte_at(src, 3) != b'M'
+        // Supports BOTH KRIM-headed .rle (fmt 0=raw, 1=PackBits) AND Kern native headerless PackBits .rle!
+        let mut si = 0usize;
+        if slen >= 8
+            && byte_at(src, 0) == b'K'
+            && byte_at(src, 1) == b'R'
+            && byte_at(src, 2) == b'I'
+            && byte_at(src, 3) == b'M'
         {
-            return false;
+            if byte_at(src, 6) == 0 {
+                let n = (slen - 8).min(1024);
+                let _ = copy_bytes(fb, 0, subslice(src, 8, 8 + n));
+                return true;
+            }
+            si = 8;
         }
-        let kind = byte_at(src, 6);
-        if kind == 0 {
-            let n = (slen - 8).min(1024);
-            let _ = copy_bytes(fb, 0, subslice(src, 8, 8 + n));
-            return true;
-        }
-        if kind == 1 {
-            let mut si = 8usize;
-            let mut di = 0usize;
-            while si < slen && di < 1024 {
-                let hdr = byte_at(src, si) as i8;
-                si += 1;
-                if hdr >= 0 {
-                    let cnt = (hdr as usize) + 1;
-                    let mut k = 0usize;
-                    while k < cnt && si < slen && di < 1024 {
-                        set_byte(fb, di, byte_at(src, si));
-                        si += 1;
-                        di += 1;
-                        k += 1;
-                    }
-                } else if hdr != -128 {
-                    let cnt = (1 - hdr as i16) as usize;
-                    if si >= slen {
-                        break;
-                    }
-                    let val = byte_at(src, si);
+        let mut di = 0usize;
+        while si < slen && di < 1024 {
+            let hdr = byte_at(src, si);
+            si += 1;
+            if hdr < 128 {
+                let cnt = (hdr as usize) + 1;
+                let mut k = 0usize;
+                while k < cnt && si < slen && di < 1024 {
+                    set_byte(fb, di, byte_at(src, si));
                     si += 1;
-                    let mut k = 0usize;
-                    while k < cnt && di < 1024 {
-                        set_byte(fb, di, val);
-                        di += 1;
-                        k += 1;
-                    }
+                    di += 1;
+                    k += 1;
+                }
+            } else if hdr != 128 {
+                let cnt = 257usize - (hdr as usize);
+                if si >= slen {
+                    break;
+                }
+                let val = byte_at(src, si);
+                si += 1;
+                let mut k = 0usize;
+                while k < cnt && di < 1024 {
+                    set_byte(fb, di, val);
+                    di += 1;
+                    k += 1;
                 }
             }
-            return di > 0;
         }
-        return false;
+        return di > 0;
     }
     if fmt == FMT_BMP {
         if slen < 62 || byte_at(src, 0) != b'B' || byte_at(src, 1) != b'M' {
@@ -334,7 +332,7 @@ pub struct GalleryState {
     pub names: [[u8; 16]; MAX_IMAGES],
     pub sizes: [u16; MAX_IMAGES],
     pub fmts: [u8; MAX_IMAGES],
-    pub dirs: [u8; MAX_IMAGES], // 0 = /user/media/, 1 = /sys/
+    pub dirs: [u8; MAX_IMAGES], // 0 = /user/media/, 1 = /user/splash/
     pub thumb_ready: [u8; MAX_IMAGES],
     pub thumbs: [[u8; THUMB_BYTES]; MAX_IMAGES],
     pub count: u8,
@@ -345,17 +343,20 @@ pub struct GalleryState {
     pub invert: u8,
     pub img_loaded: u8,
     pub from_intent: u8,
+    pub pick_mode: u8,
     pub intent_len: u8,
     pub intent_fmt: u8,
     pub hud_div: u8,
+    pub held_key: u8,
+    pub repeat_ms: u16,
     pub cur_y: i16,
     pub target_y: i16,
     pub slide_x: i16,
     pub hud_y: i16,      // 0 = visible at y=54, 12 = slid smoothly off-screen
     pub hud_target: i16, // 0 or 12
     pub hud_timer_ms: u16,
-    pub path_buf: [u8; 40],
-    pub fmt_buf: [u8; 32],
-    pub sheet_buf: [u8; 96],
-    pub io_buf: [u8; 1056],
+    pub path_buf: [u8; 32],
+    pub fmt_buf: [u8; 24],
+    pub sheet_buf: [u8; 76],
+    pub io_buf: [u8; 1032],
 }

@@ -71,7 +71,7 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
     let nlen = cstr_len(sel_name).min(13);
     api.draw_text(2, 62, subslice(sel_name, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     draw_key_badge(api, 66, 56, b"*", b"Snap");
-    draw_key_badge_right(api, 126, 56, b"M", b"View");
+    draw_key_badge_right(api, 126, 56, b"M", if st.pick_mode != 0 { b"Pick" } else { b"View" });
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {

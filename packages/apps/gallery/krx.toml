@@ -12,6 +12,7 @@ caps = [
     "KEYPAD",
     "AUDIO_OUTPUT",
     "PREFERENCES",
+    "HARDWARE_CRC",
     "STORAGE_READ",
     "STORAGE_WRITE",
 ]
@@ -32,6 +33,16 @@ label = "Screenshot"
 id = 2
 scope = ["SHORTCUT", "DRAWER"]
 label = "Gallery"
+
+[[action]]
+scope = ["HOOK"]
+hook = "media.view"
+label = "View Image"
+
+[[action]]
+scope = ["HOOK"]
+hook = "media.pick"
+label = "Pick Image"
 
 icon_8 = """
 .######.

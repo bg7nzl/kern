@@ -7,7 +7,7 @@ mod shared;
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
     KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED,
-    MODAL_RESULT_SHEET_SELECTED, key, krx_entry, prop,
+    MODAL_RESULT_SHEET_SELECTED, hook_id, key, krx_entry, prop,
 };
 use shared::*;
 
@@ -81,10 +81,36 @@ fn step_sel(api: &KrxApiTable, st: &mut GalleryState, delta: i8) {
 }
 
 #[inline(never)]
+fn nav_delta(k: u8, flip: bool, grid: bool) -> i8 {
+    let row_step: i8 = if grid { 3 } else { 1 };
+    match k {
+        key::UP => if flip { row_step } else { -row_step },
+        key::DOWN => if flip { -row_step } else { row_step },
+        key::KEY2 => -row_step,
+        key::KEY8 => row_step,
+        key::KEY4 | key::SIDE1 => -1,
+        key::KEY6 | key::SIDE2 => 1,
+        _ => 0,
+    }
+}
+
+#[inline(never)]
 fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
     if ev.kind == KRX_EV_TICK {
         let mut dirty = false;
         let dt = (ev.payload as u16).max(16);
+        if st.held_key != 0 {
+            if st.repeat_ms > dt {
+                st.repeat_ms -= dt;
+            } else {
+                let d = nav_delta(st.held_key - 1, api.prop_get(prop::NAV_LAYOUT) != 0, st.view == VIEW_GRID);
+                if d != 0 {
+                    step_sel(api, st, d);
+                    dirty = true;
+                }
+                st.repeat_ms = 55 + (api.prop_get(prop::REPEAT_RATE).min(3) as u16) * 25;
+            }
+        }
         if st.view == VIEW_GRID {
             if st.scanned == 0 {
                 st.scanned = 1;
@@ -166,6 +192,7 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
     if ev.kind == KRX_EV_KEY {
         let k = ev.key;
         if ev.payload == key::STATE_RELEASED {
+            st.held_key = 0;
             if k == key::EXIT {
                 if st.view == VIEW_IMAGE && st.from_intent == 0 {
                     st.view = VIEW_GRID;
@@ -173,7 +200,6 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
                     set_fullscreen_bar(api, st, false);
                     return 1;
                 }
-                // Root grid (or intent return): pop cleanly on EXIT key-up
                 set_fullscreen_bar(api, st, false);
                 return 0;
             }
@@ -183,75 +209,48 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             return 0;
         }
         if k == key::EXIT {
+            st.held_key = 0;
             return 1;
         }
         let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
-        if st.view == VIEW_GRID {
-            match k {
-                key::UP => {
-                    step_sel(api, st, if flip { 3 } else { -3 });
-                    1
-                }
-                key::DOWN => {
-                    step_sel(api, st, if flip { -3 } else { 3 });
-                    1
-                }
-                key::KEY2 => {
-                    step_sel(api, st, -3);
-                    1
-                }
-                key::KEY8 => {
-                    step_sel(api, st, 3);
-                    1
-                }
-                key::KEY4 | key::SIDE1 => {
-                    step_sel(api, st, -1);
-                    1
-                }
-                key::KEY6 | key::SIDE2 => {
-                    step_sel(api, st, 1);
-                    1
-                }
-                key::STAR => {
-                    let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);
-                    st.scanned = 0;
-                    st.thumb_cursor = 0;
-                    1
-                }
-                key::MENU | key::KEY5 => {
-                    if st.count > 0 {
-                        enter_viewer(api, st);
-                    }
-                    1
-                }
-                _ => 0,
+        let d = nav_delta(k, flip, st.view == VIEW_GRID);
+        if d != 0 {
+            st.held_key = k.wrapping_add(1);
+            st.repeat_ms = 220;
+            if st.view == VIEW_IMAGE {
+                wake_hud(api, st);
             }
+            step_sel(api, st, d);
+            return 1;
+        }
+        if st.view == VIEW_GRID {
+            if k == key::STAR {
+                let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);
+                st.scanned = 0;
+                st.thumb_cursor = 0;
+                return 1;
+            }
+            if (k == key::MENU || k == key::KEY5) && st.count > 0 {
+                if st.pick_mode != 0 {
+                    let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_PICK_DONE);
+                    return 0;
+                }
+                enter_viewer(api, st);
+                return 1;
+            }
+            return 0;
         } else {
-            // Any key slides HUD bar smoothly back up!
             let was_hidden = st.hud_y >= 10;
             wake_hud(api, st);
-            match k {
-                key::UP | key::KEY4 | key::SIDE1 => {
-                    step_sel(api, st, -1);
-                    1
+            if k == key::STAR {
+                if !was_hidden {
+                    st.hud_target = 12;
+                    st.hud_timer_ms = 0;
                 }
-                key::DOWN | key::KEY6 | key::SIDE2 => {
-                    step_sel(api, st, 1);
-                    1
-                }
-                key::STAR => {
-                    if !was_hidden {
-                        st.hud_target = 12;
-                        st.hud_timer_ms = 0;
-                    }
-                    1
-                }
-                key::MENU | key::KEY5 => {
-                    let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_SHEET);
-                    1
-                }
-                _ => 1,
+            } else if k == key::MENU || k == key::KEY5 {
+                let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_SHEET);
             }
+            return 1;
         }
     } else {
         0
@@ -274,7 +273,13 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);
                 return 0;
             }
-            // Check for File Explorer image viewing intent (handled in PAGE_GRID to keep root lean)
+            // Hook "media.pick": open Gallery in image-picker mode (returns path via IPC handoff slot 7)
+            if (param as usize) == hook_id(b"media.pick") as usize {
+                st.pick_mode = 1;
+                set_title(api, b"Pick Image");
+                return 1;
+            }
+            // Check for File Explorer / "media.view" image viewing intent
             if run_pg(api, st, PAGE_GRID, 250) != 0 {
                 enter_viewer(api, st);
                 return 1;
