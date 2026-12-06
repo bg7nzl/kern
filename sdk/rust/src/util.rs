@@ -4,8 +4,8 @@
 //! `KrxStatusBar`, and `P1 v2` page-trampoline boilerplate across userland packages.
 
 use crate::{
-    KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE, KrxApiTable, KrxStatusBar,
-    Op, div_rem_10_u16, sub,
+    KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE, KrxApiTable, KrxStatusBar, Op,
+    div_rem_10_u16, sub,
 };
 
 #[inline(always)]
@@ -152,7 +152,12 @@ pub const fn chain_page(page_id: u8, cmd: u8, arg: u8) -> u32 {
 /// Invoke a `P1 v2` demand-paged 2 KiB block with a typed `&mut S` shared state pointer.
 #[inline]
 pub fn call_paged<S>(api: &KrxApiTable, page_id: u8, st: &mut S, cmd: u8) -> u32 {
-    let addr = api.call_op(Op::ProcExec, sub::proc_exec::PAGED_FAULT as usize, page_id as usize, 0);
+    let addr = api.call_op(
+        Op::ProcExec,
+        sub::proc_exec::PAGED_FAULT as usize,
+        page_id as usize,
+        0,
+    );
     if addr == 0 {
         return 0;
     }
@@ -169,7 +174,14 @@ pub fn call_paged<S>(api: &KrxApiTable, page_id: u8, st: &mut S, cmd: u8) -> u32
 pub fn draw_key_badge_box(api: &KrxApiTable, x: i16, y: i16, key: &[u8]) -> i16 {
     let kw = api.measure_text(key, crate::FONT_TOMTHUMB) + 4;
     api.fill_rect(x, y, kw as u8, 7, crate::COLOR_FILL);
-    api.draw_text(x + 2, y + 5, key, crate::FONT_TOMTHUMB, crate::COLOR_CLEAR, crate::ALIGN_LEFT);
+    api.draw_text(
+        x + 2,
+        y + 5,
+        key,
+        crate::FONT_TOMTHUMB,
+        crate::COLOR_CLEAR,
+        crate::ALIGN_LEFT,
+    );
     kw
 }
 

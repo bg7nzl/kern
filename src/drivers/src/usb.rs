@@ -712,7 +712,9 @@ impl<B: UsbBus> UsbDriver<B> {
         if !is_mac {
             // SAFETY: `ep0_start_string_transfer` streams bytes directly into the EP0 FIFO
             // without mutating `self.serial_id`.
-            let s = unsafe { core::slice::from_raw_parts(self.serial_id.as_ptr(), self.serial_id.len()) };
+            let s = unsafe {
+                core::slice::from_raw_parts(self.serial_id.as_ptr(), self.serial_id.len())
+            };
             self.ep0_start_string_transfer(s, max_len);
             return;
         }

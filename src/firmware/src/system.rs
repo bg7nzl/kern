@@ -136,8 +136,8 @@ fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
     hw.key_scanner.scan_with_dt(dt);
     let admit = admits_physical_input();
     let raw_mask = hw.key_scanner.poll_raw_mask();
-    let release_guard =
-        admit && headless::waiting_escape_release(raw_mask != 0 || hw.key_scanner.is_any_key_down());
+    let release_guard = admit
+        && headless::waiting_escape_release(raw_mask != 0 || hw.key_scanner.is_any_key_down());
     let mut had_event = false;
     while let Some((code, state)) = hw.key_scanner.pop_event() {
         // Headless: the matrix keeps being scanned (debounce state stays coherent) but no

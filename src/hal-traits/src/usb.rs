@@ -1,6 +1,6 @@
 //! Portable USB 2.0 Full-Speed Device Controller hardware bus trait.
 //!
-//! Decouples `drivers::usb::UsbDriver` from MCU-specific PAC/HAL registers and BSP identity.
+//! Decouples USB device drivers from MCU-specific PAC/HAL registers and BSP identity.
 
 pub trait UsbBus {
     fn reg_read(&self, off: usize) -> u8;

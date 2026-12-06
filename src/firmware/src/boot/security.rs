@@ -203,8 +203,17 @@ impl PinPrompt {
         use gfx::assets::{Font, TextStyle};
         canvas.clear();
         canvas.fill_rect(0, 0, 128, 10, true);
-        canvas.draw_text(3, 2, "Enter Passcode", TextStyle::new(Font::TomThumb).inverted());
-        let slots = if self.expose_len { self.max_len } else { self.len.max(4) };
+        canvas.draw_text(
+            3,
+            2,
+            "Enter Passcode",
+            TextStyle::new(Font::TomThumb).inverted(),
+        );
+        let slots = if self.expose_len {
+            self.max_len
+        } else {
+            self.len.max(4)
+        };
         let w = (slots as i16) * 10;
         let x0 = (128 - w) / 2;
         for i in 0..slots {

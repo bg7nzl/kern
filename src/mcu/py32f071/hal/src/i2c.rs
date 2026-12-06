@@ -1,7 +1,6 @@
 use embedded_hal::digital::{InputPin, OutputPin};
 use embedded_hal::i2c::{Error, ErrorKind, ErrorType, I2c, Operation};
 
-#[allow(dead_code)]
 pub struct BitbangI2c<SCL, SDA> {
     scl: SCL,
     sda: SDA,

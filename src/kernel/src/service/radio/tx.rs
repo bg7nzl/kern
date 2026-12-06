@@ -280,9 +280,7 @@ impl TxPowerGovernor {
         {
             self.thermal_folded = true;
             0u8
-        } else if env.mcu_temp_deci_c >= 700
-            || (self.thermal_folded && env.mcu_temp_deci_c > 670)
-        {
+        } else if env.mcu_temp_deci_c >= 700 || (self.thermal_folded && env.mcu_temp_deci_c > 670) {
             self.thermal_folded = true;
             1u8
         } else {

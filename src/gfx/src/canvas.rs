@@ -1142,14 +1142,15 @@ mod tests {
         let mut base = Canvas::new();
         for p in 0..8 {
             for c in 0..LCD_WIDTH {
-                base.buffer[p][c] = ((p as u8).wrapping_mul(37))
-                    ^ ((c as u8).wrapping_mul(13))
-                    ^ 0xA5;
+                base.buffer[p][c] =
+                    ((p as u8).wrapping_mul(37)) ^ ((c as u8).wrapping_mul(13)) ^ 0xA5;
             }
         }
         // Exhaustive bit-exact verification against scalar pixel oracle across all dy/fill combos.
         for &fill in &[0x00u8, 0xFFu8, 0x5Au8] {
-            for &dy in &[-64i8, -63, -17, -16, -9, -8, -7, -3, -1, 1, 3, 7, 8, 9, 16, 17, 63, 64] {
+            for &dy in &[
+                -64i8, -63, -17, -16, -9, -8, -7, -3, -1, 1, 3, 7, 8, 9, 16, 17, 63, 64,
+            ] {
                 let mut got = base;
                 got.scroll_vertical(dy, fill);
 
@@ -1162,7 +1163,11 @@ mod tests {
                     let bit_shift = abs_dy & 7;
                     let down = dy > 0;
                     for p in 0..8usize {
-                        let has_src = if down { p >= page_shift } else { p + page_shift < 8 };
+                        let has_src = if down {
+                            p >= page_shift
+                        } else {
+                            p + page_shift < 8
+                        };
                         if !has_src {
                             want[p].fill(fill);
                             continue;
@@ -1184,7 +1189,10 @@ mod tests {
                         }
                     }
                 }
-                assert_eq!(got.buffer, want, "SWAR vertical scroll mismatch for dy={dy} fill={fill:#x}");
+                assert_eq!(
+                    got.buffer, want,
+                    "SWAR vertical scroll mismatch for dy={dy} fill={fill:#x}"
+                );
             }
             for &dx in &[-128i8, -65, -4, -1, 1, 4, 65, 127] {
                 let mut got = base;
@@ -1200,7 +1208,10 @@ mod tests {
                         }
                     }
                 }
-                assert_eq!(got.buffer, want, "horizontal scroll mismatch for dx={dx} fill={fill:#x}");
+                assert_eq!(
+                    got.buffer, want,
+                    "horizontal scroll mismatch for dx={dx} fill={fill:#x}"
+                );
             }
         }
     }
@@ -1231,7 +1242,10 @@ mod tests {
                         want.draw_pixel(px, py, color);
                     }
                 }
-                assert_eq!(got.buffer, want.buffer, "fill_rect mismatch ({x},{y},{w},{h}) {color:?}");
+                assert_eq!(
+                    got.buffer, want.buffer,
+                    "fill_rect mismatch ({x},{y},{w},{h}) {color:?}"
+                );
             }
         }
     }

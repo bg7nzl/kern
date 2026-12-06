@@ -220,7 +220,11 @@ impl<const N: usize> SwapDedupTracker<N> {
     /// or `None` if the chunk is dirty and must be programmed.
     #[inline]
     pub fn lookup_unchanged(&self, idx: usize, crc32: u32) -> Option<u16> {
-        if idx < N && idx < 32 && (self.valid_mask & (1u32 << idx)) != 0 && self.prev_crc[idx] == crc32 {
+        if idx < N
+            && idx < 32
+            && (self.valid_mask & (1u32 << idx)) != 0
+            && self.prev_crc[idx] == crc32
+        {
             Some(self.ring_page[idx])
         } else {
             None
@@ -246,7 +250,15 @@ mod swap_ring_tests {
         assert_eq!(core::mem::size_of::<SwapPageHdr>(), 16);
         assert_eq!(core::mem::size_of::<ParkedFrame>(), 64);
 
-        let hdr = SwapPageHdr::new(3, SWAP_PAGE_FLAG_COMMIT | SWAP_PAGE_FLAG_PERSIST, 7, 0, 128, 0xBEEF, 0x1234_5678);
+        let hdr = SwapPageHdr::new(
+            3,
+            SWAP_PAGE_FLAG_COMMIT | SWAP_PAGE_FLAG_PERSIST,
+            7,
+            0,
+            128,
+            0xBEEF,
+            0x1234_5678,
+        );
         assert!(hdr.is_valid());
         assert_eq!(hdr.pid, 3);
         assert_eq!(hdr.generation, 7);

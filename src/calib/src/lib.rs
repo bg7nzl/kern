@@ -244,21 +244,7 @@ pub struct AutoSqlResult {
     pub floor_glitch: u8,
 }
 
-fn insertion_sort_u16(slice: &mut [u16]) {
-    let mut i = 1;
-    while i < slice.len() {
-        let key = slice[i];
-        let mut j = i;
-        while j > 0 && slice[j - 1] > key {
-            slice[j] = slice[j - 1];
-            j -= 1;
-        }
-        slice[j] = key;
-        i += 1;
-    }
-}
-
-fn insertion_sort_u8(slice: &mut [u8]) {
+fn insertion_sort<T: Ord + Copy>(slice: &mut [T]) {
     let mut i = 1;
     while i < slice.len() {
         let key = slice[i];
@@ -295,9 +281,9 @@ pub fn calibrate_squelch_from_noise_floor(
         noise[i] = samples[i].noise;
         glitch[i] = samples[i].glitch;
     }
-    insertion_sort_u16(&mut rssi[..n]);
-    insertion_sort_u8(&mut noise[..n]);
-    insertion_sort_u8(&mut glitch[..n]);
+    insertion_sort(&mut rssi[..n]);
+    insertion_sort(&mut noise[..n]);
+    insertion_sort(&mut glitch[..n]);
 
     let p25 = rssi[n / 4];
     let p75 = rssi[(n * 3) / 4];
@@ -957,8 +943,9 @@ mod tests {
         // 1. Real-world QK1825100500011.dat corruption: 0x000..0x00B clobbered with battery ADC words
         let mut raw = [0xFFu8; 512];
         let mut cal = *CalibrationBlock::from_bytes(&raw);
-        cal.squelch_uhf.open_rssi[..12]
-            .copy_from_slice(&[0xFA, 0x08, 0xFC, 0x08, 0x4C, 0x08, 0xA0, 0x08, 0xFA, 0x08, 0x28, 0x0A]);
+        cal.squelch_uhf.open_rssi[..12].copy_from_slice(&[
+            0xFA, 0x08, 0xFC, 0x08, 0x4C, 0x08, 0xA0, 0x08, 0xFA, 0x08, 0x28, 0x0A,
+        ]);
         cal.squelch_uhf.close_rssi[..10]
             .copy_from_slice(&[0x05, 0x50, 0x52, 0x54, 0x56, 0x58, 0x5A, 0x5C, 0x5F, 0x62]);
         cal.squelch_vhf.open_rssi[..10]
@@ -972,9 +959,21 @@ mod tests {
 
         let mask = cal.sanitize_in_place();
         assert_ne!(mask & CALIB_REPAIR_UHF_SQL, 0);
-        assert_eq!(mask & CALIB_REPAIR_VHF_SQL, 0, "intact VHF squelch must not be modified");
-        assert_ne!(mask & CALIB_REPAIR_TX_POWER, 0, "erased 0xFF TX PA bias must be clamped");
-        assert_ne!(mask & CALIB_REPAIR_XTAL, 0, "erased -1 XTAL must reset to 0");
+        assert_eq!(
+            mask & CALIB_REPAIR_VHF_SQL,
+            0,
+            "intact VHF squelch must not be modified"
+        );
+        assert_ne!(
+            mask & CALIB_REPAIR_TX_POWER,
+            0,
+            "erased 0xFF TX PA bias must be clamped"
+        );
+        assert_ne!(
+            mask & CALIB_REPAIR_XTAL,
+            0,
+            "erased -1 XTAL must reset to 0"
+        );
         assert_eq!(cal.xtal_freq_low, 0);
         // UHF squelch-open reconstructed cleanly from intact close_rssi + 3
         let sq = cal.get_squelch_thresholds(433_500_000, 3);
@@ -1006,12 +1005,19 @@ mod tests {
         // 1. Calibrationless VREFINT-anchored battery voltage compensates for LDO rail droop
         assert_eq!(calculate_battery_mv_vrefint(2227, 3300), 7600);
         let under_droop = calculate_battery_mv_vrefint(2371, 3100);
-        assert!((7595..=7605).contains(&under_droop), "expected ~7600 mV, got {under_droop}");
+        assert!(
+            (7595..=7605).contains(&under_droop),
+            "expected ~7600 mV, got {under_droop}"
+        );
         assert_eq!(calculate_battery_mv_vrefint(0, 3300), 0);
 
         // 2. Auto-SQL adapts cleanly to both 2025 (~74 floor) and 2026 (+8 dB LNA, ~90 floor) boards
         //    AND rejects 3 huge impulsive EMI spikes out of 16 readings
-        let mut samples_2025 = [NoiseFloorSample { rssi: 74, noise: 48, glitch: 22 }; 16];
+        let mut samples_2025 = [NoiseFloorSample {
+            rssi: 74,
+            noise: 48,
+            glitch: 22,
+        }; 16];
         samples_2025[2].rssi = 230; // EMI spike
         samples_2025[9].rssi = 210; // EMI spike
         samples_2025[14].rssi = 240; // EMI spike
@@ -1022,7 +1028,11 @@ mod tests {
         assert_eq!(res25.squelch.open_rssi[9], 105);
         assert_eq!(res25.squelch.close_rssi[9], 102);
 
-        let samples_2026 = [NoiseFloorSample { rssi: 90, noise: 46, glitch: 20 }; 16];
+        let samples_2026 = [NoiseFloorSample {
+            rssi: 90,
+            noise: 46,
+            glitch: 20,
+        }; 16];
         let res26 = calibrate_squelch_from_noise_floor(&samples_2026, 0x0A).unwrap();
         assert_eq!(res26.floor_rssi, 90);
         assert_eq!(res26.squelch.open_rssi[1], 97);
@@ -1030,12 +1040,20 @@ mod tests {
         assert!(res26.squelch.open_rssi[5] > res25.squelch.open_rssi[5]);
 
         // 3. Refuses to calibrate on an active strong carrier or fading signal
-        let carrier = [NoiseFloorSample { rssi: 180, noise: 10, glitch: 4 }; 16];
+        let carrier = [NoiseFloorSample {
+            rssi: 180,
+            noise: 10,
+            glitch: 4,
+        }; 16];
         assert_eq!(
             calibrate_squelch_from_noise_floor(&carrier, 0x0A),
             Err(AutoSqlError::SignalPresent)
         );
-        let mut fading = [NoiseFloorSample { rssi: 70, noise: 45, glitch: 20 }; 16];
+        let mut fading = [NoiseFloorSample {
+            rssi: 70,
+            noise: 45,
+            glitch: 20,
+        }; 16];
         for s in fading.iter_mut().skip(8) {
             s.rssi = 115;
         }

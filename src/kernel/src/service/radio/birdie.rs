@@ -143,8 +143,16 @@ mod tests {
         );
 
         // Beat-shift requested only when USB is disconnected
-        assert!(BirdieGuard::needs_beat_shift(144_000_000, 48_000_000, false));
-        assert!(!BirdieGuard::needs_beat_shift(144_000_000, 48_000_000, true));
+        assert!(BirdieGuard::needs_beat_shift(
+            144_000_000,
+            48_000_000,
+            false
+        ));
+        assert!(!BirdieGuard::needs_beat_shift(
+            144_000_000,
+            48_000_000,
+            true
+        ));
     }
 
     #[test]

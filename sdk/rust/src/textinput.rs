@@ -102,9 +102,7 @@ pub fn take_result_with_scratch(
     }
     let tag = byte_at(scratch, 0);
     let confirmed = byte_at(scratch, 1) != 0;
-    let t_len = (byte_at(scratch, 2) as usize)
-        .min(n - 3)
-        .min(out_buf.len());
+    let t_len = (byte_at(scratch, 2) as usize).min(n - 3).min(out_buf.len());
     let _ = copy_bytes(out_buf, 0, subslice(scratch, 3, 3 + t_len));
     Some((tag, confirmed, t_len))
 }

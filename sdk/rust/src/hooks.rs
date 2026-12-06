@@ -105,11 +105,7 @@ fn rd_u16_le(buf: &[u8], off: usize) -> u16 {
 /// `target_hook_id` (or ALL hooks if `target_hook_id == 0`), streaming sections with a
 /// 24-byte stack buffer (zero large stack frames, handles headers of any size).
 #[inline(never)]
-pub fn scan_hooks(
-    api: &KrxApiTable,
-    target_hook_id: u16,
-    out: &mut [KrxHookEntry],
-) -> usize {
+pub fn scan_hooks(api: &KrxApiTable, target_hook_id: u16, out: &mut [KrxHookEntry]) -> usize {
     if out.is_empty() {
         return 0;
     }

@@ -80,7 +80,9 @@ pub fn push_krx_return(path: &str, nav: &[u8]) {
         return;
     }
     unsafe {
-        let frames = (*core::ptr::addr_of_mut!(KRX_RET_FRAMES)).as_mut_ptr().cast::<KrxReturnFrame>();
+        let frames = (*core::ptr::addr_of_mut!(KRX_RET_FRAMES))
+            .as_mut_ptr()
+            .cast::<KrxReturnFrame>();
         let mut idx = KRX_RET_DEPTH as usize;
         if idx >= 4 {
             // Shift oldest out when stack is full
@@ -107,11 +109,14 @@ fn pop_krx_return() -> Option<(&'static str, &'static [u8])> {
             return None;
         }
         KRX_RET_DEPTH -= 1;
-        let frames = (*core::ptr::addr_of!(KRX_RET_FRAMES)).as_ptr().cast::<KrxReturnFrame>();
+        let frames = (*core::ptr::addr_of!(KRX_RET_FRAMES))
+            .as_ptr()
+            .cast::<KrxReturnFrame>();
         let slot = &*frames.add(KRX_RET_DEPTH as usize);
         let pl = (slot.path_len as usize).min(32);
         let nl = (slot.nav_len as usize).min(16);
-        let path = core::str::from_utf8_unchecked(core::slice::from_raw_parts(slot.path.as_ptr(), pl));
+        let path =
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(slot.path.as_ptr(), pl));
         let nav = core::slice::from_raw_parts(slot.nav.as_ptr(), nl);
         Some((path, nav))
     }
@@ -130,7 +135,9 @@ pub(crate) fn launch_krx_shortcut_arg(path: &str, action_id: u32) -> bool {
     unsafe {
         core::ptr::copy_nonoverlapping(pb.as_ptr(), path_copy.as_mut_ptr(), plen);
     }
-    let safe_path = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(path_copy.as_ptr(), plen)) };
+    let safe_path = unsafe {
+        core::str::from_utf8_unchecked(core::slice::from_raw_parts(path_copy.as_ptr(), plen))
+    };
     if let Err(err) = crate::runtime::launch_krx_package(safe_path, action_id) {
         crate::runtime::show_launch_error_dialog(safe_path, err);
         crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Error);

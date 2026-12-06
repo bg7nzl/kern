@@ -118,7 +118,7 @@ pub unsafe extern "C" fn HardFault() -> ! {
         "ldr r7, =0xE000ED04",
         "ldr r7, [r7]",
         "stm r3!, {{r4-r7}}",
-        "ldr r4, ={extra_magic}",
+        "ldr r4, ={extra_ident}",
         "str r4, [r3]",
         "mov r0, lr",
         "movs r1, #4",
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn HardFault() -> ! {
         host_sp = sym crate::runtime::fault::FAULT_HOST_SP,
         try_contain = sym crate::runtime::fault::try_contain_app_fault,
         extra = sym crate::FAULT_EXTRA,
-        extra_magic = const FaultExtraRegs::FAULT_EXTRA_IDENT,
+        extra_ident = const FaultExtraRegs::FAULT_EXTRA_IDENT,
         inner = sym hard_fault_inner,
     );
 }
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn HardFault() -> ! {
         "ldr r7, =0xE000ED04",
         "ldr r7, [r7]",
         "stm r3!, {{r4-r7}}",
-        "ldr r4, ={extra_magic}",
+        "ldr r4, ={extra_ident}",
         "str r4, [r3]",
         "mov r0, lr",
         "movs r1, #4",
@@ -181,7 +181,7 @@ pub unsafe extern "C" fn HardFault() -> ! {
         "ldr r2, ={inner}",
         "bx r2",
         extra = sym crate::FAULT_EXTRA,
-        extra_magic = const FaultExtraRegs::FAULT_EXTRA_IDENT,
+        extra_ident = const FaultExtraRegs::FAULT_EXTRA_IDENT,
         inner = sym hard_fault_inner,
     );
 }

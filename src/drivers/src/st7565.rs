@@ -56,13 +56,6 @@ impl<B: CommandDisplayBus> St7565<B> {
         self.bus.cs_high();
     }
 
-    #[allow(dead_code)]
-    #[inline(always)]
-    fn write_data(&mut self, data: u8) {
-        self.bus.dc_high();
-        self.bus.write_byte(data);
-    }
-
     fn send_cmds(&mut self, cmds: &[u8]) {
         self.bus.cs_low();
         self.bus.dc_low();
