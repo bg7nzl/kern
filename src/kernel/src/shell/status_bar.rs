@@ -212,16 +212,21 @@ impl StatusBarDirtyTracker {
         self.valid = false;
     }
 
+    /// Returns `true` if raw `digest` changed since the last committed render, updating the cached digest.
+    #[inline]
+    pub fn check_digest(&mut self, digest: u64) -> bool {
+        if self.valid && self.last_digest == digest {
+            return false;
+        }
+        self.last_digest = digest;
+        self.valid = true;
+        true
+    }
+
     /// Returns `true` if `(ind, ctx)` changed since the last committed render, updating the cached digest.
     #[inline]
     pub fn check_and_commit(&mut self, ind: &SystemIndicators, ctx: StatusBarContext) -> bool {
-        let d = ind.dirty_digest(ctx);
-        if self.valid && self.last_digest == d {
-            return false;
-        }
-        self.last_digest = d;
-        self.valid = true;
-        true
+        self.check_digest(ind.dirty_digest(ctx))
     }
 }
 

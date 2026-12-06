@@ -73,7 +73,7 @@ pub unsafe fn unwind_guest_fault(kind: Exception, op: u8) -> ! {
         cortex_m::interrupt::disable();
         GUEST_IN_FLIGHT = 0;
     }
-    bsp::bk4829_fault_quench();
+    <bsp::BspSafety as bsp::BoardSafety>::emergency_tx_off(&mut bsp::BspSafety);
     let pid = unsafe {
         let p = LOADED_PKG_PID;
         if p != 0 {
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn try_contain_app_fault(frame: *mut u32, is_stack_ovf: u3
     unsafe {
         GUEST_IN_FLIGHT = 0;
     }
-    bsp::bk4829_fault_quench();
+    <bsp::BspSafety as bsp::BoardSafety>::emergency_tx_off(&mut bsp::BspSafety);
 
     let sp = frame as u32;
     if sp < 0x2000_0000 || sp > (0x2000_4000 - 32) || (sp & 3) != 0 {

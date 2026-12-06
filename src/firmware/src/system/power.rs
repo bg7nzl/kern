@@ -17,13 +17,8 @@ fn is_plugged_in(hw: &SystemHardware) -> bool {
 }
 
 fn drain_keypad_matrix(hw: &mut SystemHardware) {
-    while hw.key_scanner.poll_matrix().is_some() {
-        py32_hal::wdt::Watchdog::feed();
-        py32_hal::delay::delay_ms(10);
-    }
-    hw.key_scanner.reset_gpio_pins();
+    crate::boot::storage::wait_keys_released(&mut hw.key_scanner);
     hw.orchestrator.reset_hold_tracking();
-    hw.key_scanner.clear();
 }
 
 const WAKE_HOLD_STEPS: u8 = 20; // ~20 x 50 ms (~1.0 s) hold to wake
@@ -333,7 +328,13 @@ pub(super) fn handle_one_second_tick(hw: &mut SystemHardware, low_batt_warning_t
     let now = py32_hal::delay::millis();
     let is_remote = is_remote_control_active(hw, now);
     super::remote::enforce_tx_failsafe(hw, now);
-    if is_plugged || is_remote || hw.backlight.is_active() || hw.audio.is_active() {
+    if is_plugged
+        || is_remote
+        || hw.backlight.is_active()
+        || drivers::backlight::needs_software_pwm()
+        || hw.audio.is_active()
+        || !hw.key_scanner.is_quiescent()
+    {
         pwr.notify_activity();
     }
 

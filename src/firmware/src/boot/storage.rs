@@ -147,8 +147,7 @@ fn finish_calib_or_warn(
     radio.set_status_led(bsp::StatusLed::Off);
 }
 
-#[cfg(feature = "filesystem")]
-fn wait_keys_released(key_scanner: &mut KeypadScanner<bsp::BspKeyMatrix>) {
+pub(crate) fn wait_keys_released(key_scanner: &mut KeypadScanner<bsp::BspKeyMatrix>) {
     while key_scanner.poll_matrix().is_some() {
         bsp::Board::wdt_feed();
         py32_hal::delay::delay_ms(10);

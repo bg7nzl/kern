@@ -241,6 +241,10 @@ pub fn draw_status_bar_cfg(canvas: &mut gfx::Canvas, config: &kernel::app::Statu
     }
 }
 
+static mut STATUS_BAR_TRACKER: kernel::shell::status_bar::StatusBarDirtyTracker =
+    kernel::shell::status_bar::StatusBarDirtyTracker::new();
+static mut STATUS_BAR_LAST_LIMIT: i16 = 126;
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn draw_status_bar_right_raw(
@@ -258,7 +262,7 @@ pub fn draw_status_bar_right_raw(
         | (pwr.is_charging() as u8)
         | (((pwr.is_low() || pct == 0) as u8) << 1)
         | ((is_usb as u8) << 2);
-    gfx::views::StatusRightConfig {
+    let cfg = gfx::views::StatusRightConfig {
         percentage: pct,
         battery_format,
         shading_mode,
@@ -267,8 +271,20 @@ pub fn draw_status_bar_right_raw(
         voltage_mv: pwr.battery_voltage_mv(),
         temp_deci_c: pwr.mcu_temperature_deci_c(),
         dynamic_glyphs,
+    };
+    let digest = cfg.state_digest() as u64;
+    let tracker = unsafe { &mut *core::ptr::addr_of_mut!(STATUS_BAR_TRACKER) };
+    if cfg.is_partial() {
+        if !tracker.check_digest(digest) {
+            return unsafe { STATUS_BAR_LAST_LIMIT };
+        }
+    } else {
+        tracker.invalidate();
+        let _ = tracker.check_digest(digest);
     }
-    .render(canvas)
+    let limit = cfg.render(canvas);
+    unsafe { STATUS_BAR_LAST_LIMIT = limit };
+    limit
 }
 
 #[cfg(feature = "passcode")]

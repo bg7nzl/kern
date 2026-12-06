@@ -255,6 +255,8 @@ pub struct BspWatchdog;
 /// UV-K1 / UV-K5 v3 does not have an independent MCU-controlled RF PA-enable pin;
 /// `emergency_tx_off()` immediately drives Audio PA + Flashlight low and issues a
 /// bounded BK4829 PA-bias/TX quench over the radio bus.
+pub use kern_platform_traits::radio::BoardSafety;
+
 #[derive(Clone, Copy, Default)]
 pub struct BspSafety;
 
