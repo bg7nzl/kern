@@ -1,4 +1,4 @@
-//! P1 v2 Block 2 (`PAGE_USAGE`): Partition Usage Horizontal Bar Chart (`Apps`, `User`, `Prefs`, `System`, `Other`).
+//! P1 v2 Block 2 (`PAGE_USAGE`): Partition Usage Bars, Top 3 Largest Files & Flash Health Guide.
 #![no_std]
 #![no_main]
 
@@ -17,8 +17,11 @@ fn draw_num_sfx(api: &KrxApiTable, st: &mut StorageState, x: i16, y: i16, val: u
 }
 
 #[inline(never)]
-fn badge(api: &KrxApiTable, x: i16, y: i16, k: &[u8], l: &[u8]) {
-    draw_key_badge(api, x, y, k, l);
+fn sec_hdr(api: &KrxApiTable, y: i16, title: &[u8]) {
+    if y >= 8 && y <= 52 {
+        api.draw_text(4, y, title, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_line(4, y + 2, 120, y + 2, COLOR_FILL);
+    }
 }
 
 fn vis(y: i16) -> bool {
@@ -32,12 +35,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut StorageState) };
     let sy = st.cur_y;
 
-    // ── Section 2: USAGE Horizontal Bar Chart (y = 42..114) ─────────────────
-    let yhdr1 = 42 - sy;
-    if yhdr1 >= 8 && yhdr1 <= 48 {
-        badge(api, 4, yhdr1, b"USAGE", b"");
+    // ── Section 2: USAGE Horizontal Bar Chart (y = 46..118) ─────────────────
+    let yhdr1 = 46 - sy;
+    sec_hdr(api, yhdr1, b"PARTITIONS");
+    if yhdr1 >= 8 && yhdr1 <= 52 {
         let fc = st.scanned_files.max(st.active_files);
-        draw_num_sfx(api, st, 120, yhdr1 + 5, fc, b" files", ALIGN_RIGHT);
+        draw_num_sfx(api, st, 120, yhdr1, fc, b" files", ALIGN_RIGHT);
     }
 
     const BNAMES: &[u8] = b"Apps\0User\0Prefs\0System\0Other\0";
@@ -59,7 +62,6 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         let ymb = yrow + 2;
         if ymb >= 9 && ymb <= 51 {
-            // 25% Bayer dither track + solid proportional fill bar
             dither_rect(api, 4, ymb, 116, 3, 4);
             if bytes > 0 {
                 let fw = udiv32(api, bytes.saturating_mul(116), denom).clamp(2, 116) as u8;
@@ -69,8 +71,27 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         b += 1;
     }
 
-    // ── Section 3: Accurate Flash Health & Endurance (PY25Q16: 100k P/E/sec) ─
-    let yhl = 120 - sy;
+    // ── Section 3: Top 3 Largest Files (y = 124..160) ───────────────────────
+    sec_hdr(api, 124 - sy, b"LARGEST FILES");
+    let mut ti = 0usize;
+    while ti < 3 {
+        let sz = unsafe { *st.top_sizes.get_unchecked(ti) };
+        let yt = 135 + (ti as i16) * 9 - sy;
+        if sz > 0 && vis(yt) {
+            let nm = unsafe { st.top_names.get_unchecked(ti) };
+            let mut nlen = 0usize;
+            while nlen < 16 && byte_at(nm, nlen) != 0 {
+                nlen += 1;
+            }
+            api.draw_text(4, yt, subslice(nm, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            let sn = fmt_size(api, &mut st.fmt_buf, sz);
+            api.draw_text(120, yt, subslice(&st.fmt_buf, 0, sn), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+        }
+        ti += 1;
+    }
+
+    // ── Section 4: Flash Health & Friendly Endurance Guide (y = 166..214) ───
+    let yhl = 166 - sy;
     let avg_cyc = if st.total_sec > 0 {
         udiv32(api, st.wear, st.total_sec as u32)
     } else {
@@ -78,20 +99,31 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     };
     let wear_pct = udiv32(api, avg_cyc, 1000).min(100) as u8;
     let health = 100u8.saturating_sub(wear_pct);
-    if yhl >= 8 && yhl <= 48 {
+    sec_hdr(api, yhl, b"FLASH HEALTH");
+    if yhl >= 8 && yhl <= 52 {
         let gi = if health >= 80 { 2 } else if health >= 40 { 1 } else { 0 };
-        badge(api, 4, yhl, b"HEALTH", nth_packed_slice(b"WORN\0FAIR\0GOOD\0", gi));
-        draw_num_sfx(api, st, 120, yhl + 5, health as u16, b"%", ALIGN_RIGHT);
+        let mut p = copy_bytes(&mut st.fmt_buf, 0, nth_packed_slice(b"Worn \0Fair \0Good \0", gi));
+        p = push_u16_dec(&mut st.fmt_buf, p, health as u16, 1);
+        set_byte(&mut st.fmt_buf, p, b'%');
+        api.draw_text(120, yhl, subslice(&st.fmt_buf, 0, p + 1), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
     }
-    let yw1 = 135 - sy;
+
+    let yw1 = 177 - sy;
     if vis(yw1) {
         draw_num_sfx(api, st, 4, yw1, avg_cyc.min(65535) as u16, b" cyc/sec", ALIGN_LEFT);
         draw_num_sfx(api, st, 120, yw1, st.wear.min(65535) as u16, b" erases", ALIGN_RIGHT);
     }
-    let yw2 = 144 - sy;
+    let yw2 = 186 - sy;
     if vis(yw2) {
-        api.draw_text(4, yw2, b"PY25Q16 4K sec", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        draw_num_sfx(api, st, 120, yw2, st.total_sec, b" blks", ALIGN_RIGHT);
+        api.draw_text(4, yw2, b"PY25Q16 rated 100k P/E", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    }
+    let yw3 = 195 - sy;
+    if vis(yw3) {
+        api.draw_text(4, yw3, b"Dithered space auto-frees", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    }
+    let yw4 = 204 - sy;
+    if vis(yw4) {
+        api.draw_text(4, yw4, b"during KernFS wear-level.", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
     0
 }

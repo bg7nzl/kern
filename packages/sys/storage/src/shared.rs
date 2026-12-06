@@ -22,7 +22,7 @@ pub const CMD_ACT_PICK_BASE: u8 = 10;
 pub const BUCKET_COUNT: usize = 5; // 0=Apps, 1=User, 2=Prefs, 3=System, 4=Other
 
 /// Total scrollable content height (pixels) and viewport height (`y = 9..54` = 45 px).
-pub const CONTENT_H: i16 = 152;
+pub const CONTENT_H: i16 = 216;
 pub const VIEW_H: i16 = 45;
 pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
 
@@ -62,6 +62,8 @@ pub struct StorageState {
     pub total_file_bytes: u32,
     pub dir_bytes: [u32; BUCKET_COUNT], // [0]=Apps, [1]=User, [2]=Prefs, [3]=System, [4]=Other
     pub dir_files: [u16; BUCKET_COUNT],
+    pub top_sizes: [u32; 3],
+    pub top_names: [[u8; 16]; 3],
     pub total_sec: u16,
     pub used_sec: u16,
     pub free_sec: u16,
@@ -83,6 +85,8 @@ impl StorageState {
             total_file_bytes: 0,
             dir_bytes: [0; BUCKET_COUNT],
             dir_files: [0; BUCKET_COUNT],
+            top_sizes: [0; 3],
+            top_names: [[0; 16]; 3],
             total_sec: 0,
             used_sec: 0,
             free_sec: 0,
