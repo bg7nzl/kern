@@ -1,4 +1,4 @@
-//! P1 v2 Block 4 (`PAGE_CALIB`): Guided Automatic Battery Voltage Calibration.
+//! P1 v2 Block 4 (`PAGE_CALIB`): Guided Multimeter Battery Voltage Calibration.
 #![no_std]
 #![no_main]
 
@@ -17,8 +17,8 @@ fn write_batt_tweak(api: &KrxApiTable, st: &mut PowerState, reset_zero: bool) {
         let next = if reset_zero {
             0i16
         } else {
-            let diff = (st.cal_ref_mv as i32 - st.v_mv as i32).clamp(-500, 500);
-            (cur as i32 + diff).clamp(-500, 500) as i16
+            let diff = clamp_i16((st.cal_ref_mv as i32 - st.v_mv as i32) as i16, -500, 500);
+            clamp_i16(cur + diff, -500, 500)
         };
         let nb = next.to_le_bytes();
         set_byte(&mut bcfg, 6, nb[0]);
@@ -36,34 +36,40 @@ fn write_batt_tweak(api: &KrxApiTable, st: &mut PowerState, reset_zero: bool) {
 }
 
 fn render_auto_calib(api: &KrxApiTable, st: &mut PowerState) {
-    api.draw_text(4, 15, b"Multimeter Voltage", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    let mut a = copy_bytes(&mut st.fmt_buf, 0, b"ADC ");
-    a = push_u16_dec(&mut st.fmt_buf, a, st.adc_raw, 1);
-    api.draw_text(124, 15, subslice(&st.fmt_buf, 0, a), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    // Clear, user-friendly step-by-step instruction
+    api.draw_text(4, 15, b"Match multimeter voltage:", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
-    // Airy centered multimeter target readout (no clunky box!)
+    // Framed centered target voltage box
+    api.draw_rect(22, 18, 84, 15, COLOR_FILL);
     let v_c = udiv32(api, st.cal_ref_mv as u32, 10) as u16;
-    let mut n = copy_bytes(&mut st.fmt_buf, 0, b"< ");
-    n = push_fixed2(&mut st.fmt_buf, n, v_c);
-    n = copy_bytes(&mut st.fmt_buf, n, b" V >");
-    api.draw_text(64, 31, subslice(&st.fmt_buf, 0, n), FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+    let n = copy_bytes(&mut st.fmt_buf, 0, b"< ");
+    let n = push_fixed2(&mut st.fmt_buf, n, v_c);
+    let n = copy_bytes(&mut st.fmt_buf, n, b" V >");
+    api.draw_text(64, 29, subslice(&st.fmt_buf, 0, n), FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
 
-    // Live radio readout vs computed offset
-    let diff = (st.cal_ref_mv as i32 - st.v_mv as i32).clamp(-500, 500) as i16;
-    let mut m = copy_bytes(&mut st.fmt_buf, 0, b"Read ");
-    m = push_u16_dec(&mut st.fmt_buf, m, st.v_mv, 1);
-    m = copy_bytes(&mut st.fmt_buf, m, b"mV  Off ");
-    let abs_d = if diff < 0 {
-        m = copy_bytes(&mut st.fmt_buf, m, b"-");
-        (-diff) as u16
+    // Friendly controls & live comparison readout
+    api.draw_text(64, 40, b"U/D:10mV   4/6:100mV", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+
+    let r_c = udiv32(api, st.v_mv as u32, 10) as u16;
+    let m = copy_bytes(&mut st.fmt_buf, 0, b"Radio ");
+    let m = push_fixed2(&mut st.fmt_buf, m, r_c);
+    let m = copy_bytes(&mut st.fmt_buf, m, b"V");
+    api.draw_text(4, 50, subslice(&st.fmt_buf, 0, m), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+
+    let diff = clamp_i16((st.cal_ref_mv as i32 - st.v_mv as i32) as i16, -500, 500);
+    let d = copy_bytes(&mut st.fmt_buf, 0, b"Delta ");
+    let (d, abs_d) = if diff < 0 {
+        set_byte(&mut st.fmt_buf, d, b'-');
+        (d + 1, (-diff) as u16)
     } else {
-        m = copy_bytes(&mut st.fmt_buf, m, b"+");
-        diff as u16
+        set_byte(&mut st.fmt_buf, d, b'+');
+        (d + 1, diff as u16)
     };
-    m = push_u16_dec(&mut st.fmt_buf, m, abs_d, 1);
-    api.draw_text(64, 44, subslice(&st.fmt_buf, 0, m), FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+    let d = push_u16_dec(&mut st.fmt_buf, d, abs_d, 1);
+    let d = copy_bytes(&mut st.fmt_buf, d, b"mV");
+    api.draw_text(124, 50, subslice(&st.fmt_buf, 0, d), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-    draw_key_badge(api, 2, 56, b"*", b"Zero");
+    draw_key_badge(api, 2, 56, b"*", b"Reset");
     draw_key_badge_right(api, 126, 56, b"M", b"Apply");
 }
 
@@ -72,10 +78,12 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut PowerState) };
-    match cmd {
-        1 => write_batt_tweak(api, st, false),
-        2 => write_batt_tweak(api, st, true),
-        _ => render_auto_calib(api, st),
+    if cmd == 1 {
+        write_batt_tweak(api, st, false);
+    } else if cmd == 2 {
+        write_batt_tweak(api, st, true);
+    } else {
+        render_auto_calib(api, st);
     }
     0
 }
