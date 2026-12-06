@@ -213,6 +213,7 @@ pub fn is_valid_calibration(calib: &[u8]) -> bool {
         && ((read_u16(0x18A) | read_u16(0x18C)) & !0x01FF) == 0
 }
 
+#[inline(never)]
 pub(crate) fn read_valid_calib<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     path: &str,
@@ -221,6 +222,15 @@ pub(crate) fn read_valid_calib<D: BlockDevice>(
     matches!(vfs.read_file(path, buf), Ok(512) if is_valid_calibration(buf))
 }
 
+#[inline(never)]
+pub(crate) fn read_valid_calib_any<D: BlockDevice>(
+    vfs: &mut KernFS<'_, D>,
+    buf: &mut [u8; 512],
+) -> bool {
+    read_valid_calib(vfs, CALIB_FILE_PATH, buf) || read_valid_calib(vfs, CALIB_BAK_PATH, buf)
+}
+
+#[inline(never)]
 fn write_protected_sys_file<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     path: &str,
@@ -238,6 +248,7 @@ fn compute_sig_into(data: &[u8; 512], mcu_uid: &[u8; 12], out: &mut [u8; 32]) {
     out.copy_from_slice(sig.as_bytes());
 }
 
+#[inline(never)]
 fn sign_and_save_sig<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     data: &[u8; 512],
@@ -265,12 +276,8 @@ pub fn reformat_storage<D: BlockDevice>(
     let Some(staging) = crate::data::arena::try_staging_buf() else {
         return Err(());
     };
-    if keep_calib {
-        let loaded = read_valid_calib(vfs, CALIB_FILE_PATH, staging)
-            || read_valid_calib(vfs, CALIB_BAK_PATH, staging);
-        if !loaded {
-            fill_default_calibration(staging);
-        }
+    if keep_calib && !read_valid_calib_any(vfs, staging) {
+        fill_default_calibration(staging);
     }
     if vfs.format(None).is_err() {
         return Err(());
@@ -326,8 +333,9 @@ pub fn load_active_calib<D: BlockDevice>(
         if let Ok(n) = vfs.read_file(CALIB_SIG_PATH, &mut sig_buf) {
             sig_present = true;
             if n >= 32 && &sig_buf[..4] == CALIB_SIG_IDENT {
-                let computed = compute_device_signature(staging, mcu_uid);
-                bound = ct_eq_bytes(&sig_buf[8..32], &computed.as_bytes()[8..32]);
+                let mut computed = [0u8; 32];
+                compute_sig_into(staging, mcu_uid, &mut computed);
+                bound = ct_eq_bytes(&sig_buf[8..32], &computed[8..32]);
             }
         }
         if !sig_present {

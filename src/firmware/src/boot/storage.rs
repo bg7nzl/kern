@@ -104,9 +104,7 @@ fn rescue_raw_calibration(
 
 #[cfg(feature = "filesystem")]
 fn has_valid_calib_file(vfs: &mut KernFS<'_, Py25q16FlashDriver<bsp::FlashBus>>) -> bool {
-    let buf = crate::services::staging_buf();
-    crate::services::calibration::read_valid_calib(vfs, "/sys/calib.dat", buf)
-        || crate::services::calibration::read_valid_calib(vfs, "/sys/calib.bak", buf)
+    crate::services::calibration::read_valid_calib_any(vfs, crate::services::staging_buf())
 }
 
 #[cfg(feature = "filesystem")]
