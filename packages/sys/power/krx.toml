@@ -5,7 +5,7 @@ type = "module"
 profile = "p1"
 page_size = 2048
 cache_blocks = 0
-root_max = 3072
+root_max = 4096
 icon = "BATTERY"
 caps = [
     "DISPLAY_DIRECT",
@@ -23,11 +23,12 @@ blocks = [
     "page_lab.rs",
     "page_stats.rs",
     "page_calib.rs",
+    "page_prefs.rs",
 ]
 
 [[action]]
 hook = "settings.battery"
-label = "Diagnostics"
+label = "Battery"
 
 icon_8 = """
 ..####..
