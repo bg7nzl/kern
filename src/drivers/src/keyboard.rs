@@ -203,6 +203,30 @@ impl<M: KeyMatrix> KeypadScanner<M> {
         self.event_queue.pop_front()
     }
 
+    /// Returns `true` when no keys are down, debounce history is clear, and no events are queued.
+    ///
+    /// When quiescent, the main loop can suspend 200 Hz keypad matrix polling and arm GPIO
+    /// `EXTI` falling-edge wake interrupts until a key is pressed (Overhaul Plan §3 C8).
+    #[inline(always)]
+    pub fn is_quiescent(&self) -> bool {
+        self.debounced == 0
+            && self.held_idx.is_none()
+            && self.raw_history == [0; 3]
+            && self.event_queue.is_empty()
+    }
+
+    /// Returns `true` if the scanner is quiescent and has been idle for at least `idle_threshold_ms`.
+    #[inline(always)]
+    pub fn exti_sleep_ready(&self, now_ms: u32, idle_threshold_ms: u32) -> bool {
+        self.is_quiescent() && now_ms.wrapping_sub(self.last_scan_ms) >= idle_threshold_ms
+    }
+
+    /// Notify the scanner that a GPIO `EXTI` key-press interrupt woke the MCU, resetting scan timing.
+    #[inline(always)]
+    pub fn notify_exti_wake(&mut self, now_ms: u32) {
+        self.last_scan_ms = now_ms;
+    }
+
     /// Primary scan routine called from main loop with monotonic time tracking
     pub fn scan(&mut self) -> Option<(KeyCode, KeyState)> {
         let now = self.matrix.now_ms();
@@ -262,5 +286,31 @@ mod tests {
             }
         }
         assert!(drained);
+    }
+
+    #[test]
+    fn keypad_quiescent_and_exti_sleep_readiness() {
+        let mut scanner = KeypadScanner::new(MockMatrix);
+        assert!(scanner.is_quiescent());
+        assert!(scanner.exti_sleep_ready(150, 100));
+
+        // Pressing a key immediately cancels EXTI sleep readiness
+        scanner.scan_mask_with_dt(1 << 2, 5);
+        assert!(!scanner.is_quiescent());
+        assert!(!scanner.exti_sleep_ready(200, 100));
+
+        // Releasing and draining queue returns to quiescent after 4 clear samples
+        scanner.scan_mask_with_dt(1 << 2, 5);
+        assert!(scanner.pop_event().is_some());
+        for _ in 0..4 {
+            scanner.scan_mask_with_dt(0, 5);
+        }
+        assert!(scanner.pop_event().is_some());
+        assert!(scanner.is_quiescent());
+
+        // EXTI wake resets idle clock
+        scanner.notify_exti_wake(500);
+        assert!(!scanner.exti_sleep_ready(550, 100));
+        assert!(scanner.exti_sleep_ready(600, 100));
     }
 }

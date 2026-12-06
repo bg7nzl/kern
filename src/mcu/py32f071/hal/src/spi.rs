@@ -15,7 +15,9 @@
 //! - Software NSS management
 //! - Baud rate: fPCLK/16
 
-use crate::dma::{CH_SPI1_TX, DataSize, Direction, DmaChannel, DmaConfig, Priority, req};
+use crate::dma::{
+    CH_SPI1_TX, CH_SPI2_RX, CH_SPI2_TX, DataSize, Direction, DmaChannel, DmaConfig, Priority, req,
+};
 use crate::gpio::Pin;
 use crate::rcc;
 use pac::gpio;
@@ -27,6 +29,26 @@ const DMA_SPI_TX_CFG: DmaConfig = DmaConfig {
     mem_size: DataSize::Byte8,
     periph_size: DataSize::Byte8,
     mem_inc: true,
+    periph_inc: false,
+    circular: false,
+};
+
+const DMA_SPI2_RX_CFG: DmaConfig = DmaConfig {
+    direction: Direction::PeriphToMem,
+    priority: Priority::High,
+    mem_size: DataSize::Byte8,
+    periph_size: DataSize::Byte8,
+    mem_inc: true,
+    periph_inc: false,
+    circular: false,
+};
+
+const DMA_SPI2_TX_DUMMY_CFG: DmaConfig = DmaConfig {
+    direction: Direction::MemToPeriph,
+    priority: Priority::Medium,
+    mem_size: DataSize::Byte8,
+    periph_size: DataSize::Byte8,
+    mem_inc: false,
     periph_inc: false,
     circular: false,
 };
@@ -87,6 +109,10 @@ pub fn init_spi2() {
     let miso = Pin::new(gpio::GPIOA_BASE, 2);
     miso.set_pull(pac::gpio::PULL_NONE);
     miso.configure_af(9, pac::gpio::SPEED_HIGH);
+
+    // Bind DMA1 Ch3 -> SPI2_RX (0x05), Ch4 -> SPI2_TX (0x06)
+    DmaChannel::new(CH_SPI2_RX).remap(req::SPI2_RX);
+    DmaChannel::new(CH_SPI2_TX).remap(req::SPI2_TX);
 
     set_spi_br(SPI2, spi2_br_for_pclk(rcc::sysclk_hz()));
 }
@@ -267,6 +293,46 @@ pub fn write_bytes(data: &[u8]) -> Result<(), SpiError> {
     dma_write_instance(SPI1, CH_SPI1_TX, data)
 }
 
+/// Start a non-blocking `DMA1_Ch2` TX burst on SPI1 (caller MUST keep `data` alive until
+/// [`spi1_is_tx_dma_done`] returns `true` and [`spi1_finish_tx_dma`] is called).
+///
+/// # Safety
+/// `data` must remain valid and unmodified in memory until [`spi1_finish_tx_dma`] completes.
+pub unsafe fn spi1_start_tx_dma(data: &[u8]) -> Result<(), SpiError> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    wait_idle_instance(SPI1)?;
+    unsafe { drain_rx_ovr(SPI1) };
+    let mut ch = DmaChannel::new(CH_SPI1_TX);
+    ch.configure(DMA_SPI_TX_CFG);
+    ch.set_peripheral_address(SPI1.dr_8() as u32);
+    ch.set_memory_address(data.as_ptr() as u32);
+    ch.set_transfer_count(data.len() as u16);
+    ch.clear_flags();
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    ch.enable();
+    unsafe { SPI1.cr2().write_volatile(spi::CR2_TXDMAEN) };
+    Ok(())
+}
+
+/// Returns `true` when the active async `SPI1` `DMA1_Ch2` transfer has completed.
+#[inline(always)]
+pub fn spi1_is_tx_dma_done() -> bool {
+    DmaChannel::new(CH_SPI1_TX).is_transfer_complete()
+}
+
+/// Complete an async `SPI1` `DMA1_Ch2` transfer, clearing DMA flags and draining RX/BSY.
+pub fn spi1_finish_tx_dma() -> Result<(), SpiError> {
+    let mut ch = DmaChannel::new(CH_SPI1_TX);
+    ch.disable();
+    ch.clear_flags();
+    unsafe { SPI1.cr2().write_volatile(0) };
+    let idle = wait_idle_instance(SPI1);
+    unsafe { drain_rx_ovr(SPI1) };
+    idle
+}
+
 /// Transfer a byte over SPI2 (returns received byte).
 #[inline]
 pub fn spi2_transfer(data: u8) -> Result<u8, SpiError> {
@@ -316,4 +382,45 @@ pub fn spi2_read_bytes(buffer: &mut [u8]) -> Result<(), SpiError> {
 #[inline]
 pub fn spi2_wait_idle() -> Result<(), SpiError> {
     wait_idle_instance(SPI2)
+}
+
+/// Read a burst of bytes over SPI2 using dual-channel `DMA1_Ch3` (RX, High priority) +
+/// `DMA1_Ch4` (TX dummy `0xFF`, Medium priority) — Overhaul Plan §3 C3.
+///
+/// Arms RX DMA before TX DMA so every received byte is drained at wire speed without OVR.
+pub fn spi2_read_dma(buffer: &mut [u8]) -> Result<(), SpiError> {
+    if buffer.len() < 8 {
+        return spi2_read_bytes(buffer);
+    }
+    wait_idle_instance(SPI2)?;
+    unsafe { drain_rx_ovr(SPI2) };
+    static DUMMY_TX: u8 = 0xFF;
+    let mut ch_rx = DmaChannel::new(CH_SPI2_RX);
+    let mut ch_tx = DmaChannel::new(CH_SPI2_TX);
+    let ok = {
+        let rx_xfer = ch_rx.start_scoped(
+            &DMA_SPI2_RX_CFG,
+            SPI2.dr_8() as u32,
+            buffer.as_mut_ptr() as u32,
+            buffer.len() as u16,
+        );
+        let _tx_xfer = ch_tx.start_scoped(
+            &DMA_SPI2_TX_DUMMY_CFG,
+            SPI2.dr_8() as u32,
+            (&DUMMY_TX as *const u8) as u32,
+            buffer.len() as u16,
+        );
+        unsafe {
+            SPI2.cr2()
+                .write_volatile(spi::CR2_RXDMAEN | spi::CR2_TXDMAEN)
+        };
+        rx_xfer.wait(500_000)
+    };
+    unsafe { SPI2.cr2().write_volatile(0) };
+    let idle = wait_idle_instance(SPI2);
+    unsafe { drain_rx_ovr(SPI2) };
+    if !ok {
+        return Err(SpiError::Timeout);
+    }
+    idle
 }
