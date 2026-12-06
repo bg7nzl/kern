@@ -24,7 +24,7 @@ pub struct WireEngine<S: SerialPort> {
     rx_len: u16,
     pub session: WireSession,
     pub port: S,
-    rx_stage: [u8; 64],
+    rx_stage: [u8; 32],
     rx_buf: [u8; MAX_WIRE_BUF_LEN],
 }
 
@@ -60,7 +60,7 @@ impl<S: SerialPort> WireEngine<S> {
             rx_len: 0,
             session: WireSession::new(),
             port,
-            rx_stage: [0; 64],
+            rx_stage: [0; 32],
             rx_buf: [0; MAX_WIRE_BUF_LEN],
         }
     }
@@ -75,11 +75,11 @@ impl<S: SerialPort> WireEngine<S> {
 
     /// Poll the serial byte stream with terminator-only COBS framing.
     ///
-    /// Drains up to 8 × 64 B chunks (512 B) per call so a complete 290 B RigWire frame
+    /// Drains up to 16 × 32 B chunks (512 B) per call so a complete 290 B RigWire frame
     /// arriving over USB FS CDC or DMA UART decodes in a single main-loop tick.
     #[inline(never)]
     pub fn poll(&mut self) -> Option<WireHeader> {
-        for _ in 0..8usize {
+        for _ in 0..16usize {
             if self.rx_stage_pos >= self.rx_stage_len {
                 let read_count = self.port.read(&mut self.rx_stage);
                 if read_count == 0 {

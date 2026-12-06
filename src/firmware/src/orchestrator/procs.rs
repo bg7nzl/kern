@@ -3,9 +3,9 @@
 
 use kernel::proc::ProcessTable;
 
-/// Compile-time PCB table ceiling (`16 × 32 B = 512 B` in `.uninit` — Phase 4 dynamic scaling
-/// for 1 resident Home + 1 foreground Zone B + Zone A daemons + hibernated/parked processes).
-pub const MAX_PROCESSES: usize = 16;
+/// Compile-time PCB table ceiling (`8 × 32 B = 256 B` in `.uninit`: Home + foreground
+/// Zone B + Zone A daemons + parked slots, preserving generous hardware call stack).
+pub const MAX_PROCESSES: usize = 8;
 
 #[unsafe(link_section = ".uninit")]
 pub static mut PROC_TABLE: core::mem::MaybeUninit<ProcessTable<MAX_PROCESSES>> =

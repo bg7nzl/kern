@@ -278,18 +278,18 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
                 Color::Clear
             };
             if toggle_on {
-                // Solid rounded pill with right-aligned cutout thumb
                 canvas.fill_rect(x0 + 1, y0, 12, 7, tc);
                 canvas.fill_rect(x0, y0 + 1, 14, 5, tc);
-                canvas.fill_rect(x0 + 9, y0 + 2, 3, 3, bg);
             } else {
-                // Hollow rounded pill track with left-aligned thumb
-                canvas.fill_rect(x0 + 1, y0, 12, 1, tc);
-                canvas.fill_rect(x0 + 1, y0 + 6, 12, 1, tc);
-                canvas.fill_rect(x0, y0 + 1, 1, 5, tc);
-                canvas.fill_rect(x0 + 13, y0 + 1, 1, 5, tc);
-                canvas.fill_rect(x0 + 2, y0 + 2, 3, 3, tc);
+                canvas.draw_rect(x0, y0, 14, 7, tc);
             }
+            canvas.fill_rect(
+                x0 + if toggle_on { 9 } else { 2 },
+                y0 + 2,
+                3,
+                3,
+                if toggle_on { bg } else { tc },
+            );
         }
     } else if sw == 0 && has_chevron {
         icons::draw_icon_8(

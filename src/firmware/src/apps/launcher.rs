@@ -21,7 +21,7 @@ pub struct LauncherEntry {
 }
 
 pub const MAX_LAUNCHER_ENTRIES: usize = 12;
-const MAX_CUSTOM_ICONS_16: usize = 8;
+const MAX_CUSTOM_ICONS_16: usize = 6;
 
 static mut LAUNCHER_ENTRIES: [LauncherEntry; MAX_LAUNCHER_ENTRIES] = [LauncherEntry {
     target: LauncherTarget::Shortcut(Shortcut::Flashlight),
@@ -715,12 +715,17 @@ impl LauncherApp {
             return;
         };
         let opts = if self.selected_is_user_pkg().is_some() {
-            gfx::views::SheetOptions::Packed("Open\0Package Info\0Uninstall...\0")
+            "Open\0Package Info\0Uninstall...\0"
         } else {
-            gfx::views::SheetOptions::Packed("Open\0App Info\0")
+            "Open\0App Info\0"
         };
-        let sheet = gfx::views::OptionSheet::new(entry.title(), opts, 0);
-        crate::orchestrator::compositor::active_modal_mut().show_sheet(TAG_LAUNCHER_SHEET, sheet);
+        crate::orchestrator::compositor::active_modal_mut().show_sheet(
+            TAG_LAUNCHER_SHEET,
+            entry.title(),
+            opts,
+            0,
+            false,
+        );
         if crate::services::config().audio.key_beep != 0 {
             crate::services::play_beep(crate::services::melody::BeepType::Click);
         }

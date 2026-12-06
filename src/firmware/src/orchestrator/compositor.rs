@@ -14,13 +14,14 @@ use super::keypad_lock::KeypadLockManager;
 #[repr(u8)]
 pub enum ActiveModal {
     None = 0,
-    Dialog(DialogState) = 1,
+    Dialog(DialogState, [u8; 20]) = 1,
     Sheet(
         core::cell::Cell<u8>,
         TransitionProgress,
         MarqueeScroller,
         KeyRepeater,
         OptionSheet,
+        [u8; 168],
     ) = 3,
 }
 
@@ -49,12 +50,12 @@ impl ModalCompositor {
 
     pub fn is_animating(&self) -> bool {
         match &self.modal {
-            ActiveModal::Sheet(_, anim, marquee, _, _) => {
+            ActiveModal::Sheet(_, anim, marquee, _, _, _) => {
                 !anim.is_complete()
                     || (crate::master_config_ref().display.animations_enabled()
                         && marquee.is_active())
             }
-            ActiveModal::Dialog(model) => !model.anim.is_complete() || model.is_hold_animating(),
+            ActiveModal::Dialog(model, _) => !model.anim.is_complete() || model.is_hold_animating(),
             _ => false,
         }
     }
@@ -87,6 +88,22 @@ impl ModalCompositor {
         ptr
     }
 
+    #[inline(never)]
+    fn intern_in(pool: &mut [u8], cur: &mut usize, s: &str, max_len: usize) -> Option<&'static str> {
+        let start = *cur;
+        let n = s.len().min(max_len).min(pool.len().saturating_sub(start));
+        if n == 0 {
+            return None;
+        }
+        unsafe {
+            let p = pool.as_mut_ptr().add(start);
+            core::ptr::copy_nonoverlapping(s.as_ptr(), p, n);
+            *cur = start + n;
+            Some(core::str::from_utf8_unchecked(core::slice::from_raw_parts(p, n)))
+        }
+    }
+
+    #[inline(always)]
     pub fn show_confirm(
         &mut self,
         tag: u8,
@@ -95,16 +112,25 @@ impl ModalCompositor {
         confirm: &'static str,
         cancel: &'static str,
     ) {
+        self.show_confirm_copied(tag, title, message, confirm, cancel);
+    }
+
+    #[inline(never)]
+    pub fn show_confirm_copied(
+        &mut self,
+        tag: u8,
+        title: &str,
+        message: &str,
+        confirm: &str,
+        cancel: &str,
+    ) {
         unsafe { self.reset_slot(tag, 1) };
-        if let ActiveModal::Dialog(model) = &mut self.modal {
+        if let ActiveModal::Dialog(model, btn_pool) = &mut self.modal {
             model.anim = TransitionProgress::new(4);
             model.repeater = KeyRepeater::new(8, 2);
-            if !confirm.is_empty() {
-                model.confirm_label = Some(confirm);
-            }
-            if !cancel.is_empty() {
-                model.cancel_label = Some(cancel);
-            }
+            let mut cur = 0usize;
+            model.confirm_label = Self::intern_in(btn_pool, &mut cur, confirm, 10);
+            model.cancel_label = Self::intern_in(btn_pool, &mut cur, cancel, 10);
             model.custom_title.set(title);
             wrap_alert_inline(message, &mut model.custom_msg);
         }
@@ -112,7 +138,7 @@ impl ModalCompositor {
 
     pub fn set_hold_ms(&mut self, hold_ms: u16) {
         crate::orchestrator::clear_sunk_keys();
-        if let ActiveModal::Dialog(model) = &mut self.modal {
+        if let ActiveModal::Dialog(model, _) = &mut self.modal {
             model.hold.required_ms = hold_ms;
         }
     }
@@ -134,9 +160,17 @@ impl ModalCompositor {
         self.show_confirm(tag, title, message, "", "");
     }
 
-    pub fn show_sheet(&mut self, tag: u8, sheet: OptionSheet) {
+    #[inline(never)]
+    pub fn show_sheet(
+        &mut self,
+        tag: u8,
+        title: &str,
+        opts: &str,
+        selected: usize,
+        radio: bool,
+    ) {
         unsafe { self.reset_slot(tag, 3) };
-        if let ActiveModal::Sheet(_, anim, _, rep, slot_sheet) = &mut self.modal {
+        if let ActiveModal::Sheet(_, anim, _, rep, slot_sheet, pool) = &mut self.modal {
             let cfg = crate::master_config_ref();
             *anim = if cfg.display.animations_enabled() {
                 TransitionProgress::new(4)
@@ -149,7 +183,12 @@ impl ModalCompositor {
                 cfg.keys.repeat_rate_ms(),
                 cfg.keys.fast_scroll != 0,
             );
-            *slot_sheet = sheet;
+            let mut cur = 0usize;
+            let t_str = Self::intern_in(pool, &mut cur, title, 24).unwrap_or("");
+            let o_str = Self::intern_in(pool, &mut cur, opts, 168).unwrap_or("");
+            *slot_sheet =
+                OptionSheet::new(t_str, gfx::views::SheetOptions::Packed(o_str), selected)
+                    .with_radio(radio);
         }
     }
 
@@ -157,7 +196,7 @@ impl ModalCompositor {
         let tag = self.tag;
         match &mut self.modal {
             ActiveModal::None => None,
-            ActiveModal::Dialog(model) => {
+            ActiveModal::Dialog(model, _) => {
                 if DialogView.on_event(model, event) {
                     if matches!(event, Event::Tick) && model.is_hold_animating() {
                         let dt = super::tick_dt_ms(&mut self.last_hold_ms, 250);
@@ -183,7 +222,7 @@ impl ModalCompositor {
                     None
                 }
             }
-            ActiveModal::Sheet(hover_ov, anim, marquee, repeater, sheet) => {
+            ActiveModal::Sheet(hover_ov, anim, marquee, repeater, sheet, _) => {
                 let prev_hover = sheet.hover;
                 if let Event::Tick = event {
                     anim.tick();
@@ -219,10 +258,10 @@ impl ModalCompositor {
     pub fn render_overlay(&self, canvas: &mut Canvas) {
         match &self.modal {
             ActiveModal::None => {}
-            ActiveModal::Dialog(model) => {
+            ActiveModal::Dialog(model, _) => {
                 DialogView.render(canvas, model);
             }
-            ActiveModal::Sheet(hover_ov, anim, marquee, _, sheet) => {
+            ActiveModal::Sheet(hover_ov, anim, marquee, _, sheet, _) => {
                 let animated = crate::master_config_ref().display.animations_enabled();
                 let ov = SheetView::render_slide_up_marquee(
                     canvas,
@@ -684,7 +723,7 @@ mod tests {
             "OK",
             "",
         );
-        if let ActiveModal::Dialog(model) = &compositor.modal {
+        if let ActiveModal::Dialog(model, _) = &compositor.modal {
             assert!(gfx::text::count_lines(model.custom_msg.as_str()) >= 2);
             for line in gfx::text::lines(model.custom_msg.as_str()) {
                 assert!(
@@ -714,7 +753,7 @@ mod tests {
             "",
         );
         match &compositor.modal {
-            ActiveModal::Dialog(model) => {
+            ActiveModal::Dialog(model, _) => {
                 assert_eq!(model.confirm_label, Some("OK"));
                 assert_eq!(model.cancel_label, None);
             }

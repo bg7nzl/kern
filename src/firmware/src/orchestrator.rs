@@ -62,21 +62,21 @@ pub struct Orchestrator {
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct KrxReturnFrame {
-    path: [u8; 32],
+    path: [u8; 28],
     path_len: u8,
     nav_len: u8,
-    nav: [u8; 16],
+    nav: [u8; 12],
 }
 
 #[unsafe(link_section = ".uninit")]
-static mut KRX_RET_FRAMES: core::mem::MaybeUninit<[KrxReturnFrame; 4]> =
+static mut KRX_RET_FRAMES: core::mem::MaybeUninit<[KrxReturnFrame; 3]> =
     core::mem::MaybeUninit::uninit();
 static mut KRX_RET_DEPTH: u8 = 0;
 
-/// Push a caller KRX package path + optional `16 B` `NavFrame` bookmark onto the return stack.
+/// Push a caller KRX package path + optional `12 B` `NavFrame` bookmark onto the return stack.
 pub fn push_krx_return(path: &str, nav: &[u8]) {
     let pb = path.as_bytes();
-    if pb.is_empty() || pb.len() > 32 {
+    if pb.is_empty() || pb.len() > 28 {
         return;
     }
     unsafe {
@@ -84,17 +84,17 @@ pub fn push_krx_return(path: &str, nav: &[u8]) {
             .as_mut_ptr()
             .cast::<KrxReturnFrame>();
         let mut idx = KRX_RET_DEPTH as usize;
-        if idx >= 4 {
+        if idx >= 3 {
             // Shift oldest out when stack is full
-            core::ptr::copy(frames.add(1), frames, 3);
-            idx = 3;
+            core::ptr::copy(frames.add(1), frames, 2);
+            idx = 2;
         } else {
             KRX_RET_DEPTH = (idx + 1) as u8;
         }
         let slot = &mut *frames.add(idx);
         core::ptr::copy_nonoverlapping(pb.as_ptr(), slot.path.as_mut_ptr(), pb.len());
         slot.path_len = pb.len() as u8;
-        let nl = nav.len().min(16);
+        let nl = nav.len().min(12);
         if nl > 0 {
             core::ptr::copy_nonoverlapping(nav.as_ptr(), slot.nav.as_mut_ptr(), nl);
         }
@@ -113,8 +113,8 @@ fn pop_krx_return() -> Option<(&'static str, &'static [u8])> {
             .as_ptr()
             .cast::<KrxReturnFrame>();
         let slot = &*frames.add(KRX_RET_DEPTH as usize);
-        let pl = (slot.path_len as usize).min(32);
-        let nl = (slot.nav_len as usize).min(16);
+        let pl = (slot.path_len as usize).min(28);
+        let nl = (slot.nav_len as usize).min(12);
         let path =
             core::str::from_utf8_unchecked(core::slice::from_raw_parts(slot.path.as_ptr(), pl));
         let nav = core::slice::from_raw_parts(slot.nav.as_ptr(), nl);
