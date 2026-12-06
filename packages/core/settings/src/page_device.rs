@@ -133,17 +133,6 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             dev_apply(api, st, false, st.arg0);
             0
         }
-        CMD_DEV_BATT_TWEAK_SAVE => {
-            let ret = st.arg0 as u32;
-            let cfg = unsafe { &mut *(st.sheet_buf.as_mut_ptr() as *mut [u8; 20]) };
-            if api.read_file(b"/pref/battery.cfg", cfg) >= 20 {
-                let _ = copy_bytes(cfg, 6, &clamp_i16(st.batt_tweak_mv, -500, 500).to_le_bytes());
-                let _ = copy_bytes(cfg, 8, &st.batt_warn_mv.to_le_bytes());
-                let _ = copy_bytes(cfg, 10, &st.batt_shut_mv.to_le_bytes());
-                save_cfg_crc(api, b"/pref/battery.cfg", cfg, 20);
-            }
-            ret
-        }
         CMD_DEV_VOICE_PROMPT_TOGGLE => {
             let next = u8::from(st.voice_prompt == 0);
             st.voice_prompt = next;

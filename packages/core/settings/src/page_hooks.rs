@@ -10,7 +10,7 @@ mod shared;
 use kern_sdk::{KrxApiTable, hook_id, krx_entry, nth_packed_slice, scan_hooks};
 use shared::*;
 
-const CAT_HOOK_IDS: [u16; 10] = [
+const CAT_HOOK_IDS: [u16; 12] = [
     hook_id(b"settings.display"),
     hook_id(b"settings.audio"),
     hook_id(b"settings.buttons"),
@@ -19,8 +19,10 @@ const CAT_HOOK_IDS: [u16; 10] = [
     hook_id(b"settings.device"),
     hook_id(b"settings.apps"),
     hook_id(b"settings.language"),
+    hook_id(b"settings.calibration"),
     hook_id(b"settings.system"),
     hook_id(b"settings.security"),
+    hook_id(b"settings.info"),
 ];
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -36,7 +38,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         save_nav_frame(api, st);
         let h = if cmd == 2 {
             // Direct top-level category launch: first hook registered for this category id.
-            let want = unsafe { *CAT_HOOK_IDS.get_unchecked((st.sel as usize).min(9)) };
+            let want = unsafe { *CAT_HOOK_IDS.get_unchecked((st.arg0 as usize).min(11)) };
             let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
             let mut i = 0usize;
             while i < all && unsafe { st.hooks.get_unchecked(i) }.hook_id != want {
@@ -88,7 +90,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if st.view == VIEW_HOME {
         return 0;
     }
-    let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(9)) };
+    let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(11)) };
     let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
     let mut matched = 0usize;
     let mut i = 0usize;

@@ -3,13 +3,13 @@ output = "calib.mod"
 author = "OpenTaiko"
 type = "module"
 profile = "n1"
-icon = "APP_DIAG"
+icon = "SYSTEM"
 caps = ["DISPLAY_DIRECT", "KEYPAD", "FACTORY_CALIB", "STORAGE_READ"]
 root = "main.rs"
 
 [[action]]
 scope = ["SYSTEM_PAGE"]
-hook = "settings.system"
+hook = "settings.calibration"
 label = "Calibration"
 
 icon_8 = """

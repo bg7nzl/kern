@@ -56,26 +56,21 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::choice("Auto Lock", prop::AUTO_LOCK, CH_AUTO_LOCK),
     ItemSpec::choice("Sticky F-Key", prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
     ItemSpec::action("Tweaks", ACT_SUB_BTN_TWEAKS),
-    // Battery (17..21) — dynamically extended by `hook = "settings.battery"` (e.g. Power Lab)
-    ItemSpec::choice("Capacity", prop::BATTERY_TYPE, CH_BATT_K1),
-    ItemSpec::choice("Status Bar", prop::BATTERY_FORMAT, CH_BATT_FMT),
-    ItemSpec::choice("Deep Sleep", prop::AUTO_POWER_OFF, CH_AUTO_OFF),
-    ItemSpec::action("Tweaks", ACT_SUB_BATT_TWEAKS),
-    // Device (21..26)
+    // Device (17..22)
     ItemSpec::action("Model", ACT_DEV_MODEL),
     ItemSpec::action("Owner", ACT_DEV_OWNER),
     ItemSpec::action("Tag", ACT_DEV_TAG),
     ItemSpec::action("Radio ID", ACT_DEV_RADIO_ID),
     ItemSpec::action("Bandplans", ACT_BANDPLANS),
-    // Apps (26..29) — streamlined so "Packages" fits on screen 1 + dynamically extended by "settings.apps"
+    // Apps (22..25) — streamlined so "Packages" fits on screen 1 + dynamically extended by "settings.apps"
     ItemSpec::choice("Home Style", prop::LAUNCHER_STYLE, CH_LAUNCHER),
     ItemSpec::choice("Startup App", prop::STARTUP_APP, CH_STARTUP),
     ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
-    // System (29..32) — dynamically extended by `hook = "settings.system"` (Info/Calib/DFU)
+    // System (25..28) — dynamically extended by `hook = "settings.system"` (DFU Update)
     ItemSpec::action("Tweaks", ACT_SUB_SYS_TWEAKS),
     ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
     ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
-    // Security (32..37)
+    // Security (28..33)
     ItemSpec::action("Passcode", ACT_SEC_PASSCODE),
     ItemSpec::action("Show Length", ACT_SEC_EXPOSE),
     ItemSpec::action("Only Digits", ACT_SEC_DIGITS),

@@ -102,13 +102,6 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         load_short_asset(cstr_slice(subslice(cfg, 9, 41)), byte_at(cfg, 4) != 0, &mut st.str_fields[1]);
         load_short_asset(cstr_slice(subslice(cfg, 41, 73)), byte_at(cfg, 7) != 0, &mut st.str_fields[2]);
     }
-    if api.read_file(b"/pref/battery.cfg", subslice_mut(cfg, 0, 20)) >= 20 {
-        st.batt_tweak_mv = clamp_i16(i16::from_le_bytes([byte_at(cfg, 6), byte_at(cfg, 7)]), -500, 500);
-        let warn = u16::from_le_bytes([byte_at(cfg, 8), byte_at(cfg, 9)]);
-        let shut = u16::from_le_bytes([byte_at(cfg, 10), byte_at(cfg, 11)]);
-        st.batt_warn_mv = if warn >= 6000 && warn <= 7600 { warn } else { 6800 };
-        st.batt_shut_mv = if shut >= 5800 && shut <= 7000 { shut } else { 6300 };
-    }
     if st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU {
         return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);
     }

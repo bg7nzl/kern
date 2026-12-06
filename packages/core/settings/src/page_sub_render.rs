@@ -22,7 +22,7 @@ const fn num(p: u8, u: u8) -> [u8; 2] { [p, (KIND_NUM << 6) | u] }
 const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
 const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
 
-const SUB_ITEMS: [[u8; 2]; 30] = [
+const SUB_ITEMS: [[u8; 2]; 25] = [
     // Submenu 0: Boot Splash (0..3)
     act(ACT_ASSET_SPLASH),
     chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
@@ -42,13 +42,7 @@ const SUB_ITEMS: [[u8; 2]; 30] = [
     tog(prop::FAST_SCROLL),
     tog(prop::F_DRAWER),
     chc(prop::NAV_LAYOUT, CH_NAV_LAYOUT),
-    // Submenu 4: Battery Tweaks (15..20)
-    chc(prop::POWER_PROFILE, CH_PWR_PROF),
-    tog(prop::CHARGE_DETECT),
-    num(PROP_BATT_TWEAK, UNIT_SMV),
-    num(PROP_BATT_WARN, UNIT_MV),
-    num(PROP_BATT_SHUT, UNIT_MV),
-    // Submenu 5: Apps Runtime (20..28)
+    // Submenu 4: Apps Runtime (15..23)
     chc(prop::PAGER_POLICY, CH_PAGER),
     chc(prop::SWAP_POLICY, CH_SWAP),
     num(prop::ZONE_B_CACHE_KB, UNIT_KB),
@@ -57,7 +51,7 @@ const SUB_ITEMS: [[u8; 2]; 30] = [
     num(prop::HOOK_BUDGET_MS, UNIT_MS),
     tog(prop::SHOW_NUMBERS),
     tog(prop::SHOW_LABELS),
-    // Submenu 6: System Tweaks (28..30)
+    // Submenu 5: System Tweaks (23..25)
     chc(prop::CPU_CLOCK, CH_CPU_CLK),
     chc(prop::UART_BAUD, CH_UART_BAUD),
 ];
@@ -67,7 +61,6 @@ Image\0Animation\0Duration\0\
 Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
 Mic Gain\0RX Profile\0Voice Prompt\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0F-Key Drawer\0Nav Layout\0\
-Power Profile\0Charge Detect\0Calib Tweak\0Low Warn\0Cutoff Volt\0\
 Pager Policy\0Swap Policy\0Zone B Cache\0Max Strikes\0Daemon Budget\0Hook Budget\0Key Badges\0App Titles\0\
 CPU Clock\0UART Baud\0";
 
@@ -172,20 +165,12 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 flags |= FLAG_TOGGLE | if api.prop_get(p_or_a) != 0 { FLAG_TOGGLE_ON } else { 0 };
                 b""
             } else if kind == KIND_NUM {
-                let (val, lo, hi): (i16, i16, i16) = if p_or_a == PROP_BATT_TWEAK {
-                    (st.batt_tweak_mv, -500, 500)
-                } else if p_or_a == PROP_BATT_WARN {
-                    (st.batt_warn_mv as i16, 6000, 7600)
-                } else if p_or_a == PROP_BATT_SHUT {
-                    (st.batt_shut_mv as i16, 5800, 7000)
-                } else {
-                    let (a, b, _) = num_bounds_u8(p_or_a);
-                    (api.prop_get(p_or_a) as i16, a as i16, b as i16)
-                };
+                let (a, b, _) = num_bounds_u8(p_or_a);
+                let val = api.prop_get(p_or_a) as i16;
                 if is_sel && st.editing != 0 {
                     flags |= FLAG_OUTLINE;
-                    if val > lo { flags |= FLAG_ARROW_LEFT; }
-                    if val < hi { flags |= FLAG_ARROW_RIGHT; }
+                    if val > a as i16 { flags |= FLAG_ARROW_LEFT; }
+                    if val < b as i16 { flags |= FLAG_ARROW_RIGHT; }
                 }
                 fmt_num(val, meta, &mut st.fmt_buf)
             } else if kind == KIND_CHOICE {

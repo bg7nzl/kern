@@ -14,7 +14,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const CAT_ICONS: [u8; 10] = [
+const CAT_ICONS: [u8; 12] = [
     icon::DISPLAY,
     icon::AUDIO,
     icon::BUTTONS,
@@ -23,8 +23,10 @@ const CAT_ICONS: [u8; 10] = [
     icon::DEVICE,
     icon::APPS,
     icon::GLOBE,
-    icon::SYSTEM,
+    icon::SYSTEM,       // Calibration (wrench)
+    icon::APP_SETTINGS, // System (gear)
     icon::SECURITY,
+    icon::APP_ABOUT,    // Information (info, always last)
 ];
 
 static mut STATE: core::mem::MaybeUninit<SharedState> = core::mem::MaybeUninit::uninit();
@@ -128,11 +130,7 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
                     st.repeat_ms = ms;
                 }
             }
-            if st.hooks_scanned == 0
-                && (st.tick_ctr == 8
-                    || (st.view == VIEW_CATEGORY
-                        && (0x0168u16 & (1u16 << (st.cat_idx & 15))) != 0))
-            {
+            if st.hooks_scanned == 0 && (st.tick_ctr == 8 || st.view == VIEW_CATEGORY) {
                 // Deferred hook scan after boot beep + initial frame finish (0 open/return lag!)
                 run_page(api, PAGE_HOOKS, st, 0, 0);
                 redraw = true;
@@ -202,17 +200,18 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
         let count = st.visible_cats();
         let mut i = 0u8;
         while i < count {
+            let cid = st.home_cat_id(i);
             let y = ROW_START_Y + (i as i16) * ROW_STEP_Y - st.cur_y;
             let is_sel = i == st.sel;
             let mut flags = u8::from(is_sel);
-            let val: &[u8] = if i == CAT_LANGUAGE {
+            let val: &[u8] = if cid == CAT_LANGUAGE {
                 cstr_slice(&st.str_fields[3])
             } else {
                 if is_sel { flags |= FLAG_CHEVRON; }
                 b""
             };
-            let ic = unsafe { *CAT_ICONS.get_unchecked(i as usize) };
-            draw_row(api, y, nth_packed_slice(CAT_NAMES, i), val, (ic as u16) | ((flags as u16) << 8), st.anim_tick);
+            let ic = unsafe { *CAT_ICONS.get_unchecked((cid as usize).min(11)) };
+            draw_row(api, y, nth_packed_slice(CAT_NAMES, cid), val, (ic as u16) | ((flags as u16) << 8), st.anim_tick);
             i += 1;
         }
         finish_list_frame(api, st.cur_y, count);

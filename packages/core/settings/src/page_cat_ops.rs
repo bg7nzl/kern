@@ -13,9 +13,9 @@ use kern_sdk::{
 };
 use shared::*;
 
-const CAT_HAS_CHOICES: u16 = 0x004F; // Display(0), Audio(1), Buttons(2), Battery(3), Apps(6)
+const CAT_HAS_CHOICES: u16 = 0x0047; // Display(0), Audio(1), Buttons(2), Apps(6)
 
-const CAT_HOOK_IDS: [u16; 10] = [
+const CAT_HOOK_IDS: [u16; 12] = [
     hook_id(b"settings.display"),
     hook_id(b"settings.audio"),
     hook_id(b"settings.buttons"),
@@ -24,8 +24,10 @@ const CAT_HOOK_IDS: [u16; 10] = [
     hook_id(b"settings.device"),
     hook_id(b"settings.apps"),
     hook_id(b"settings.language"),
+    hook_id(b"settings.calibration"),
     hook_id(b"settings.system"),
     hook_id(b"settings.security"),
+    hook_id(b"settings.info"),
 ];
 
 #[inline(never)]
@@ -84,21 +86,22 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
 fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
     match st.view {
         VIEW_HOME => {
-            if st.sel == CAT_LANGUAGE {
+            let cid = st.home_cat_id(st.sel);
+            if cid == CAT_LANGUAGE {
                 return chain_page(PAGE_ASSETS, CMD_ASSET_OPEN, ASSET_LANG);
             }
-            if st.sel == CAT_STORAGE {
-                return chain_page(PAGE_HOOKS, 2, 0);
+            if (DIRECT_HOOK_CATS & (1u16 << cid)) != 0 {
+                return chain_page(PAGE_HOOKS, 2, cid);
             }
             st.saved_home_sel = st.sel;
             st.saved_home_top = st.top_row;
-            st.cat_idx = st.sel;
-            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(9)) };
+            st.cat_idx = cid;
+            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((cid as usize).min(11)) };
             st.slice_start = s;
             st.slice_count = c;
             st.sel = 0;
             st.top_row = 0;
-            let target = unsafe { *CAT_HOOK_IDS.get_unchecked((st.cat_idx as usize).min(9)) };
+            let target = unsafe { *CAT_HOOK_IDS.get_unchecked((cid as usize).min(11)) };
             let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
             let mut matched = 0usize;
             let mut i = 0usize;
@@ -114,13 +117,8 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
         }
         VIEW_CATEGORY | VIEW_SUBMENU => {
             if st.editing != 0 {
-                let is_tweak = st.editing == 2;
                 st.editing = 0;
-                return if is_tweak {
-                    chain_page(PAGE_DEVICE, CMD_DEV_BATT_TWEAK_SAVE, 0)
-                } else {
-                    0
-                };
+                return 0;
             }
             match st.sel_kind {
                 KIND_TOGGLE => {
@@ -131,7 +129,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                     0
                 }
                 KIND_NUM => {
-                    st.editing = if st.sel_prop >= PROP_BATT_TWEAK { 2 } else { 1 };
+                    st.editing = 1;
                     0
                 }
                 KIND_CHOICE => chain_page(PAGE_CHOICES, CMD_CH_OPEN, 0),
@@ -160,11 +158,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
 #[inline(never)]
 fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
     if st.editing != 0 {
-        let is_tweak = st.editing == 2;
         st.editing = 0;
-        if is_tweak {
-            return chain_page(PAGE_DEVICE, CMD_DEV_BATT_TWEAK_SAVE, 1);
-        }
         return 1;
     }
     match st.view {
@@ -177,7 +171,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             1
         }
         _ => {
-            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(9)) };
+            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(11)) };
             st.slice_start = s;
             st.slice_count = c;
             st.sel = st.saved_cat_sel;
@@ -242,33 +236,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         CMD_OPS_ADJUST => {
             let dir = (st.arg0 as i8) as i16;
-            if st.sel_prop == PROP_BATT_TWEAK {
-                let next = clamp_i16(st.batt_tweak_mv + dir * 10, -500, 500);
-                let chg = next != st.batt_tweak_mv;
-                st.batt_tweak_mv = next;
-                u32::from(chg)
-            } else if st.sel_prop == PROP_BATT_WARN {
-                let lo = (st.batt_shut_mv as i16 + 200).max(6000);
-                let next = clamp_i16(st.batt_warn_mv as i16 + dir * 50, lo, 7600) as u16;
-                let chg = next != st.batt_warn_mv;
-                st.batt_warn_mv = next;
-                u32::from(chg)
-            } else if st.sel_prop == PROP_BATT_SHUT {
-                let hi = (st.batt_warn_mv as i16 - 200).min(7000);
-                let next = clamp_i16(st.batt_shut_mv as i16 + dir * 50, 5800, hi) as u16;
-                let chg = next != st.batt_shut_mv;
-                st.batt_shut_mv = next;
-                u32::from(chg)
+            let cur = api.prop_get(st.sel_prop) as i16;
+            let step = (st.sel_step as i16).max(1);
+            let next = clamp_i16(cur + dir * step, st.sel_lo as i16, st.sel_hi as i16) as u8;
+            if next != cur as u8 {
+                let _ = api.pref_set(st.sel_prop, next);
+                1
             } else {
-                let cur = api.prop_get(st.sel_prop) as i16;
-                let step = (st.sel_step as i16).max(1);
-                let next = clamp_i16(cur + dir * step, st.sel_lo as i16, st.sel_hi as i16) as u8;
-                if next != cur as u8 {
-                    let _ = api.pref_set(st.sel_prop, next);
-                    1
-                } else {
-                    0
-                }
+                0
             }
         }
         _ => 0,

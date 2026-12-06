@@ -16,11 +16,11 @@ blocks = [
     "page_reg.rs",
 ]
 
-# Placement in Settings -> System.
+# Top-level "Information" entry in Settings.
 [[action]]
 scope = ["SYSTEM_PAGE"]
-hook = "settings.system"
-label = "System Info"
+hook = "settings.info"
+label = "Information"
 
 icon_8 = """
 ..####..

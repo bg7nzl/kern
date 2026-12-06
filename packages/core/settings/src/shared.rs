@@ -32,36 +32,43 @@ pub const VIEW_SHORTCUTS: u8 = 3;
 pub const VIEW_BANDPLANS: u8 = 4;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
-pub const CAT_COUNT: u8 = 10;
+pub const CAT_COUNT: u8 = 12;
+pub const CAT_BATTERY: u8 = 3;
 pub const CAT_STORAGE: u8 = 4;
 pub const CAT_LANGUAGE: u8 = 7;
-pub const CAT_SECURITY: u8 = 9;
+pub const CAT_CALIB: u8 = 8;
+pub const CAT_SECURITY: u8 = 10;
+pub const CAT_INFO: u8 = 11;
+/// Top-level categories that directly invoke a registered `scope::HOOK` module.
+pub const DIRECT_HOOK_CATS: u16 =
+    (1 << CAT_BATTERY) | (1 << CAT_STORAGE) | (1 << CAT_CALIB) | (1 << CAT_INFO);
 
 pub const CAT_NAMES: &[u8] =
-    b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0System\0Security\0";
-pub const CAT_SLICES: [(u8, u8); 10] = [
+    b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0Calibration\0System\0Security\0Information\0";
+pub const CAT_SLICES: [(u8, u8); 12] = [
     (0, 6),  // Display
     (6, 6),  // Audio
     (12, 5), // Buttons
-    (17, 4), // Battery  (+ dynamic "settings.battery" hooks, e.g. Power Lab)
-    (0, 0),  // Storage  (direct launch of /apps/storage.mod)
-    (21, 5), // Device
-    (26, 3), // Apps     (Home Style, Startup App, Runtime + dynamic "Packages")
-    (0, 0),  // Language (direct sheet)
-    (29, 3), // System   (+ dynamic "settings.system" hooks, e.g. System Info/Calib/DFU)
-    (32, 5), // Security
+    (0, 0),  // Battery     (direct hook "settings.battery" -> power.mod)
+    (0, 0),  // Storage     (direct hook "settings.storage" -> storage.mod)
+    (17, 5), // Device
+    (22, 3), // Apps        (Home Style, Startup App, Runtime + dynamic "Packages")
+    (0, 0),  // Language    (direct sheet)
+    (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
+    (25, 3), // System      (+ dynamic "settings.system" hooks, e.g. DFU Update)
+    (28, 5), // Security
+    (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
 ];
-pub const SUB_SLICES: [(u8, u8); 7] = [
+pub const SUB_SLICES: [(u8, u8); 6] = [
     (0, 3),  // Boot Splash
     (3, 4),  // Display Tweaks
     (7, 3),  // Audio Tweaks
     (10, 5), // Button Tweaks
-    (15, 5), // Battery Tweaks
-    (20, 8), // Apps Runtime (+ Key Badges, App Titles)
-    (28, 2), // System Tweaks
+    (15, 8), // Apps Runtime (+ Key Badges, App Titles)
+    (23, 2), // System Tweaks
 ];
 pub const SUB_TITLES: &[u8] =
-    b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Battery Tweaks\0Runtime\0System Tweaks\0";
+    b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Runtime\0System Tweaks\0";
 
 // ── Action IDs ───────────────────────────────────────────────────────────────
 pub const ACT_INSTALLED_APPS: u8 = 1;
@@ -72,9 +79,8 @@ pub const ACT_SUB_SPLASH: u8 = 5;
 pub const ACT_SUB_DISP_TWEAKS: u8 = 6;
 pub const ACT_SUB_AUDIO_TWEAKS: u8 = 7;
 pub const ACT_SUB_BTN_TWEAKS: u8 = 8;
-pub const ACT_SUB_BATT_TWEAKS: u8 = 9;
-pub const ACT_SUB_RUNTIME: u8 = 10;
-pub const ACT_SUB_SYS_TWEAKS: u8 = 11;
+pub const ACT_SUB_RUNTIME: u8 = 9;
+pub const ACT_SUB_SYS_TWEAKS: u8 = 10;
 
 pub const ACT_RESET_SETTINGS: u8 = 12;
 pub const ACT_REBOOT_RADIO: u8 = 13;
@@ -112,22 +118,17 @@ pub const CH_AUDIO_PROF: u8 = 4;
 pub const CH_PTT_MODE: u8 = 5;
 pub const CH_AUTO_LOCK: u8 = 6;
 pub const CH_F_TIMEOUT: u8 = 7;
-pub const CH_BATT_K1: u8 = 8;
-pub const CH_BATT_K5: u8 = 9;
-pub const CH_BATT_FMT: u8 = 10;
-pub const CH_AUTO_OFF: u8 = 11;
-pub const CH_LAUNCHER: u8 = 12;
-pub const CH_STARTUP: u8 = 13;
-pub const CH_PAGER: u8 = 14;
-pub const CH_SWAP: u8 = 15;
-pub const CH_CPU_CLK: u8 = 16;
-pub const CH_UART_BAUD: u8 = 17;
-pub const CH_SPLASH_ANIM: u8 = 18;
-pub const CH_SPLASH_DUR: u8 = 19;
-pub const CH_HOLD_DELAY: u8 = 20;
-pub const CH_REPEAT: u8 = 21;
-pub const CH_PWR_PROF: u8 = 22;
-pub const CH_NAV_LAYOUT: u8 = 23;
+pub const CH_LAUNCHER: u8 = 8;
+pub const CH_STARTUP: u8 = 9;
+pub const CH_PAGER: u8 = 10;
+pub const CH_SWAP: u8 = 11;
+pub const CH_CPU_CLK: u8 = 12;
+pub const CH_UART_BAUD: u8 = 13;
+pub const CH_SPLASH_ANIM: u8 = 14;
+pub const CH_SPLASH_DUR: u8 = 15;
+pub const CH_HOLD_DELAY: u8 = 16;
+pub const CH_REPEAT: u8 = 17;
+pub const CH_NAV_LAYOUT: u8 = 18;
 
 // ── Page Command Opcodes ─────────────────────────────────────────────────────
 // Page 0: Category Render & Selected Item Metadata Lookup
@@ -412,6 +413,15 @@ impl SharedState {
             CAT_COUNT
         } else {
             CAT_COUNT - 1
+        }
+    }
+
+    #[inline(always)]
+    pub fn home_cat_id(&self, row: u8) -> u8 {
+        if (self.sec_status & SEC_FLAG_AVAILABLE) == 0 && row >= CAT_SECURITY {
+            row + 1
+        } else {
+            row
         }
     }
 
