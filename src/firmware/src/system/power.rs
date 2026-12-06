@@ -181,21 +181,15 @@ fn run_stop_sleep_cycle() {
     py32_hal::exti::clear_pending_mask(wakeup_mask);
 
     use py32_hal::pac::Interrupt;
-    fn wake_irqs(op: u8) {
-        for irq in [Interrupt::EXTI4_15 as u8, Interrupt::TIM6_LPTIM1_DAC as u8] {
-            unsafe {
-                match op {
-                    0 => {
-                        py32_hal::pac::nvic_clear_pending(irq);
-                        py32_hal::pac::nvic_enable(irq);
-                    }
-                    1 => py32_hal::pac::nvic_clear_pending(irq),
-                    _ => py32_hal::pac::nvic_disable(irq),
-                }
-            }
-        }
+    const WAKE_IRQ_MASK: u32 =
+        (1u32 << (Interrupt::EXTI4_15 as u8)) | (1u32 << (Interrupt::TIM6_LPTIM1_DAC as u8));
+    let nvic_icpr = 0xE000_E280 as *mut u32;
+    let nvic_iser = 0xE000_E100 as *mut u32;
+    let nvic_icer = 0xE000_E180 as *mut u32;
+    unsafe {
+        nvic_icpr.write_volatile(WAKE_IRQ_MASK);
+        nvic_iser.write_volatile(WAKE_IRQ_MASK);
     }
-    wake_irqs(0);
 
     let mut exit_hold_steps: u8 = 0;
 
@@ -220,7 +214,7 @@ fn run_stop_sleep_cycle() {
             WAKE_EXTI_FLAGS.store(0, core::sync::atomic::Ordering::Release);
             py32_hal::lptim::LowPowerTimer::clear_expired();
             py32_hal::exti::clear_pending_mask(wakeup_mask);
-            wake_irqs(1);
+            unsafe { nvic_icpr.write_volatile(WAKE_IRQ_MASK) };
             py32_hal::lptim::LowPowerTimer::start_single_shot_irq(sleep_ticks, true);
             py32_hal::pwr::enter_stop();
         });
@@ -237,7 +231,7 @@ fn run_stop_sleep_cycle() {
     }
 
     // 7. Disarm sleep wake IRQs and restore GPIOs
-    wake_irqs(2);
+    unsafe { nvic_icer.write_volatile(WAKE_IRQ_MASK) };
     py32_hal::exti::disable_lines(wakeup_mask);
     py32_hal::lptim::LowPowerTimer::stop();
 

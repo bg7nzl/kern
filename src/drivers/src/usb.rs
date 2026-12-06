@@ -696,61 +696,13 @@ impl<B: UsbBus> UsbDriver<B> {
 
     #[inline(never)]
     fn ep0_start_telemetry_transfer(&mut self, max_len: u16) {
-        let mut uninit = core::mem::MaybeUninit::<[u8; 31]>::uninit();
-        let buf = unsafe { &mut *uninit.as_mut_ptr() };
-        let mut pos = 0usize;
-        for &b in b"Supply: " {
-            buf[pos] = b;
-            pos += 1;
-        }
-
-        // Multiply-shift decimal split (zero __aeabi_uidivmod / memcpy calls on USB IRQ stack).
-        let cv = (((self.battery_voltage_mv as u32 * 52429) >> 19) as u32).min(9999);
-        let whole = (cv * 5243) >> 19; // exact cv / 100 for 0..=9999
-        let frac = cv - whole * 100;
-        let w_tens = (whole * 205) >> 11; // exact whole / 10 for 0..=99
-        let w_ones = whole - w_tens * 10;
-        let f_tens = (frac * 205) >> 11;
-        let f_ones = frac - f_tens * 10;
-        if w_tens > 0 {
-            buf[pos] = b'0' + w_tens as u8;
-            pos += 1;
-        }
-        buf[pos] = b'0' + w_ones as u8;
-        buf[pos + 1] = b'.';
-        buf[pos + 2] = b'0' + f_tens as u8;
-        buf[pos + 3] = b'0' + f_ones as u8;
-        pos += 4;
-
-        if self.is_charging {
-            for &b in b"v [CHG]" {
-                buf[pos] = b;
-                pos += 1;
-            }
-        } else {
-            buf[pos] = b'v';
-            buf[pos + 1] = b' ';
-            buf[pos + 2] = b'(';
-            pos += 3;
-            let pct = self.battery_pct.min(100) as u32;
-            if pct >= 100 {
-                buf[pos] = b'1';
-                buf[pos + 1] = b'0';
-                buf[pos + 2] = b'0';
-                pos += 3;
-            } else {
-                let p_tens = (pct * 205) >> 11;
-                let p_ones = pct - p_tens * 10;
-                if p_tens > 0 {
-                    buf[pos] = b'0' + p_tens as u8;
-                    pos += 1;
-                }
-                buf[pos] = b'0' + p_ones as u8;
-                pos += 1;
-            }
-            buf[pos] = b'%';
-            buf[pos + 1] = b')';
-            pos += 2;
+        let mut buf = [0u8; 31];
+        let cv = ((self.battery_voltage_mv as u32 * 52429) >> 19).min(9999) as i32;
+        let sfx = if self.is_charging { "v [CHG]" } else { "v (" };
+        let mut pos = utils::format::format_int_fixed(cv, 2, "Supply: ", sfx, &mut buf).len();
+        if !self.is_charging {
+            let pct = self.battery_pct.min(100) as i32;
+            pos += utils::format::format_int_fixed(pct, 0, "", "%)", &mut buf[pos..]).len();
         }
         self.ep0_start_string_transfer(&buf[..pos], max_len);
     }
@@ -758,13 +710,17 @@ impl<B: UsbBus> UsbDriver<B> {
     #[inline(never)]
     fn ep0_start_identity_transfer(&mut self, is_mac: bool, max_len: u16) {
         if !is_mac {
-            let serial = self.serial_id;
-            self.ep0_start_string_transfer(&serial, max_len);
+            // SAFETY: `ep0_start_string_transfer` streams bytes directly into the EP0 FIFO
+            // without mutating `self.serial_id`.
+            let s = unsafe { core::slice::from_raw_parts(self.serial_id.as_ptr(), self.serial_id.len()) };
+            self.ep0_start_string_transfer(s, max_len);
             return;
         }
         let mut uninit = core::mem::MaybeUninit::<[u8; 22]>::uninit();
         let buf = unsafe { &mut *uninit.as_mut_ptr() };
-        buf[..5].copy_from_slice(b"MAC: ");
+        for (d, &s) in buf[..5].iter_mut().zip(b"MAC: ") {
+            *d = s;
+        }
         let mac_dst = unsafe { &mut *(buf.as_mut_ptr().add(5) as *mut [u8; 17]) };
         let mac = self.mac_addr;
         let _ = utils::format::format_mac_address(&mac, mac_dst);

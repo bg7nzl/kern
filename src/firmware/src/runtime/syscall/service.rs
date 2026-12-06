@@ -509,6 +509,7 @@ pub unsafe fn op_sys_sec(a0: usize, a1: usize, a2: usize) -> usize {
 
 // ── Lean Process, Service & Execution Dispatch (`Op::ProcCtl`, `Op::ProcExec`) ──
 
+#[inline(never)]
 unsafe fn fill_proc_info(index: u8, out_info: *mut KrxProcInfo) -> usize {
     let Some(info) = (unsafe { ptr_ref_mut(out_info) }) else {
         return 1;
@@ -725,80 +726,68 @@ pub fn restore_ipc_nav(nav: &[u8]) {
 
 pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::ipc;
-    match a0 as u8 {
-        ipc::HANDOFF_PUT => {
+    let sub = a0 as u8;
+    match sub {
+        ipc::HANDOFF_PUT | ipc::HANDOFF_TAKE => {
             let kind = (a0 >> 8) as u8;
-            if kind == HANDOFF_KIND_NAV {
-                let n = a2.min(16);
+            let is_nav = kind == HANDOFF_KIND_NAV;
+            let (buf_ptr, cap, len_slot, kind_slot) = unsafe {
+                if is_nav {
+                    (
+                        (*core::ptr::addr_of_mut!(IPC_NAV_BUF)).as_mut_ptr(),
+                        16usize,
+                        &mut *core::ptr::addr_of_mut!(IPC_NAV_LEN),
+                        None,
+                    )
+                } else {
+                    (
+                        (*core::ptr::addr_of_mut!(IPC_HANDOFF_BUF))
+                            .as_mut_ptr()
+                            .cast::<u8>(),
+                        192usize,
+                        &mut *core::ptr::addr_of_mut!(IPC_HANDOFF_LEN),
+                        Some(&mut *core::ptr::addr_of_mut!(IPC_HANDOFF_KIND)),
+                    )
+                }
+            };
+            if sub == ipc::HANDOFF_PUT {
+                let n = a2.min(cap);
                 if n == 0 {
-                    unsafe { IPC_NAV_LEN = 0 };
+                    *len_slot = 0;
+                    if let Some(ks) = kind_slot {
+                        *ks = 0;
+                    }
                     return 0;
                 }
                 let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
                     return 1;
                 };
-                restore_ipc_nav(src);
-                return 0;
-            }
-            let n = a2.min(192);
-            if n == 0 {
-                unsafe {
-                    IPC_HANDOFF_LEN = 0;
-                    IPC_HANDOFF_KIND = 0;
+                unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), buf_ptr, n) };
+                *len_slot = n as u8;
+                if let Some(ks) = kind_slot {
+                    *ks = kind;
                 }
-                return 0;
-            }
-            let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
-                return 1;
-            };
-            unsafe {
-                let dst = (*core::ptr::addr_of_mut!(IPC_HANDOFF_BUF)).as_mut_ptr().cast::<u8>();
-                core::ptr::copy_nonoverlapping(src.as_ptr(), dst, n);
-                IPC_HANDOFF_KIND = kind;
-                IPC_HANDOFF_LEN = n as u8;
-            }
-            0
-        }
-        ipc::HANDOFF_TAKE => {
-            let want_kind = (a0 >> 8) as u8;
-            if want_kind == HANDOFF_KIND_NAV {
-                let cur_len = unsafe { IPC_NAV_LEN } as usize;
-                if cur_len == 0 {
+                0
+            } else {
+                let cur_len = *len_slot as usize;
+                let kind_mismatch = kind_slot
+                    .as_deref()
+                    .is_some_and(|&ck| kind != 0 && ck != kind);
+                if cur_len == 0 || kind_mismatch {
                     return 0;
                 }
                 if a1 == 0 {
+                    // Orthogonal non-destructive length peek when dst_ptr == 0.
                     return cur_len;
                 }
                 let n = cur_len.min(a2);
                 let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
                     return 0;
                 };
-                unsafe {
-                    let src = (*core::ptr::addr_of!(IPC_NAV_BUF)).as_ptr();
-                    core::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), n);
-                    IPC_NAV_LEN = 0;
-                }
-                return n;
+                unsafe { core::ptr::copy_nonoverlapping(buf_ptr, dst.as_mut_ptr(), n) };
+                *len_slot = 0;
+                n
             }
-            let cur_len = unsafe { IPC_HANDOFF_LEN } as usize;
-            let cur_kind = unsafe { IPC_HANDOFF_KIND };
-            if cur_len == 0 || (want_kind != 0 && cur_kind != want_kind) {
-                return 0;
-            }
-            if a1 == 0 {
-                // Orthogonal non-destructive length peek when dst_ptr == 0.
-                return cur_len;
-            }
-            let n = cur_len.min(a2);
-            let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
-                return 0;
-            };
-            unsafe {
-                let src = (*core::ptr::addr_of!(IPC_HANDOFF_BUF)).as_ptr().cast::<u8>();
-                core::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), n);
-                IPC_HANDOFF_LEN = 0;
-            }
-            n
         }
         ipc::SEND => {
             let Some(m) = (unsafe { ptr_ref(a1 as *const KrxIpcMessage) }) else {

@@ -169,9 +169,17 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.bus.write_reg(addr, val);
     }
 
+    #[inline(never)]
     pub(crate) fn apply_reg_vals(&mut self, regs: &[(u8, u16)]) {
         for &(reg, val) in regs {
             self.write_reg(reg, val);
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn apply_reg_vals_packed(&mut self, regs: &[[u8; 3]]) {
+        for &[reg, lo, hi] in regs {
+            self.write_reg(reg, u16::from_le_bytes([lo, hi]));
         }
     }
 
@@ -650,11 +658,11 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.write_reg(REG_POWER_CTRL, POWER_CTRL_RX);
         self.bus.delay_ms(5); // Essential 5ms startup delay for 26 MHz crystal oscillator to stabilize
 
-        self.apply_reg_vals(&[
-            (REG_SYS_POWER, 0x0000),
-            (REG_SYS_POWER, SYS_POWER_RX),
-            (REG_TONE1_FREQ, 0x0000),
-            (REG_TONE_GAIN, 0x0000),
+        self.apply_reg_vals_packed(&[
+            r3(REG_SYS_POWER, 0x0000),
+            r3(REG_SYS_POWER, SYS_POWER_RX),
+            r3(REG_TONE1_FREQ, 0x0000),
+            r3(REG_TONE_GAIN, 0x0000),
         ]);
         self.apply_demod_af(false);
 
@@ -815,7 +823,33 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             );
         }
     }
+}
 
+const fn r3(reg: u8, val: u16) -> [u8; 3] {
+    [reg, val as u8, (val >> 8) as u8]
+}
+
+const FM_AGC_PACKED: [[u8; 3]; 7] = [
+    r3(REG_AGC_TABLE_0, 0x0318),
+    r3(REG_AGC_TABLE_1, 0x033A),
+    r3(REG_AGC_TABLE_2, 0x03DB),
+    r3(REG_AGC_TABLE_3, 0x03DF),
+    r3(REG_AGC_TABLE_MIN, 0x0210),
+    r3(REG_AGC_TARGET, 0x2AB2),
+    r3(0x7B, 0x73DC),
+];
+
+const AM_AGC_PACKED: [[u8; 3]; 7] = [
+    r3(REG_AGC_TABLE_0, 0x007A),
+    r3(REG_AGC_TABLE_1, 0x027B),
+    r3(REG_AGC_TABLE_2, 0x037B),
+    r3(REG_AGC_TABLE_3, 0x03BE),
+    r3(REG_AGC_TABLE_MIN, 0x0000),
+    r3(REG_AGC_TARGET, 0x1E28),
+    r3(0x7B, 0x8420),
+];
+
+impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     pub fn init(&mut self) -> Result<(), ()> {
         let id = self.read_chip_id();
         if id != 0x4819 && id != 0x4829 {
@@ -829,46 +863,40 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.invalidate_shadow();
 
         // 2. Complete BK4829 silicon DSP, IF, PLL, noise-gate, TX pre-emphasis, ALC, and RX setup
-        static INIT_REG_PATCHES: [(u8, u16); 39] = [
-            (REG_POWER_CTRL, POWER_CTRL_RX),
-            (REG_PA_CTRL, 0x0022),
-            (REG_AGC_TABLE_0, 0x0318),
-            (REG_AGC_TABLE_1, 0x033A),
-            (REG_AGC_TABLE_2, 0x03DB),
-            (REG_AGC_TABLE_3, 0x03DF),
-            (REG_AGC_TABLE_MIN, 0x0210),
-            (REG_AGC_TARGET, 0x2AB2),
-            (0x7B, 0x73DC),
-            (0x1C, 0x07C0), // IF DSP filter coefficients
-            (0x1D, 0xE555),
-            (0x1E, 0x4C58),
-            (0x1F, 0xC65A),
-            (0x25, 0xC1BA), // Internal PLL/DSP reference bias
-            (0x3A, 0x9A7C), // Synthesizer divider/lock bias
-            (0x3E, 0x94C6), // Synthesizer / PLL loop filter bias
-            (REG_AFC, 0x4691),
-            (0x77, 0x88EF),
-            (0x19, 0x104E),           // Enable MIC AGC
-            (REG_EXPANDER, 0x0B40),   // BK4829 RX AF noise gate + HPF1
-            (REG_COMPRESSOR, 0xAA00), // BK4829 TX AF noise gate + HPF1
-            (0x2A, 0x6600),           // Audio gain1 time constant
-            (0x2C, 0x1822),           // Audio pre-emphasis time constant & TX gain
-            (0x2F, 0x9890),           // Audio TX limiter & RX emphasis gain
-            (REG_ALC_TC, 0x2028),     // Audio ALC attack/decay time constants
-            (REG_AGC_CONFIG, 0x303E), // AGC enable + DC filter bandwidth
-            (0x46, 0x600A),           // Voice/VOX threshold baseline
-            (0x4A, 0x5430),           // AFC timing
-            (REG_MIC_GAIN, 0xE940 | 19),
-            (REG_MODULATION, 0x3516), // Bit 12 = 1: TX FM deviation enabled
-            (REG_FILTER_BW, 0x4048),  // Default 12.5 kHz narrowband filter preset
-            (REG_AF_ROUTING, 0x6042), // Muted AF routing
-            (REG_TX_MUTE, 0xBB18),
-            (REG_GPIO, 0x9040), // Base GPIO state (RX path GPIO0 enabled, PA & LEDs off)
-            (REG_CXCSS_FREQ, subaudible::CTC2_55HZ_DETECT_REG),
-            (REG_CXCSS_TAIL, subaudible::CXCSS_TAIL_NORMAL),
-            (REG_SYS_POWER, 0x0000),
-            (REG_SYS_POWER, SYS_POWER_RX),
-            (
+        // (3-byte packed entries eliminate 25% struct-padding bloat; FM AGC table shared with set_agc_listening_mode).
+        static INIT_REG_PATCHES: [[u8; 3]; 32] = [
+            r3(REG_POWER_CTRL, POWER_CTRL_RX),
+            r3(REG_PA_CTRL, 0x0022),
+            r3(0x1C, 0x07C0), // IF DSP filter coefficients
+            r3(0x1D, 0xE555),
+            r3(0x1E, 0x4C58),
+            r3(0x1F, 0xC65A),
+            r3(0x25, 0xC1BA), // Internal PLL/DSP reference bias
+            r3(0x3A, 0x9A7C), // Synthesizer divider/lock bias
+            r3(0x3E, 0x94C6), // Synthesizer / PLL loop filter bias
+            r3(REG_AFC, 0x4691),
+            r3(0x77, 0x88EF),
+            r3(0x19, 0x104E),           // Enable MIC AGC
+            r3(REG_EXPANDER, 0x0B40),   // BK4829 RX AF noise gate + HPF1
+            r3(REG_COMPRESSOR, 0xAA00), // BK4829 TX AF noise gate + HPF1
+            r3(0x2A, 0x6600),           // Audio gain1 time constant
+            r3(0x2C, 0x1822),           // Audio pre-emphasis time constant & TX gain
+            r3(0x2F, 0x9890),           // Audio TX limiter & RX emphasis gain
+            r3(REG_ALC_TC, 0x2028),     // Audio ALC attack/decay time constants
+            r3(REG_AGC_CONFIG, 0x303E), // AGC enable + DC filter bandwidth
+            r3(0x46, 0x600A),           // Voice/VOX threshold baseline
+            r3(0x4A, 0x5430),           // AFC timing
+            r3(REG_MIC_GAIN, 0xE940 | 19),
+            r3(REG_MODULATION, 0x3516), // Bit 12 = 1: TX FM deviation enabled
+            r3(REG_FILTER_BW, 0x4048),  // Default 12.5 kHz narrowband filter preset
+            r3(REG_AF_ROUTING, 0x6042), // Muted AF routing
+            r3(REG_TX_MUTE, 0xBB18),
+            r3(REG_GPIO, 0x9040), // Base GPIO state (RX path GPIO0 enabled, PA & LEDs off)
+            r3(REG_CXCSS_FREQ, subaudible::CTC2_55HZ_DETECT_REG),
+            r3(REG_CXCSS_TAIL, subaudible::CXCSS_TAIL_NORMAL),
+            r3(REG_SYS_POWER, 0x0000),
+            r3(REG_SYS_POWER, SYS_POWER_RX),
+            r3(
                 REG_INT_ENABLE,
                 INT_SQUELCH_FOUND
                     | INT_SQUELCH_LOST
@@ -884,7 +912,8 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
                     | INT_FSK_TX_FINISHED,
             ),
         ];
-        self.apply_reg_vals(&INIT_REG_PATCHES);
+        self.apply_reg_vals_packed(&FM_AGC_PACKED);
+        self.apply_reg_vals_packed(&INIT_REG_PATCHES);
 
         // 3. Default volume level 5 (Reg 0x48)
         self.set_volume_level(5);
@@ -1200,10 +1229,10 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfSubaudible for Bk4829<'a, B> {
     fn send_css_tail(&mut self, mode: kernel::service::radio::CssTailMode) {
         use kernel::service::radio::CssTailMode;
         if mode == CssTailMode::Tone55Hz {
-            self.apply_reg_vals(&[
-                (REG_CXCSS_FREQ, subaudible::CSS_TAIL_55HZ_REG),
-                (REG_CXCSS_TAIL, subaudible::CXCSS_TAIL_NORMAL),
-                (REG_CXCSS_CTRL, subaudible::CXCSS_CTRL_CTCSS),
+            self.apply_reg_vals_packed(&[
+                r3(REG_CXCSS_FREQ, subaudible::CSS_TAIL_55HZ_REG),
+                r3(REG_CXCSS_TAIL, subaudible::CXCSS_TAIL_NORMAL),
+                r3(REG_CXCSS_CTRL, subaudible::CXCSS_CTRL_CTCSS),
             ]);
             return;
         }
@@ -1439,38 +1468,17 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAgc for Bk4829<'a, B> {
     fn set_agc_mode(&mut self, mode: kernel::service::radio::AgcListeningMode, disable: bool) {
         use kernel::service::radio::AgcListeningMode;
         if !disable {
-            // Switch full 7-register BK4829 hardware AGC profile (REG_10..14, REG_49, REG_7B)
-            // between FM and wide-dynamic-range AM/SSB tables (prevents airband AM overload
-            // without polling and guarantees clean FM restoration on AM -> FM transitions).
-            const FM_AGC: [(u8, u16); 7] = [
-                (REG_AGC_TABLE_0, 0x0318),
-                (REG_AGC_TABLE_1, 0x033A),
-                (REG_AGC_TABLE_2, 0x03DB),
-                (REG_AGC_TABLE_3, 0x03DF),
-                (REG_AGC_TABLE_MIN, 0x0210),
-                (REG_AGC_TARGET, 0x2AB2),
-                (0x7B, 0x73DC),
-            ];
-            const AM_AGC: [(u8, u16); 7] = [
-                (REG_AGC_TABLE_0, 0x007A),
-                (REG_AGC_TABLE_1, 0x027B),
-                (REG_AGC_TABLE_2, 0x037B),
-                (REG_AGC_TABLE_3, 0x03BE),
-                (REG_AGC_TABLE_MIN, 0x0000),
-                (REG_AGC_TARGET, 0x1E28),
-                (0x7B, 0x8420),
-            ];
             match mode {
                 AgcListeningMode::Fm => {
                     self.am_tracker.reset();
-                    self.apply_reg_vals(&FM_AGC);
+                    self.apply_reg_vals_packed(&FM_AGC_PACKED);
                 }
                 AgcListeningMode::AmListening => {
-                    self.apply_reg_vals(&AM_AGC);
+                    self.apply_reg_vals_packed(&AM_AGC_PACKED);
                 }
                 AgcListeningMode::Ssb => {
                     self.am_tracker.reset();
-                    self.apply_reg_vals(&AM_AGC);
+                    self.apply_reg_vals_packed(&AM_AGC_PACKED);
                     self.write_reg(REG_AGC_TARGET, (1 << 14) | (44 << 7) | 28);
                 }
             }
@@ -1693,10 +1701,10 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfPowerSequencer for Bk4829<'a, B
 
     fn tx_conclude(&mut self) {
         self.set_gpio_pin(0, true); // RX enable
-        self.apply_reg_vals(&[
-            (REG_POWER_CTRL, POWER_CTRL_RX), // Restore 2.7V RX RF LDO for full sensitivity!
-            (REG_SYS_POWER, 0x0000),
-            (REG_SYS_POWER, SYS_POWER_RX),
+        self.apply_reg_vals_packed(&[
+            r3(REG_POWER_CTRL, POWER_CTRL_RX), // Restore 2.7V RX RF LDO for full sensitivity!
+            r3(REG_SYS_POWER, 0x0000),
+            r3(REG_SYS_POWER, SYS_POWER_RX),
         ]);
         self.apply_subaudible_hw(self.rx_subaudible, false);
         if self.saved_tx_af_level != 0 {
