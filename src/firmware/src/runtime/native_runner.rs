@@ -272,6 +272,7 @@ pub fn krx_paged_hit_fast(page_id: u16, func_offset: u16) -> usize {
 /// Coalesce a slice of `u16` physical 256 B page IDs into the longest contiguous run
 /// starting at index 0 (`(first_phys, run_pages)`). `first_phys == 0` denotes a sparse zero run.
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn coalesce_phys_run(pages: &[u16]) -> (u16, usize) {
     let first = pages[0];
     let mut run = 1usize;
@@ -296,84 +297,6 @@ fn read_slot_pkg_bytes(
     dst: &mut [u8],
 ) -> bool {
     let slot = slot_mut();
-    // Fast-path ExtentStreamer: bypass KernFS path/inode walks using cached 12x u16 L1 roots
-    // + a 256 B cached L1 indirect index page (covering 32 KiB per slot with 0 L1 SPI reads),
-    // and coalesce contiguous physical flash pages into a single SPI2 DMA1_Ch3 burst.
-    if slot.l1_depth != 0 && offset.saturating_add(dst.len()) <= slot.file_size as usize {
-        let mut copied = 0usize;
-        while copied < dst.len() {
-            let pos = offset + copied;
-            let start_lpage = pos >> 8;
-            let in_page = pos & 0xFF;
-            let rem_bytes = dst.len() - copied;
-            let end_lpage = (pos + rem_bytes - 1) >> 8;
-            let mut batch_pages = (end_lpage - start_lpage + 1).min(8);
-
-            let mut phys_buf = [0u16; 8];
-            if slot.l1_depth == kernfs::format::DEPTH_DIRECT {
-                let mut i = 0usize;
-                while i < batch_pages {
-                    let lp = start_lpage + i;
-                    if lp < kernfs::format::MAX_L1_ROOTS {
-                        phys_buf[i] = slot.l1_pages[lp];
-                    }
-                    i += 1;
-                }
-            } else if slot.l1_depth == kernfs::format::DEPTH_SINGLE_INDIRECT {
-                let s = start_lpage >> 7;
-                let off_in_l1 = start_lpage & 0x7F;
-                batch_pages = batch_pages.min(128 - off_in_l1);
-                if s < kernfs::format::MAX_L1_ROOTS && slot.l1_pages[s] != 0 {
-                    let hit = slot.l1_win_len != 0
-                        && start_lpage >= slot.l1_win_base as usize
-                        && (start_lpage + batch_pages)
-                            <= (slot.l1_win_base as usize + slot.l1_win_len as usize);
-                    if !hit {
-                        let fill_count = (128 - off_in_l1).min(16);
-                        let idx_addr =
-                            ((slot.l1_pages[s] as u32) << 8) + ((off_in_l1 as u32) << 1);
-                        let raw = unsafe {
-                            core::slice::from_raw_parts_mut(
-                                slot.l1_win_pages.as_mut_ptr() as *mut u8,
-                                fill_count << 1,
-                            )
-                        };
-                        if storage.dev.read_data(idx_addr, raw).is_err() {
-                            slot.l1_win_len = 0;
-                            return false;
-                        }
-                        slot.l1_win_base = start_lpage as u16;
-                        slot.l1_win_len = fill_count as u8;
-                    }
-                    let win_off = start_lpage - slot.l1_win_base as usize;
-                    let mut i = 0usize;
-                    while i < batch_pages {
-                        phys_buf[i] = slot.l1_win_pages[win_off + i];
-                        i += 1;
-                    }
-                }
-            }
-
-            let mut p_idx = 0usize;
-            while p_idx < batch_pages && copied < dst.len() {
-                let (first_phys, run_pages) = coalesce_phys_run(&phys_buf[p_idx..batch_pages]);
-                let cur_in_page = if p_idx == 0 { in_page } else { 0 };
-                let run_bytes = ((run_pages << 8) - cur_in_page).min(dst.len() - copied);
-                let chunk = unsafe { dst.get_unchecked_mut(copied..copied + run_bytes) };
-                if first_phys == 0 {
-                    chunk.fill(0);
-                } else {
-                    let addr = ((first_phys as u32) << 8) + (cur_in_page as u32);
-                    if storage.dev.read_data(addr, chunk).is_err() {
-                        return false;
-                    }
-                }
-                copied += run_bytes;
-                p_idx += run_pages;
-            }
-        }
-        return true;
-    }
     if slot.pkg_ino >= 2 {
         storage.read_ino_at(slot.pkg_ino, offset, dst) == Ok(dst.len())
     } else {
@@ -433,28 +356,22 @@ fn stream_paged_way(
     }
     let slot_vma = crate::data::arena::zone_b_base_ptr() as usize + slot_byte_off;
     let slot_slice = unsafe { core::slice::from_raw_parts_mut(slot_vma as *mut u8, page_size) };
-    let actual_len = if (desc.flags & BLOCK_FLAG_LZSS) != 0 {
-        let comp_off = page_size - raw_len;
-        if !read_slot_pkg_bytes(
-            crate::kern_fs(),
-            desc.flash_offset as usize,
-            &mut slot_slice[comp_off..page_size],
-        ) {
-            return None;
-        }
-        let n = utils::codec::lzss_decompress_inplace(slot_slice, comp_off, page_size).ok()?;
+    let is_lzss = (desc.flags & BLOCK_FLAG_LZSS) != 0;
+    let read_start = if is_lzss { page_size - raw_len } else { 0 };
+    if !read_slot_pkg_bytes(
+        crate::kern_fs(),
+        desc.flash_offset as usize,
+        &mut slot_slice[read_start..read_start + raw_len],
+    ) {
+        return None;
+    }
+    let actual_len = if is_lzss {
+        let n = utils::codec::lzss_decompress_inplace(slot_slice, read_start, page_size).ok()?;
         if n == 0 || n > page_size {
             return None;
         }
         n
     } else {
-        if !read_slot_pkg_bytes(
-            crate::kern_fs(),
-            desc.flash_offset as usize,
-            &mut slot_slice[..raw_len],
-        ) {
-            return None;
-        }
         raw_len
     };
     trap_fill_page_tail(slot_slice, actual_len);
