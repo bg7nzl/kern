@@ -89,7 +89,12 @@ impl ModalCompositor {
     }
 
     #[inline(never)]
-    fn intern_in(pool: &mut [u8], cur: &mut usize, s: &str, max_len: usize) -> Option<&'static str> {
+    fn intern_in(
+        pool: &mut [u8],
+        cur: &mut usize,
+        s: &str,
+        max_len: usize,
+    ) -> Option<&'static str> {
         let start = *cur;
         let n = s.len().min(max_len).min(pool.len().saturating_sub(start));
         if n == 0 {
@@ -99,7 +104,9 @@ impl ModalCompositor {
             let p = pool.as_mut_ptr().add(start);
             core::ptr::copy_nonoverlapping(s.as_ptr(), p, n);
             *cur = start + n;
-            Some(core::str::from_utf8_unchecked(core::slice::from_raw_parts(p, n)))
+            Some(core::str::from_utf8_unchecked(core::slice::from_raw_parts(
+                p, n,
+            )))
         }
     }
 
@@ -162,14 +169,7 @@ impl ModalCompositor {
     }
 
     #[inline(never)]
-    pub fn show_sheet(
-        &mut self,
-        tag: u8,
-        title: &str,
-        opts: &str,
-        selected: usize,
-        radio: bool,
-    ) {
+    pub fn show_sheet(&mut self, tag: u8, title: &str, opts: &str, selected: usize, radio: bool) {
         unsafe { self.reset_slot(tag, 3) };
         if let ActiveModal::Sheet(_, anim, _, rep, slot_sheet, pool) = &mut self.modal {
             let cfg = crate::master_config_ref();

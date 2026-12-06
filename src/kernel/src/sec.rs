@@ -182,7 +182,10 @@ pub fn derive_rigwire_root_key(
     input[16..32].copy_from_slice(device_key);
     input[32..48].copy_from_slice(passcode_salt);
     input[48..64].copy_from_slice(mcu_uid);
-    crypto::ascon::AsconHash256::hash16(&input)
+    let digest = crypto::ascon::AsconHash256::hash(&input);
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&digest[..16]);
+    out
 }
 
 /// Pre-computed per-invocation guest memory bounds captured once at `invoke_guest` (Overhaul Plan §6 S2/S5).

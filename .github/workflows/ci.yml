@@ -76,11 +76,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install headless Cairo, Pillow & GI runtime deps
+      - name: Install headless Cairo, Pillow, PySerial & GI runtime deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            python3-cairo python3-gi python3-pil gir1.2-pango-1.0
+            python3-cairo python3-gi python3-gi-cairo python3-pil python3-serial gir1.2-pango-1.0
 
       - name: Run Kern Dock headless selftest
         run: ./kern dock --selftest

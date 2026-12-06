@@ -135,7 +135,8 @@ pub fn encode_page(
         reserved: 0,
         page_crc32: 0,
     };
-    let hdr_bytes = unsafe { core::slice::from_raw_parts(&hdr as *const SwapPageHdr as *const u8, 16) };
+    let hdr_bytes =
+        unsafe { core::slice::from_raw_parts(&hdr as *const SwapPageHdr as *const u8, 16) };
     out[..16].copy_from_slice(hdr_bytes);
     out[16..16 + payload.len()].copy_from_slice(payload);
     hdr.page_crc32 = compute_page_crc(out, payload.len());
