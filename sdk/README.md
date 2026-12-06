@@ -16,6 +16,8 @@ sdk/
 │   └── krx.zig        # Zig freestanding Cortex-M0+ on-device .krx SDK
 ├── luau/
 │   └── krx.d.luau     # Strict Luau (--!strict) .krx types (`luau-lsp` & `tools/luau_krx.py`)
+├── open/              # Freestanding open-standard C headers (`ortf.h`, `kfw.h`, `kcd.h`, `kbhp.h`, `rigwire_min.h`)
+├── flashcore/         # Portable C reference implementation & tests for KernFS FlashCore
 └── host/
     ├── rigwire.js     # ES5 UMD JS (WebSerial/WebBluetooth/WebUSB, KaiOS 2.5/3.0, Node, QuickJS)
     ├── rigwire.py     # Zero-dep Python 2.7 / 3.x (Linux, XNU, Windows, Nokia N900, Termux)
@@ -24,5 +26,5 @@ sdk/
 
 ## Documentation & Verification
 
-- Normative wire, table, language & platform spec: [`docs/kern-open-standards.md`](file:///home/drew/Repositories/kern/docs/kern-open-standards.md)
+- Normative wire, table, language & platform spec: `docs/active/kern-open-standards.md`
 - Run cross-language SDK & compiler verification: `python3 tools/test_rigwire_sdk.py`

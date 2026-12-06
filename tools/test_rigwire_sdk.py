@@ -332,7 +332,8 @@ def main():
         assert run_node_check() == expected
         verified.append("Node.js ES5/KaiOS UMD (sdk/host/rigwire.js)")
 
-    zig_bin = shutil.which("zig") or ("/home/drew/.local/bin/zig" if os.path.exists("/home/drew/.local/bin/zig") else None)
+    local_zig = os.path.expanduser("~/.local/bin/zig")
+    zig_bin = shutil.which("zig") or (local_zig if os.path.exists(local_zig) else None)
     if zig_bin:
         obj_sz = run_zig_krx_check(zig_bin)
         verified.append(f"Zig freestanding Cortex-M0+ .krx PIC object (sdk/zig/krx.zig -> {obj_sz} B .o)")

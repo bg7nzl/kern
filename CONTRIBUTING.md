@@ -18,7 +18,7 @@ To maintain code quality, memory safety invariants, and architectural decoupling
    - All radio operations must be mediated through high-level microkernel traits (`RfChannel`, `RfTuning`, `RfModulation`, `RfSquelch`).
    - Graphics operations target the `Canvas` abstraction.
 3. **Division-Free Power-of-Two Geometries**:
-   - Cortex-M0+ has no hardware divider. All database records (headers 16B, contacts/bands 32B, channels 64B) must use power-of-two lengths ($2^N$) so record seeking uses single bit-shifts (`16 + (index << N)`).
+   - The Cortex-M0+ core lacks native `SDIV`/`UDIV` instructions. All database records (headers 16B, contacts/bands 32B, channels 64B) must use power-of-two lengths ($2^N$) so record seeking uses single bit-shifts (`16 + (index << N)`), while general 32-bit integer division routes through the PY32F071xB hardware `DIV` peripheral (`py32_hal::div` / `Op::SysDiv`).
 4. **Minimize `unsafe`**:
    - `unsafe` is strictly limited to low-level hardware register access in the PAC/HAL.
    - Every `unsafe` block must include a `// SAFETY:` comment justifying why the invariant holds.

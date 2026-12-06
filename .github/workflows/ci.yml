@@ -46,7 +46,7 @@ jobs:
         run: ./kern abi --check
 
       - name: Syntax-check Python tooling
-        run: python3 -m py_compile tools/*.py
+        run: python3 -m py_compile tools/*.py tools/verify/*.py
 
       - name: Run .kfw container & Ascon selftest
         run: ./kern kfw selftest
