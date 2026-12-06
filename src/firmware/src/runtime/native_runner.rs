@@ -58,10 +58,6 @@ pub(crate) struct NativeExecSlot {
     pub(crate) window: PagedWindowState,
     // ── Cold arrays & sub-structs at tail ───────────────────────────────────
     pub(crate) l1_pages: [u16; kernfs::format::MAX_L1_ROOTS],
-    /// Cached 16-entry L1 indirect page window (`l1_win_base` = starting logical page, `0xFFFF` = empty).
-    pub(crate) l1_win_base: u16,
-    pub(crate) l1_win_len: u8,
-    pub(crate) l1_win_pages: [u16; 16],
     #[cfg(feature = "krx_paged")]
     pub(crate) inline_bmap: [kernel::runtime::BlockEntry; INLINE_BMAP_CAP],
     pub(crate) pkg_path: utils::format::InlineStr<31>,

@@ -91,23 +91,12 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
         let slice = &mut crate::runtime::transient_arena_bytes_mut()[..1024];
         super::splash::render_base_logo(canvas, hw.filesystem, disp_cfg);
         slice.copy_from_slice(canvas.buffer_flat());
-        let arr = &*(slice.as_ptr() as *const [u8; 1024]);
-        render_splash_frame(
-            canvas,
-            &mut hw.lcd,
-            arr,
-            disp_cfg.boot_splash_anim,
-            first_frame as u8,
-        );
         &*(slice.as_ptr() as *const [u8; 1024])
     };
 
-    // Immediately illuminate display and wake backlight when splash is visible — zero black-screen lag!
-    hw.lcd.turn_on();
-    hw.backlight.wake();
-
     let start_ms = py32_hal::delay::millis();
-    let mut cur_frame = first_frame;
+    let mut cur_frame = first_frame - 1;
+    let mut panel_lit = false;
 
     loop {
         bsp::Board::wdt_feed();
@@ -118,7 +107,11 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
         let elapsed = now_ms.wrapping_sub(start_ms);
 
         if cur_frame < FRAMES {
-            let next_frame_ms = (target_splash_ms * cur_frame) >> 4;
+            let next_frame_ms = if !panel_lit {
+                0
+            } else {
+                (target_splash_ms * cur_frame) >> 4
+            };
             if elapsed >= next_frame_ms {
                 cur_frame += 1;
                 render_splash_frame(
@@ -128,6 +121,11 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
                     disp_cfg.boot_splash_anim,
                     cur_frame as u8,
                 );
+                if !panel_lit {
+                    panel_lit = true;
+                    hw.lcd.turn_on();
+                    hw.backlight.wake();
+                }
             }
         }
 

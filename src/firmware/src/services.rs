@@ -272,7 +272,7 @@ pub fn draw_status_bar_right_raw(
         temp_deci_c: pwr.mcu_temperature_deci_c(),
         dynamic_glyphs,
     };
-    let digest = cfg.state_digest() as u64;
+    let digest = cfg.state_digest();
     let tracker = unsafe { &mut *core::ptr::addr_of_mut!(STATUS_BAR_TRACKER) };
     if cfg.is_partial() {
         if !tracker.check_digest(digest) {

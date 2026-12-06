@@ -194,7 +194,7 @@ impl ResolvedStatusPlan {
 /// (Overhaul Plan §5.2).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StatusBarDirtyTracker {
-    last_digest: u64,
+    last_digest: u32,
     valid: bool,
 }
 
@@ -212,9 +212,9 @@ impl StatusBarDirtyTracker {
         self.valid = false;
     }
 
-    /// Returns `true` if raw `digest` changed since the last committed render, updating the cached digest.
+    /// Returns `true` if raw 32-bit `digest` changed since the last committed render, updating the cached digest.
     #[inline]
-    pub fn check_digest(&mut self, digest: u64) -> bool {
+    pub fn check_digest(&mut self, digest: u32) -> bool {
         if self.valid && self.last_digest == digest {
             return false;
         }
@@ -226,7 +226,8 @@ impl StatusBarDirtyTracker {
     /// Returns `true` if `(ind, ctx)` changed since the last committed render, updating the cached digest.
     #[inline]
     pub fn check_and_commit(&mut self, ind: &SystemIndicators, ctx: StatusBarContext) -> bool {
-        self.check_digest(ind.dirty_digest(ctx))
+        let d = ind.dirty_digest(ctx);
+        self.check_digest((d as u32) ^ ((d >> 32) as u32))
     }
 }
 
