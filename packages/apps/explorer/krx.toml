@@ -1,0 +1,53 @@
+name = "Files"
+output = "explorer.krx"
+author = "KERN-SYS"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 3072
+icon = "APP_EXPLORER"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+    "TASK_CONTROL",
+]
+root = "main.rs"
+blocks = [
+    "page_browse.rs",
+    "page_detail.rs",
+    "page_load.rs",
+]
+
+icon_8 = """
+.####...
+#....###
+#......#
+#......#
+#......#
+#......#
+.######.
+........
+"""
+
+icon_16 = """
+................
+..#####.........
+.#.....#........
+.#......#######.
+.#.............#
+.##############.
+.#.............#
+.#..###........#
+.#.............#
+.#..#########..#
+.#.............#
+.#..######.....#
+.#.............#
+..############..
+................
+................
+"""

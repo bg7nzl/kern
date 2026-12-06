@@ -290,63 +290,7 @@ pub const TAG_SYSTEM_ALERT: u8 = 0xFD;
 
 const MAX_ALERT_LINE_PX: i16 = 112;
 
-#[derive(Clone, Copy)]
-pub struct SystemAlert {
-    pub title: utils::format::InlineStr<18>,
-    pub message: utils::format::InlineStr<88>,
-}
-
-impl SystemAlert {
-    pub const fn empty() -> Self {
-        Self {
-            title: utils::format::InlineStr::new(),
-            message: utils::format::InlineStr::new(),
-        }
-    }
-}
-
-struct AlertQueue {
-    has_alert: bool,
-    slot: SystemAlert,
-}
-
-impl AlertQueue {
-    const fn new() -> Self {
-        Self {
-            has_alert: false,
-            slot: SystemAlert::empty(),
-        }
-    }
-
-    fn push_alert(&mut self, title: &str, message: &str, overwrite: bool) {
-        if self.has_alert && !overwrite {
-            return;
-        }
-        self.has_alert = true;
-        self.slot.title.set(title);
-        self.slot.message.set(message);
-    }
-
-    fn peek(&self) -> Option<&SystemAlert> {
-        self.has_alert.then_some(&self.slot)
-    }
-
-    fn discard_head(&mut self) {
-        self.has_alert = false;
-    }
-
-    #[cfg(test)]
-    fn pop(&mut self) -> Option<SystemAlert> {
-        let alert = self.peek().copied()?;
-        self.discard_head();
-        Some(alert)
-    }
-
-    #[cfg(test)]
-    fn clear(&mut self) {
-        self.has_alert = false;
-    }
-}
+pub use kernel::shell::{AlertQueue, SystemAlert};
 
 static mut SYSTEM_ALERTS: AlertQueue = AlertQueue::new();
 
@@ -421,14 +365,14 @@ pub fn wrap_alert_text<const N: usize>(raw: &str, out: &mut heapless::String<N>)
 /// Queues a persistent notification for presentation once the Launcher is active.
 pub fn queue_system_alert(title: &str, message: &str) {
     unsafe {
-        (*core::ptr::addr_of_mut!(SYSTEM_ALERTS)).push_alert(title, message, true);
+        (*core::ptr::addr_of_mut!(SYSTEM_ALERTS)).push_raw(title, message, true);
     }
 }
 
 /// Queues a low-priority onboarding/welcome notice only when no alert is already pending.
 pub fn queue_system_alert_if_empty(title: &str, message: &str) {
     unsafe {
-        (*core::ptr::addr_of_mut!(SYSTEM_ALERTS)).push_alert(title, message, false);
+        (*core::ptr::addr_of_mut!(SYSTEM_ALERTS)).push_raw(title, message, false);
     }
 }
 
