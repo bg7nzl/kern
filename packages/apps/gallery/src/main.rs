@@ -230,11 +230,6 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
         if ev.payload != key::STATE_PRESSED {
             return 0;
         }
-        if k == key::EXIT {
-            st.held_key = 0;
-            st.m_down = 0;
-            return 1;
-        }
         let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
         let d = nav_delta(k, flip, st.layout_mode, st.view == VIEW_GRID);
         if d != 0 {
@@ -290,9 +285,9 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 )
             };
             fill_bytes(raw, 0);
-            st.sel_x = 4;
+            st.sel_x = 7;
             st.sel_y = 10;
-            st.target_sx = 4;
+            st.target_sx = 7;
             st.target_sy = 10;
             if (param as usize) == 1 {
                 let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_CAPTURE);

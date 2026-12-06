@@ -176,7 +176,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             let k = ev.key;
             if k == key::EXIT {
                 st.held_key = 0;
-                return 1;
+                return u32::from(st.view == 1);
             }
             if step_key(api, st, k) {
                 st.held_key = k.wrapping_add(1);

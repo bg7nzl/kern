@@ -49,7 +49,7 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
             }
             let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
             match ev.key {
-                key::EXIT => 1,
+                key::EXIT => 0,
                 key::UP => {
                     scroll_by(st, if flip { 18 } else { -18 });
                     1

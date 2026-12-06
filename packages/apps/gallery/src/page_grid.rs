@@ -11,23 +11,82 @@ use kern_sdk::{
 use shared::*;
 
 #[inline(never)]
-fn draw_thumb_cell(api: &KrxApiTable, st: &GalleryState, i: u8, bx: i16, by: i16, cx: i16, cy: i16) {
+fn box_draw(api: &KrxApiTable, x: i16, y: i16, wh_cf: u32) {
+    let w = (wh_cf & 0xFF) as u8;
+    let h = ((wh_cf >> 8) & 0xFF) as u8;
+    let c = ((wh_cf >> 16) & 1) as u8;
+    if (wh_cf & (1 << 24)) != 0 {
+        api.fill_rect(x, y, w, h, c);
+    } else {
+        api.draw_rect(x, y, w, h, c);
+    }
+}
+
+#[inline(always)]
+const fn box_arg(w: u8, h: u8, c: u8, fill: bool) -> u32 {
+    (w as u32) | ((h as u32) << 8) | ((c as u32) << 16) | ((fill as u32) << 24)
+}
+
+#[inline(never)]
+fn txt_tt(api: &KrxApiTable, xy: u32, s: &[u8], flags: u8) {
+    api.draw_text(
+        (xy & 0xFFFF) as i16,
+        (xy >> 16) as i16,
+        s,
+        FONT_TOMTHUMB,
+        flags & 1,
+        if (flags & 2) != 0 { ALIGN_CENTER } else { ALIGN_LEFT },
+    );
+}
+
+#[inline(always)]
+const fn xy_arg(x: i16, y: i16) -> u32 {
+    (x as u16 as u32) | ((y as u16 as u32) << 16)
+}
+
+#[inline(never)]
+fn draw_thumb_cell(api: &KrxApiTable, st: &GalleryState, i: u8, bxy: u32) {
+    let bx = (bxy & 0xFFFF) as i16;
+    let by = (bxy >> 16) as i16;
     let ready = unsafe { *st.thumb_ready.get_unchecked(i as usize) };
     if ready == 1 {
         let bmp = unsafe { st.thumbs.get_unchecked(i as usize) };
         api.draw_bitmap(bx, by, THUMB_W as u8, THUMB_H as u8, bmp);
     } else {
         let tag: &[u8] = if ready == 2 { b"!" } else { b"..." };
-        api.draw_text(cx, cy, tag, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+        txt_tt(api, xy_arg(bx + 16, by + 10), tag, COLOR_FILL | 2);
     }
 }
 
-/// Draw an intuitive corner dog-ear mark on a selected thumbnail (no tiny cramped checkboxes!).
 #[inline(never)]
-fn draw_mark_corner(api: &KrxApiTable, x: i16, y: i16) {
-    api.fill_rect(x, y, 7, 7, COLOR_FILL);
-    api.draw_line(x + 2, y + 3, x + 3, y + 4, COLOR_CLEAR);
-    api.draw_line(x + 3, y + 4, x + 5, y + 2, COLOR_CLEAR);
+fn draw_cursor_frame(api: &KrxApiTable, sx: i16, sy: i16, wh: u16) {
+    let w = (wh & 0xFF) as u8;
+    let h = (wh >> 8) as u8;
+    if sy + (h as i16) > 8 && sy < 53 {
+        box_draw(api, sx - 2, sy - 2, box_arg(w + 4, h + 4, COLOR_FILL, true));
+        box_draw(api, sx + 1, sy + 1, box_arg(w - 2, h - 2, COLOR_CLEAR, true));
+    }
+}
+
+#[inline(never)]
+fn draw_card_border(api: &KrxApiTable, x: i16, y: i16, wh_fl: u32) {
+    let w = (wh_fl & 0xFF) as u8;
+    let h = ((wh_fl >> 8) & 0xFF) as u8;
+    let is_sel = (wh_fl & (1 << 16)) != 0;
+    let checked = (wh_fl & (1 << 17)) != 0;
+    if !is_sel {
+        box_draw(api, x, y, box_arg(w, h, COLOR_FILL, false));
+        if checked {
+            box_draw(api, x - 1, y - 1, box_arg(w + 2, h + 2, COLOR_FILL, false));
+        }
+    }
+    if checked {
+        let mx = x + (w as i16) - 8;
+        let my = y + 1;
+        box_draw(api, mx, my, box_arg(7, 7, COLOR_FILL, true));
+        api.draw_line(mx + 2, my + 3, mx + 3, my + 4, COLOR_CLEAR);
+        api.draw_line(mx + 3, my + 4, mx + 5, my + 2, COLOR_CLEAR);
+    }
 }
 
 fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
@@ -35,7 +94,7 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
         let msg: &[u8] = if st.scanned == 0 { b"Loading..." } else { b"No images yet" };
         api.draw_text(64, 27, msg, FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
         if st.scanned != 0 {
-            api.draw_text(64, 39, b"Bind Screenshot in Buttons", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+            txt_tt(api, xy_arg(64, 39), b"Bind Screenshot in Buttons", COLOR_FILL | 2);
         }
         draw_key_badge_right(api, 125, 55, b"E", b"Back");
         return;
@@ -43,73 +102,74 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
 
     let layout = st.layout_mode;
     let multi = st.sel_mask != 0;
+    let (content_h, view_h): (u16, u16) = if layout == LAYOUT_LIST {
+        ((st.count as u16) * 13, 42)
+    } else if layout == LAYOUT_LARGE {
+        ((((st.count as u16) + 1) >> 1) * 40, 40)
+    } else if st.count > 6 {
+        (66, 44)
+    } else {
+        (44, 44)
+    };
+    let has_sb = content_h > view_h;
+    let list_w: u8 = if has_sb { 120 } else { 124 };
+    let grid_x0: i16 = if has_sb { 5 } else { 7 };
 
-    // 1. Gliding high-contrast selection frame
+    // 1. Gliding high-contrast cursor frame (3 px boldest border)
     let sx = st.sel_x;
     let sy = st.sel_y - st.cur_y;
     if layout == LAYOUT_LIST {
         if sy + 12 > 8 && sy < 53 {
-            api.fill_rect(2, sy - 1, 120, 12, COLOR_FILL);
-            api.clear_corners(2, sy - 1, 120, 12);
+            box_draw(api, 2, sy - 1, box_arg(list_w, 12, COLOR_FILL, true));
+            api.clear_corners(2, sy - 1, list_w, 12);
         }
     } else if layout == LAYOUT_LARGE {
-        if sy + 35 > 8 && sy < 53 {
-            api.fill_rect(sx - 2, sy - 2, 58, 39, COLOR_FILL);
-            api.fill_rect(sx, sy, 54, 35, COLOR_CLEAR);
-        }
-    } else if sy + 18 > 8 && sy < 53 {
-        api.fill_rect(sx - 2, sy - 2, 40, 22, COLOR_FILL);
-        api.fill_rect(sx + 1, sy + 1, 34, 16, COLOR_CLEAR);
+        draw_cursor_frame(api, sx, sy, 54 | (35 << 8));
+    } else {
+        draw_cursor_frame(api, sx, sy, 34 | (18 << 8));
     }
 
     // 2. Render items with true pixel-level scrolling (masked cleanly at y=0..8 and y=53..64)
     let mut i = 0u8;
     while i < st.count {
-        let ready = unsafe { *st.thumb_ready.get_unchecked(i as usize) };
         let checked = (st.sel_mask & (1u8 << (i & 7))) != 0;
         let is_sel = i == st.sel;
+        let card_fl = ((is_sel as u32) << 16) | ((checked as u32) << 17);
         if layout == LAYOUT_LIST {
             let ty = 10 + (i as i16) * 13 - st.cur_y;
             if ty + 12 > 8 && ty < 53 {
+                if checked && !is_sel {
+                    box_draw(api, 2, ty - 1, box_arg(list_w, 12, COLOR_FILL, false));
+                }
                 let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
                 let name = unsafe { st.names.get_unchecked(i as usize) };
                 let nlen = cstr_len(name).min(18);
                 let tx_lbl = if multi {
-                    if checked {
-                        api.fill_rect(5, ty + 2, 5, 5, fg);
-                    } else {
-                        api.draw_rect(5, ty + 2, 5, 5, fg);
-                    }
+                    box_draw(api, 5, ty + 2, box_arg(5, 5, fg, checked));
                     13
                 } else {
-                    api.draw_rect(5, ty + 1, 8, 7, fg);
-                    api.fill_rect(7, ty + 5, 4, 2, fg);
+                    box_draw(api, 5, ty + 1, box_arg(8, 7, fg, false));
+                    box_draw(api, 7, ty + 5, box_arg(4, 2, fg, true));
                     16
                 };
-                api.draw_text(tx_lbl, ty + 7, subslice(name, 0, nlen), FONT_TOMTHUMB, fg, ALIGN_LEFT);
+                txt_tt(api, xy_arg(tx_lbl, ty + 7), subslice(name, 0, nlen), fg);
             }
         } else if layout == LAYOUT_LARGE {
             let col = (i & 1) as i16;
             let row = (i >> 1) as i16;
-            let tx = 5 + col * 60;
-            let ty = 10 + row * 38 - st.cur_y;
+            let tx = grid_x0 + col * 60;
+            let ty = 13 + row * 40 - st.cur_y;
             if ty + 35 > 8 && ty < 53 {
-                if !is_sel {
-                    api.draw_rect(tx, ty, 54, 35, COLOR_FILL);
-                }
-                draw_thumb_cell(api, st, i, tx + 11, ty + 4, tx + 27, ty + 15);
+                box_draw(api, tx + 10, ty + 3, box_arg(34, 18, COLOR_FILL, false));
+                draw_thumb_cell(api, st, i, xy_arg(tx + 11, ty + 4));
                 let name = unsafe { st.names.get_unchecked(i as usize) };
-                api.draw_text(
-                    tx + 27,
-                    ty + 31,
+                txt_tt(
+                    api,
+                    xy_arg(tx + 27, ty + 31),
                     subslice(name, 0, cstr_len(name).min(12)),
-                    FONT_TOMTHUMB,
-                    COLOR_FILL,
-                    ALIGN_CENTER,
+                    COLOR_FILL | 2,
                 );
-                if checked {
-                    draw_mark_corner(api, tx + 46, ty + 1);
-                }
+                draw_card_border(api, tx, ty, 54 | (35 << 8) | card_fl);
             }
         } else {
             let (col, row): (i16, i16) = if i < 3 {
@@ -119,55 +179,39 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
             } else {
                 ((i - 6) as i16, 2)
             };
-            let tx = 4 + col * 40;
-            let ty = 10 + row * 21 - st.cur_y;
+            let tx = grid_x0 + col * 40;
+            let ty = 10 + row * 22 - st.cur_y;
             if ty + 18 > 8 && ty < 53 {
-                if !is_sel {
-                    api.draw_rect(tx, ty, 36, 18, COLOR_FILL);
-                }
-                draw_thumb_cell(api, st, i, tx + 2, ty + 1, tx + 18, ty + 11);
-                if checked {
-                    draw_mark_corner(api, tx + 28, ty + 1);
-                }
+                draw_thumb_cell(api, st, i, xy_arg(tx + 1, ty + 1));
+                draw_card_border(api, tx, ty, 34 | (18 << 8) | card_fl);
             }
         }
         i += 1;
     }
 
     // Clean top mask & proportional scrollbar (zero division!)
-    api.fill_rect(0, 0, 128, 8, COLOR_CLEAR);
-    let content_h: u16 = if layout == LAYOUT_LIST {
-        (st.count as u16) * 13
-    } else if layout == LAYOUT_LARGE {
-        (((st.count as u16) + 1) >> 1) * 38
-    } else if st.count <= 3 {
-        21
-    } else if st.count <= 6 {
-        42
-    } else {
-        63
-    };
-    if content_h > 42 {
-        api.draw_scrollbar(125, 9, 43, st.cur_y.max(0) as u16, content_h, 42);
+    box_draw(api, 0, 0, box_arg(128, 8, COLOR_CLEAR, true));
+    if has_sb {
+        api.draw_scrollbar(125, 9, 43, st.cur_y.max(0) as u16, content_h, view_h);
     }
 
     // Clean, clutter-free footer: filename or "N selected" on left, single M badge on right
-    api.fill_rect(0, 53, 128, 11, COLOR_CLEAR);
+    box_draw(api, 0, 53, box_arg(128, 11, COLOR_CLEAR, true));
     dither_rect(api, 0, 53, 128, 1, 8);
     if multi {
-        let mut cnt = 0u16;
+        let mut cnt = 0u8;
         let mut m = st.sel_mask;
         while m != 0 {
-            cnt += (m & 1) as u16;
+            cnt += m & 1;
             m >>= 1;
         }
-        let p = push_u16_dec(&mut st.fmt_buf, 0, cnt, 1);
-        let p = copy_bytes(&mut st.fmt_buf, p, b" selected");
-        api.draw_text(3, 61, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        set_byte(&mut st.fmt_buf, 0, b'0' + cnt);
+        let p = copy_bytes(&mut st.fmt_buf, 1, b" selected");
+        txt_tt(api, xy_arg(3, 61), subslice(&st.fmt_buf, 0, p), COLOR_FILL);
     } else {
         let sel_name = unsafe { st.names.get_unchecked(st.sel as usize) };
         let nlen = cstr_len(sel_name).min(16);
-        api.draw_text(3, 61, subslice(sel_name, 0, nlen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        txt_tt(api, xy_arg(3, 61), subslice(sel_name, 0, nlen), COLOR_FILL);
     }
     let right_lbl: &[u8] = if st.pick_mode != 0 {
         b"Pick"

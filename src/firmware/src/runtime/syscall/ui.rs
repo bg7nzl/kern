@@ -77,13 +77,10 @@ unsafe fn draw_menu_item_widget(canvas: &mut gfx::Canvas, d: &KrxWidget) {
             if d.extra == 0 || TOGGLE_ANIM_Y != d.y {
                 TOGGLE_ANIM_Y = d.y;
                 TOGGLE_ANIM_POS = target;
-            } else {
-                let p = TOGGLE_ANIM_POS;
-                TOGGLE_ANIM_POS = if p < target {
-                    (p + 2).min(7)
-                } else {
-                    p.saturating_sub(2)
-                };
+            } else if TOGGLE_ANIM_POS < target {
+                TOGGLE_ANIM_POS = (TOGGLE_ANIM_POS + 2).min(target);
+            } else if TOGGLE_ANIM_POS > target {
+                TOGGLE_ANIM_POS = TOGGLE_ANIM_POS.saturating_sub(2);
             }
             (TOGGLE_ANIM_POS + 1) as i8
         }

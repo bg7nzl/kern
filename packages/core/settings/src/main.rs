@@ -149,7 +149,7 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
             st.slide_x = 0;
             let k = ev.key;
             if k == key::EXIT {
-                return 1;
+                return u32::from(st.view != VIEW_HOME || st.editing != 0);
             }
             if k == key::MENU || k == key::KEY5 {
                 if (st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU) && st.editing == 0 {

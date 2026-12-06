@@ -262,9 +262,6 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             return 0;
         }
         let k = ev.key;
-        if k == key::EXIT {
-            return 1;
-        }
         let dir = nav_dir(k, api.prop_get(prop::NAV_LAYOUT) != 0);
         if st.view == 0 {
             if dir != 0 {
@@ -279,9 +276,11 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     scan_current_dir(api, st);
                     toast(api, b"Folders rescanned");
                 } else if st.count > 0 {
-                    let ent = unsafe { *st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
-                    if ent.is_dir != 0 {
-                        enter_dir(api, st, cstr(&ent.name));
+                    let is_dir = unsafe {
+                        st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)).is_dir
+                    };
+                    if is_dir != 0 {
+                        open_selected(api, st);
                     } else {
                         call_block(api, 4, CMD_OPEN_SHEET, st as *const State);
                     }

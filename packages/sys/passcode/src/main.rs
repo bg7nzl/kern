@@ -255,7 +255,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             return 0;
         }
         if k == key::EXIT {
-            return 1;
+            return u32::from(st.view != VIEW_MANAGE);
         }
         if st.view == VIEW_MANAGE {
             let flip = api.prop_get(prop::NAV_LAYOUT) != 0;

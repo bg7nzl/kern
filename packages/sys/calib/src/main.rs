@@ -304,7 +304,7 @@ fn on_event(api: &KrxApiTable, st: &mut CalibState, ev: &KrxEvent) -> u32 {
         let is_adj = st.editing != 0 || st.view == VIEW_XTAL;
         let k = ev.key;
         if k == key::EXIT {
-            return 1;
+            return u32::from(st.cap_mode != 0 || st.editing != 0 || st.view != VIEW_HOME);
         }
         if k == key::UP {
             handle_nav(api, st, if is_adj ^ flip { 1 } else { -1 });

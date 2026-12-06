@@ -612,7 +612,7 @@ impl Orchestrator {
 
         // Global navigation shortcuts & hotkeys (only if foreground app ignored the event and does not own the key)
         self.handle_global_shortcuts(*event);
-        FilterFlow::Stop(self.active_app_id != prev_app)
+        FilterFlow::Stop(self.active_app_id != prev_app || exit_release_ignored)
     }
 
     #[cold]

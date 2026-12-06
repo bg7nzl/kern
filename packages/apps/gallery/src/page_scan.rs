@@ -46,12 +46,14 @@ fn scan_one_dir(api: &KrxApiTable, st: &mut GalleryState, dir: &[u8], dir_id: u8
     }
 }
 
-fn tile_coords(idx: u8, layout: u8) -> (i16, i16) {
+fn tile_coords(idx: u8, count: u8, layout: u8) -> (i16, i16) {
     if layout == LAYOUT_LIST {
-        (3, 10 + (idx as i16) * 13)
+        (2, 10 + (idx as i16) * 13)
     } else if layout == LAYOUT_LARGE {
-        (5 + ((idx & 1) as i16) * 60, 10 + ((idx >> 1) as i16) * 38)
+        let x0: i16 = if count > 2 { 5 } else { 7 };
+        (x0 + ((idx & 1) as i16) * 60, 13 + ((idx >> 1) as i16) * 40)
     } else {
+        let x0: i16 = if count > 6 { 5 } else { 7 };
         let (col, row): (i16, i16) = if idx < 3 {
             (idx as i16, 0)
         } else if idx < 6 {
@@ -59,24 +61,24 @@ fn tile_coords(idx: u8, layout: u8) -> (i16, i16) {
         } else {
             ((idx - 6) as i16, 2)
         };
-        (4 + col * 40, 10 + row * 21)
+        (x0 + col * 40, 10 + row * 22)
     }
 }
 
 fn sync_scroll(api: &KrxApiTable, st: &mut GalleryState, anim: bool) {
-    let (tx, ty_raw) = tile_coords(st.sel, st.layout_mode);
-    let item_h: i16 = if st.layout_mode == LAYOUT_LIST {
-        13
+    let (tx, ty_raw) = tile_coords(st.sel, st.count, st.layout_mode);
+    let (base_y, item_h, view_h): (i16, i16, i16) = if st.layout_mode == LAYOUT_LIST {
+        (10, 13, 42)
     } else if st.layout_mode == LAYOUT_LARGE {
-        38
+        (13, 40, 40)
     } else {
-        21
+        (10, 22, 44)
     };
     // Center-biased look-ahead scrolling so upcoming rows/tiles are always visible ahead of focus
-    let row_y = ty_raw - 10;
-    let ideal = row_y + (item_h >> 1) - 21;
-    let last_y = tile_coords(st.count.saturating_sub(1), st.layout_mode).1 - 10;
-    let max_scroll = (last_y + item_h - 42).max(0);
+    let row_y = ty_raw - base_y;
+    let ideal = row_y + (item_h >> 1) - (view_h >> 1);
+    let last_y = tile_coords(st.count.saturating_sub(1), st.count, st.layout_mode).1 - base_y;
+    let max_scroll = (last_y + item_h - view_h).max(0);
     st.target_y = ideal.clamp(0, max_scroll);
     st.target_sx = tx;
     st.target_sy = ty_raw;
@@ -133,7 +135,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if cmd == 2 {
         let mut dirty = ease(&mut st.cur_y, st.target_y);
         if st.count > 0 {
-            let (tx, ty) = tile_coords(st.sel, st.layout_mode);
+            let (tx, ty) = tile_coords(st.sel, st.count, st.layout_mode);
             if ease(&mut st.sel_x, tx) | ease(&mut st.sel_y, ty) {
                 dirty = true;
             }
