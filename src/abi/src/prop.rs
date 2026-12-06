@@ -89,14 +89,19 @@ props! {
         SHADING_MODE         = (0, 9)  0..=2   / 1,
         UI_ANIMATIONS        = (0, 10) 0..=1   / 1,
         REFRESH_RATE         = (0, 11) 0..=3   / 1,
+        BACKLIGHT_COLOR      = (0, 12) 0..=6   / 1,
         // Audio (domain 1)
         VOLUME               = (1, 1)  0..=10  / 1,
         KEY_BEEP             = (1, 2)  0..=6   / 1,
         MIC_GAIN             = (1, 3)  0..=31  / 1,
         ROGER_BEEP           = (1, 4)  0..=12  / 1,
+        VOICE_PROMPT         = (1, 5)  0..=1   / 1,
         BEEP_GAIN            = (1, 6)  0..=10  / 1,
         BOOT_JINGLE          = (1, 7)  0..=4   / 1,
         AUDIO_PROFILE        = (1, 8)  0..=4   / 1,
+        AUDIO_COMPANDER      = (1, 9)  0..=3   / 1,
+        AUDIO_FILTER         = (1, 10) 0..=2   / 1,
+        SQUELCH_TAIL         = (1, 11) 0..=3   / 1,
         // Keys (domain 2)
         NAV_LAYOUT           = (2, 1)  0..=1   / 1,
         AUTO_LOCK            = (2, 2)  0..=4   / 1,
@@ -222,12 +227,17 @@ pub const fn lookup_bounds(id: u8) -> Option<(u8, u8, u8)> {
 /// Canonical NUL-separated choice option lists and timing lookup tables for OS properties.
 pub mod options {
     pub const BACKLIGHT_TIME: &str = "Off\05s\010s\030s\01m\0Always On\0";
+    pub const BACKLIGHT_COLOR: &str =
+        "Ambient\0White\0Amber\0Cyan\0Emerald\0Night Red\0Violet\0";
     pub const SHADING: &str = "Grayscale\0Dither\0Monochrome\0";
     pub const ANIMATION: &str = "Off\0On\0";
 
     pub const KEY_BEEP: &str = "Off\0Tone\0Click\0Double\0Warning\0Scroll\0Custom\0";
     pub const BOOT_JINGLE: &str = "Off\0Chime\0Nokia\0Chirp\0GameBoy\0";
     pub const AUDIO_PROFILE: &str = "Flat\0Clean\0Mid\0Boost\0Max\0";
+    pub const AUDIO_COMPANDER: &str = "Off\0RX+TX\0RX Only\0TX Only\0";
+    pub const AUDIO_FILTER: &str = "Standard\0Flat Data\0Bright\0";
+    pub const SQUELCH_TAIL: &str = "Off\055Hz STE\0120 Deg\0180 Deg\0";
 
     pub const PTT_MODE: &str = "Momentary\0Toggle / Latch\02x Press Latch\0";
     pub const HOLD_DELAY: &str = "250ms\0350ms\0500ms\0750ms\0";

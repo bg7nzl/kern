@@ -1,7 +1,7 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct DisplayConfig {
-    pub version: u8,              // 3
+    pub version: u8,              // 4
     pub backlight_mode: u8,       // 0=Off, 1=5s, 2=10s, 3=30s, 4=1m, 5=Always On
     pub backlight_max: u8,        // 1..10
     pub backlight_min: u8,        // 0..10
@@ -13,7 +13,8 @@ pub struct DisplayConfig {
     pub shading_mode: u8, // 0=Grayscale (2-bit FRC), 1=Dither (1-bit Bayer), 2=Monochrome (1-bit Binary)
     pub ui_animations: u8, // 0=Off, 1=On
     pub refresh_rate: u8, // Animation tick: 0=50ms (Quiet), 1=18ms (Std), 2=15ms (Turbo), 3=12ms (Ultra)
-    pub splash_path: [u8; 32], // e.g. "/user/splash/01_quansheng.rle"
+    pub backlight_color: u8, // K10 Pro RGB PWM theme: 0=Ambient, 1=White, 2=Amber, 3=Cyan, 4=Emerald, 5=Night Red, 6=Violet
+    pub splash_path: [u8; 31], // e.g. "/user/splash/01_quansheng.rle" (31 B, keeps 48 B block size)
     pub crc32: u32,
 }
 
@@ -37,7 +38,7 @@ impl DisplayConfig {
 
     pub const fn new() -> Self {
         Self {
-            version: 3,
+            version: 4,
             backlight_mode: 1,
             backlight_max: 10,
             backlight_min: 0,
@@ -49,7 +50,8 @@ impl DisplayConfig {
             shading_mode: 1,         // Dither (1-bit Bayer) by default: 100% flicker-free on ST7565
             ui_animations: 1,        // Kinetic animations On by default
             refresh_rate: 1,         // 18 ms animation tick by default
-            splash_path: *b"/user/splash/01_quansheng.rle\0\0\0",
+            backlight_color: 0,      // Ambient theme (K10 Pro RGB PWM ready)
+            splash_path: *b"/user/splash/01_quansheng.rle\0\0",
             crc32: 0,
         }
     }
@@ -68,10 +70,6 @@ impl DisplayConfig {
 
     pub fn splash_path_str(&self) -> &str {
         super::read_cstr(&self.splash_path)
-    }
-
-    pub fn set_splash_path(&mut self, path: &str) {
-        super::write_cstr(&mut self.splash_path, path);
     }
 
     fn backlight_timeout_code(&self) -> u16 {
@@ -96,4 +94,4 @@ impl DisplayConfig {
     }
 }
 
-crate::config_block!(DisplayConfig, "/pref/display.cfg", 3);
+crate::config_block!(DisplayConfig, "/pref/display.cfg", 4);

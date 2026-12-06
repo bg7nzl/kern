@@ -1,7 +1,7 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct AudioConfig {
-    pub version: u8,           // 3
+    pub version: u8,           // 4
     pub volume: u8,            // 0..10: AF Preamp / DAC Gain (Reg 0x48)
     pub key_beep: u8,          // 0=Off, 1=Tone, 2=Click, 3=Double, 4=Warning, 5=Scroll, 6=Custom
     pub mic_gain: u8,          // 0..31 dB (Reg 0x7D)
@@ -10,9 +10,11 @@ pub struct AudioConfig {
     pub beep_gain: u8,         // 0..10: Tone Generator Gain (Reg 0x70)
     pub boot_jingle: u8,       // 0=Off, 1=Chime, 2=Nokia, 3=Chirp, 4=GameBoy
     pub audio_profile: u8,     // 0=Flat, 1=Clean, 2=Mid, 3=Boost, 4=Max (Reg 0x54/0x55)
+    pub compander: u8,         // 0=Off, 1=RX+TX, 2=RX Only, 3=TX Only (Reg 0x31/0x28/0x29)
+    pub af_filter: u8,         // 0=Standard, 1=Flat Data, 2=Bright (Reg 0x2B pre/de-emphasis)
+    pub squelch_tail: u8,      // 0=Off, 1=55Hz STE, 2=120 Deg, 3=180 Deg (Reg 0x52)
     pub roger_path: [u8; 32],  // e.g. "/user/rogers/01_classic.ton" (up to 32 chars)
     pub jingle_path: [u8; 32], // e.g. "/user/jingles/01_chime.ton" (up to 32 chars)
-    pub _pad: [u8; 3],         // Explicit 4-byte alignment padding before crc32
     pub crc32: u32,
 }
 
@@ -21,7 +23,7 @@ impl AudioConfig {
 
     pub const fn new() -> Self {
         let mut cfg = Self {
-            version: 3,
+            version: 4,
             volume: 5,
             key_beep: 1,
             mic_gain: 20,     // 20 dB standard mic gain
@@ -30,9 +32,11 @@ impl AudioConfig {
             beep_gain: 5,     // Default tone gain (~48 in Reg 0x70)
             boot_jingle: 1,   // Default Chime
             audio_profile: 0, // Default Flat
+            compander: 0,     // Off by default
+            af_filter: 0,     // Standard 6 dB/oct pre/de-emphasis
+            squelch_tail: 1,  // 55 Hz STE enabled by default
             roger_path: [0; 32],
             jingle_path: [0; 32],
-            _pad: [0; 3],
             crc32: 0,
         };
         const DEF_ROGER: &[u8] = b"/user/rogers/01_classic.ton";
@@ -54,17 +58,9 @@ impl AudioConfig {
         super::read_cstr(&self.roger_path)
     }
 
-    pub fn set_roger_path(&mut self, path: &str) {
-        super::write_cstr(&mut self.roger_path, path);
-    }
-
     pub fn jingle_path_str(&self) -> &str {
         super::read_cstr(&self.jingle_path)
     }
-
-    pub fn set_jingle_path(&mut self, path: &str) {
-        super::write_cstr(&mut self.jingle_path, path);
-    }
 }
 
-crate::config_block!(AudioConfig, "/pref/audio.cfg", 3);
+crate::config_block!(AudioConfig, "/pref/audio.cfg", 4);

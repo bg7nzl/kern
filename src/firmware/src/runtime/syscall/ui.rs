@@ -23,6 +23,24 @@ pub fn set_tray_icon(icon_id: u8) -> u8 {
     }
 }
 
+/// Resident kernel copy pool for active modal/sheet strings so ephemeral P1 paged
+/// blocks can never corrupt dialog titles, messages, or option lists after eviction.
+#[unsafe(link_section = ".uninit")]
+static mut MODAL_STR_POOL: core::mem::MaybeUninit<[u8; 256]> = core::mem::MaybeUninit::uninit();
+
+#[inline(never)]
+fn intern_modal_str(cursor: &mut usize, s: &str) -> &'static str {
+    let pool = unsafe { (*core::ptr::addr_of_mut!(MODAL_STR_POOL)).assume_init_mut() };
+    let avail = pool.len().saturating_sub(*cursor);
+    let n = s.len().min(avail);
+    let start = *cursor;
+    unsafe {
+        core::ptr::copy_nonoverlapping(s.as_ptr(), pool.as_mut_ptr().add(start), n);
+    }
+    *cursor = start + n;
+    unsafe { core::str::from_utf8_unchecked(&pool[start..start + n]) }
+}
+
 unsafe fn show_modal_req(req: *const KrxModalReq) {
     let Some(r) = (unsafe { ptr_ref(req) }) else {
         return;
@@ -31,13 +49,17 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
         // TextInput is modularized in /apps/textinput.mod (hook = "os.textinput").
         return;
     }
+    let mut cur = 0usize;
     if r.kind == 3 {
         let opts_len = (r.m_len as usize) | ((r.o_len as usize) << 8);
-        let t_str = unsafe { str_or_default(r.title, r.t_len as usize, "Select") };
+        let t_str = intern_modal_str(
+            &mut cur,
+            unsafe { str_or_default(r.title, r.t_len as usize, "Select") },
+        );
         if let Some(raw) = unsafe { super::ptr_slice(r.msg, opts_len) }
             && raw.iter().all(|&b| b == 0 || (0x20..=0x7E).contains(&b))
         {
-            let opts = unsafe { core::str::from_utf8_unchecked(raw) };
+            let opts = intern_modal_str(&mut cur, unsafe { core::str::from_utf8_unchecked(raw) });
             let sheet = gfx::views::OptionSheet::new(
                 t_str,
                 gfx::views::SheetOptions::Packed(opts),
@@ -51,19 +73,18 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
     utils::static_bytes!(
         static DEFS = b"Notice\0\0\0\0Confirm\0\0OK\0CANCEL\0";
     );
-    unsafe fn pick_str(p: *const u8, len: u8, idx: u8) -> &'static str {
-        unsafe { str_or_default(p, len as usize, utils::format::nth_cstr(&DEFS, idx)) }
+    unsafe fn pick_str(cur: &mut usize, p: *const u8, len: u8, idx: u8) -> &'static str {
+        intern_modal_str(
+            cur,
+            unsafe { str_or_default(p, len as usize, utils::format::nth_cstr(&DEFS, idx)) },
+        )
     }
     let base = u8::from(r.kind != 0) * 4;
-    unsafe {
-        modal_mut().show_confirm(
-            r.tag,
-            pick_str(r.title, r.t_len, base),
-            pick_str(r.msg, r.m_len, base + 1),
-            pick_str(r.ok, r.o_len, base + 2),
-            pick_str(r.cancel, r.c_len, base + 3),
-        );
-    }
+    let title = unsafe { pick_str(&mut cur, r.title, r.t_len, base) };
+    let msg = unsafe { pick_str(&mut cur, r.msg, r.m_len, base + 1) };
+    let ok = unsafe { pick_str(&mut cur, r.ok, r.o_len, base + 2) };
+    let cancel = unsafe { pick_str(&mut cur, r.cancel, r.c_len, base + 3) };
+    modal_mut().show_confirm(r.tag, title, msg, ok, cancel);
 }
 
 unsafe fn widget_str(p: *const u8, len: u16) -> &'static str {
