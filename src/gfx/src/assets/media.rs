@@ -515,70 +515,17 @@ pub fn draw_bitmap_clipped_mode(
         (w as usize + 7) & !7
     };
 
-    #[cfg(not(feature = "grayscale"))]
-    let fast_mono = matches!(color, Color::Fill | Color::Clear | Color::Invert);
-    #[cfg(feature = "grayscale")]
-    let fast_mono = false;
-
-    if fast_mono {
-        let p0 = (clip_y0 as usize) >> 3;
-        let p1 = ((clip_y1 - 1) as usize) >> 3;
-        for p in p0..=p1 {
-            canvas.mark_span(p, clip_x0 as u8, (clip_x1 - 1) as u8);
-        }
-    }
-
     let bmp_len = bitmap.len();
     for gy in gy_start..gy_end {
-        let py = (y + gy as i16) as usize;
+        let py = (y + gy as i16) as u8;
         let base_bit = gy * row_bits;
-        #[cfg(not(feature = "grayscale"))]
-        if fast_mono {
-            let page = py >> 3;
-            let mask = 1u8 << (py & 7);
-            let (and_m, xor_m) = match color {
-                Color::Fill => (!mask, mask),
-                Color::Clear => (!mask, 0),
-                _ => (0xFF, mask),
-            };
-            let row_buf = unsafe { canvas.buffer.get_unchecked_mut(page) };
-            let mut bit = base_bit + gx_start;
-            let end_bit = base_bit + gx_end;
-            let mut px = clip_x0 as usize;
-            while bit < end_bit {
-                let b_idx = bit >> 3;
-                if b_idx >= bmp_len {
-                    break;
-                }
-                let sub = bit & 7;
-                let step = (8 - sub).min(end_bit - bit);
-                let mut bits = unsafe { *bitmap.get_unchecked(b_idx) } << sub;
-                if bits != 0 {
-                    let mut rem = step;
-                    let mut col = px;
-                    while bits != 0 && rem > 0 {
-                        if (bits & 0x80) != 0 {
-                            let cell = unsafe { row_buf.get_unchecked_mut(col) };
-                            *cell = (*cell & and_m) ^ xor_m;
-                        }
-                        bits <<= 1;
-                        col += 1;
-                        rem -= 1;
-                    }
-                }
-                bit += step;
-                px += step;
-            }
-            continue;
-        }
         for gx in gx_start..gx_end {
             let bit = base_bit + gx;
             let b_idx = bit >> 3;
             if b_idx < bmp_len
                 && ((unsafe { *bitmap.get_unchecked(b_idx) } >> (7 - (bit & 7))) & 1) != 0
             {
-                let px = (x + gx as i16) as usize;
-                canvas.draw_pixel(px as u8, py as u8, color);
+                canvas.draw_pixel((x + gx as i16) as u8, py, color);
             }
         }
     }

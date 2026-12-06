@@ -378,42 +378,17 @@ impl Canvas {
                         .get_unchecked_mut(page)
                         .get_unchecked_mut(x as usize..end_x)
                 };
-                if mask == 0xFF && matches!(color, Color::Fill | Color::Clear) {
-                    let fill = if color == Color::Fill { 0xFF } else { 0x00 };
-                    unsafe {
-                        core::ptr::write_bytes(span.as_mut_ptr(), fill, span.len());
-                    }
-                } else if matches!(color, Color::Fill | Color::Clear | Color::Invert) {
-                    // Unified branchless 4-column word-wide op: `x = (x & and_m) ^ xor_m`
-                    // Fill: (!m, m) -> x | m; Clear: (!m, 0) -> x & !m; Invert: (0xFF, m) -> x ^ m.
-                    let (and_b, xor_b) = match color {
-                        Color::Fill => (not_mask, mask),
-                        Color::Clear => (not_mask, 0),
-                        _ => (0xFF, mask),
-                    };
-                    let and_w = u32::from_le_bytes([and_b; 4]);
-                    let xor_w = u32::from_le_bytes([xor_b; 4]);
-                    let (head, words, tail) = unsafe { span.align_to_mut::<u32>() };
-                    for b in head {
-                        *b = (*b & and_b) ^ xor_b;
-                    }
-                    for w in words {
-                        *w = (*w & and_w) ^ xor_w;
-                    }
-                    for b in tail {
-                        *b = (*b & and_b) ^ xor_b;
-                    }
-                } else {
-                    let (even, odd) = if color == Color::DarkGray {
-                        (0b1010_1010u8 & mask, 0b0101_0101u8 & mask)
-                    } else {
-                        (0b1000_1000u8 & mask, 0b0010_0010u8 & mask)
-                    };
-                    let mut col = x as usize;
-                    for b in span {
-                        *b = (*b & not_mask) | if (col & 1) == 0 { even } else { odd };
-                        col += 1;
-                    }
+                let (and_m, xor_even, xor_odd) = match color {
+                    Color::Fill => (not_mask, mask, mask),
+                    Color::Clear => (not_mask, 0, 0),
+                    Color::Invert => (0xFF, mask, mask),
+                    Color::DarkGray => (not_mask, 0b1010_1010u8 & mask, 0b0101_0101u8 & mask),
+                    Color::LightGray => (not_mask, 0b1000_1000u8 & mask, 0b0010_0010u8 & mask),
+                };
+                let mut col = x as usize;
+                for b in span {
+                    *b = (*b & and_m) ^ if (col & 1) == 0 { xor_even } else { xor_odd };
+                    col += 1;
                 }
             }
             self.mark_span(page, x, (end_x - 1) as u8);

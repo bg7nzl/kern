@@ -135,12 +135,7 @@ pub fn play_roger_path(path: &str) {
 pub fn play_active_roger() {
     let audio = &config().audio;
     if audio.roger_beep != 0 {
-        let mut pbuf = [0u8; 32];
-        let ps = audio.roger_path_str();
-        let n = ps.len().min(32);
-        pbuf[..n].copy_from_slice(&ps.as_bytes()[..n]);
-        let path = unsafe { core::str::from_utf8_unchecked(&pbuf[..n]) };
-        play_roger_path(path);
+        play_roger_path(audio.roger_path_str());
     }
 }
 
@@ -246,6 +241,7 @@ pub fn draw_status_bar_cfg(canvas: &mut gfx::Canvas, config: &kernel::app::Statu
     }
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn draw_status_bar_right_raw(
     canvas: &mut gfx::Canvas,

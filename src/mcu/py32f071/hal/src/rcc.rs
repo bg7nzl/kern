@@ -12,11 +12,15 @@ static SYSCLK_HZ: AtomicU32 = AtomicU32::new(48_000_000);
 static RADIO_HALF_BIT_CYCLES: AtomicU32 = AtomicU32::new(11);
 
 #[inline(always)]
-fn refresh_cached_clocks() -> u32 {
-    let hz = probe_sysclk_hz();
+fn store_cached_clocks(hz: u32) -> u32 {
     SYSCLK_HZ.store(hz, Ordering::Relaxed);
     RADIO_HALF_BIT_CYCLES.store((hz >> 22).max(2), Ordering::Relaxed);
     hz
+}
+
+#[inline(always)]
+fn refresh_cached_clocks() -> u32 {
+    store_cached_clocks(probe_sysclk_hz())
 }
 
 /// Confirm the bootloader's clock configuration and enable GPIO port clocks.
@@ -382,51 +386,49 @@ unsafe fn set_hsi_fs_code(target_fs: u32) {
 static CURRENT_SYSCLK_IDX: AtomicU8 = AtomicU8::new(0xFF);
 
 pub fn set_sysclk_index(idx: u8) {
+    // (fs_code, flash_ws, pll_mul_code_or_0xFF_for_direct, sysclk_10khz)
+    static PROFILES: [(u8, u8, u8, u16); 6] = [
+        (2, 0, 0xFF, 1_600), // 0: 16 MHz HSI
+        (4, 0, 0xFF, 2_400), // 1: 24 MHz HSI
+        (2, 1, 0, 3_200),    // 2: 32 MHz (16 * PLL 2X)
+        (2, 1, 1, 4_800),    // 3: 48 MHz (16 * PLL 3X)
+        (4, 2, 1, 7_200),    // 4: 72 MHz (24 * PLL 3X)
+        (3, 1, 0, 4_424),    // 5: 44.24 MHz Beat-Shift (22.12 * PLL 2X)
+    ];
     let idx = if idx > 5 { 3 } else { idx };
+    let usb_ctc_ready =
+        || unsafe { idx == 3 && (rcc::RCC_APB1ENR.read_volatile() & rcc::APB1ENR_USBD) != 0 };
     if CURRENT_SYSCLK_IDX.load(Ordering::Relaxed) == idx {
-        unsafe {
-            if idx == 3 && (rcc::RCC_APB1ENR.read_volatile() & rcc::APB1ENR_USBD) != 0 {
-                set_ctc_usb_sof(true);
-            }
+        if usb_ctc_ready() {
+            set_ctc_usb_sof(true);
         }
         return;
     }
     CURRENT_SYSCLK_IDX.store(idx, Ordering::Relaxed);
-    let target_fs = match idx {
-        1 | 4 => 4, // 24 MHz HSI
-        5 => 3,     // 22.12 MHz HSI (Beat-Shift)
-        _ => 2,     // 16 MHz HSI
-    };
-    let wait_states = if idx < 2 {
-        pac::flash::ACR_LATENCY_0WS
-    } else if idx == 4 {
-        pac::flash::ACR_LATENCY_2WS
-    } else {
-        pac::flash::ACR_LATENCY_1WS
-    };
+    let (fs, ws, pll_code, clk10k) = PROFILES[idx as usize];
     cortex_m::interrupt::free(|_| {
         set_ctc_usb_sof(false);
         unsafe {
             switch_to_hsi_disable_pll();
-            set_hsi_fs_code(target_fs);
-            if idx >= 2 {
-                let mul = if idx == 3 || idx == 4 {
+            set_hsi_fs_code(fs as u32);
+            if pll_code != 0xFF {
+                let mul = if pll_code != 0 {
                     rcc::PLLCFGR_PLLMUL_3X
                 } else {
                     rcc::PLLCFGR_PLLMUL_2X
                 };
-                enable_pll_and_switch(mul, wait_states);
+                enable_pll_and_switch(mul, ws as u32);
             } else {
                 let acr = pac::flash::FLASH_ACR.read_volatile();
                 pac::flash::FLASH_ACR
-                    .write_volatile((acr & !pac::flash::ACR_LATENCY_MASK) | wait_states);
+                    .write_volatile((acr & !pac::flash::ACR_LATENCY_MASK) | ws as u32);
             }
-            if idx == 3 && (rcc::RCC_APB1ENR.read_volatile() & rcc::APB1ENR_USBD) != 0 {
+            if usb_ctc_ready() {
                 set_ctc_usb_sof(true);
             }
         }
     });
-    let hz = refresh_cached_clocks();
+    let hz = store_cached_clocks((clk10k as u32) * 10_000);
     resync_adc_prescaler(hz);
     crate::delay::update_systick_freq(hz);
     crate::time::update_tim2_freq(hz);

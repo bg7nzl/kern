@@ -384,6 +384,9 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
     now: u32,
     host: &mut H,
 ) -> Option<Status> {
+    if opcode == 0 || opcode > OP_TRANSFER_SECTOR_HASH {
+        return None;
+    }
     let res: Result<(), Status> = (|| match opcode {
         OP_TRANSFER_OPEN => op_transfer_open(c, fs, t, next_tid, now, host),
         OP_TRANSFER_CHUNK => op_transfer_chunk(c, fs, t, now, host),
@@ -452,13 +455,9 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
             }
             Ok(())
         }
-        _ => return Err(Status::Unsupported),
+        _ => Err(Status::Unsupported),
     })();
-    if opcode == 0 || opcode > OP_TRANSFER_SECTOR_HASH {
-        None
-    } else {
-        Some(res.err().unwrap_or(Status::Ok))
-    }
+    Some(res.err().unwrap_or(Status::Ok))
 }
 
 #[cfg(test)]

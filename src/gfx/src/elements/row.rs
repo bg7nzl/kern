@@ -60,16 +60,11 @@ impl<'a> ListRowSpec<'a> {
 fn draw_row_right_value(
     canvas: &mut Canvas,
     s: &ListRowSpec<'_>,
+    val_str: &str,
     right_edge: i16,
-    text_dy: i16,
     sw: i16,
     tc: Color,
 ) {
-    let val_str = if s.localize_value {
-        text::localize_scratch(s.value, true)
-    } else {
-        s.value
-    };
     let is_outline = (s.flags & ROW_OUTLINE) != 0;
     let arrow_left = (s.flags & ROW_ARROW_LEFT) != 0;
     let arrow_right = (s.flags & ROW_ARROW_RIGHT) != 0;
@@ -94,7 +89,6 @@ fn draw_row_right_value(
     } else {
         right_edge - 3
     };
-    let _ = text_dy;
     text::draw_str(canvas, val_right - sw, center_y + 2, val_str, &TOMTHUMB, tc);
 }
 
@@ -228,12 +222,17 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
         }
     }
 
-    let sw = if s.value.is_empty() {
-        0
-    } else if s.localize_value && text::has_localize_hook() {
-        text::str_width(text::localize_scratch(s.value, true), &TOMTHUMB)
+    let val_str = if s.value.is_empty() {
+        ""
+    } else if s.localize_value {
+        text::localize_scratch(s.value, true)
     } else {
-        text::str_width(s.value, &TOMTHUMB)
+        s.value
+    };
+    let sw = if val_str.is_empty() {
+        0
+    } else {
+        text::str_width(val_str, &TOMTHUMB)
     };
     let title_max = if is_toggle {
         right_edge - 19
@@ -294,7 +293,7 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
             tc,
         );
     } else if sw > 0 {
-        draw_row_right_value(canvas, s, right_edge, text_dy, sw, tc);
+        draw_row_right_value(canvas, s, val_str, right_edge, sw, tc);
     }
 
     overflow

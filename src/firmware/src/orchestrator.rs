@@ -600,7 +600,8 @@ impl Orchestrator {
                 state: KeyState::Released
             }
         ) && status != EventResult::Consumed;
-        if !exit_release_ignored && (status == EventResult::Consumed || is_key_owned || fault_handled)
+        if !exit_release_ignored
+            && (status == EventResult::Consumed || is_key_owned || fault_handled)
         {
             if is_key {
                 self.lock_mgr.reset_input_tracking();
@@ -671,84 +672,69 @@ impl Orchestrator {
         self.switch_app_internal(APP_ID_LAUNCHER, false);
     }
 
+    #[cold]
     #[inline(never)]
-    fn filter_modal_event(&mut self, event: &Event) -> FilterFlow {
-        unsafe {
-            let modal_mut = crate::orchestrator::compositor::active_modal_mut();
-            if !matches!(
-                modal_mut.modal,
-                crate::orchestrator::compositor::ActiveModal::None
-            ) {
-                if let Event::Key {
-                    code: KeyCode::Ptt,
-                    state,
-                } = *event
-                {
-                    if state == KeyState::Released {
-                        crate::services::handle_system_ptt(KeyState::Released);
-                    } else {
-                        sink_key(KeyCode::Ptt);
-                    }
-                }
-                let tag = modal_mut.tag;
-                if let Some(res) = modal_mut.handle_event(event) {
-                    if let Event::Key {
-                        code,
-                        state: KeyState::Pressed,
-                    } = *event
-                    {
-                        sink_key(code);
-                    }
-
-                    if tag == TAG_FAULT_CONFIRM {
-                        let is_confirmed = matches!(res, kernel::app::ModalResult::Confirmed(_));
-                        modal_mut.dismiss();
-                        #[cfg(feature = "krx_native")]
-                        if let Some(pkg) = crate::runtime::fault::fault_pkg_path() {
-                            let mut path_buf = [0u8; 32];
-                            let n = pkg.len().min(32);
-                            path_buf[..n].copy_from_slice(&pkg.as_bytes()[..n]);
-                            crate::runtime::fault::clear_fault_pkg();
-                            let retried = is_confirmed
-                                && launch_krx_shortcut_arg(
-                                    core::str::from_utf8_unchecked(&path_buf[..n]),
-                                    0,
-                                );
-                            if !retried {
-                                self.switch_app_internal(APP_ID_LAUNCHER, false);
-                            }
-                        } else {
-                            self.switch_app_internal(APP_ID_LAUNCHER, false);
-                        }
-                        #[cfg(not(feature = "krx_native"))]
-                        {
-                            let _ = is_confirmed;
-                            self.switch_app_internal(APP_ID_LAUNCHER, false);
-                        }
-                    } else if tag != crate::orchestrator::compositor::TAG_SYSTEM_ALERT {
-                        crate::AppRegistry::on_modal_result(self.active_app_id, &res);
-                    }
-
-                    if !matches!(
-                        modal_mut.modal,
-                        crate::orchestrator::compositor::ActiveModal::None
-                    ) && modal_mut.tag == tag
-                    {
-                        modal_mut.dismiss();
-                    }
-
-                    if tag == crate::orchestrator::compositor::TAG_SYSTEM_ALERT
-                        && self.active_app_id == APP_ID_LAUNCHER
-                    {
-                        crate::orchestrator::compositor::present_next_system_alert();
-                    }
-                }
-                self.lock_mgr.reset_input_tracking();
-                FilterFlow::Stop(true)
-            } else {
-                FilterFlow::Continue
+    fn handle_fault_modal_result(&mut self, is_confirmed: bool) {
+        #[cfg(feature = "krx_native")]
+        if let Some(pkg) = crate::runtime::fault::fault_pkg_path() {
+            let retried = is_confirmed && launch_krx_shortcut_arg(pkg, 0);
+            crate::runtime::fault::clear_fault_pkg();
+            if retried {
+                return;
             }
         }
+        #[cfg(not(feature = "krx_native"))]
+        let _ = is_confirmed;
+        self.switch_app_internal(APP_ID_LAUNCHER, false);
+    }
+
+    #[inline(never)]
+    fn filter_modal_event(&mut self, event: &Event) -> FilterFlow {
+        let modal_mut = crate::orchestrator::compositor::active_modal_mut();
+        if !modal_mut.is_active() {
+            return FilterFlow::Continue;
+        }
+        if let Event::Key {
+            code: KeyCode::Ptt,
+            state,
+        } = *event
+        {
+            if state == KeyState::Released {
+                crate::services::handle_system_ptt(KeyState::Released);
+            } else {
+                sink_key(KeyCode::Ptt);
+            }
+        }
+        let tag = modal_mut.tag;
+        if let Some(res) = modal_mut.handle_event(event) {
+            if let Event::Key {
+                code,
+                state: KeyState::Pressed,
+            } = *event
+            {
+                sink_key(code);
+            }
+
+            if tag == TAG_FAULT_CONFIRM {
+                let is_confirmed = matches!(res, kernel::app::ModalResult::Confirmed(_));
+                modal_mut.dismiss();
+                self.handle_fault_modal_result(is_confirmed);
+            } else if tag != crate::orchestrator::compositor::TAG_SYSTEM_ALERT {
+                crate::AppRegistry::on_modal_result(self.active_app_id, &res);
+            }
+
+            if modal_mut.is_active() && modal_mut.tag == tag {
+                modal_mut.dismiss();
+            }
+
+            if tag == crate::orchestrator::compositor::TAG_SYSTEM_ALERT
+                && self.active_app_id == APP_ID_LAUNCHER
+            {
+                crate::orchestrator::compositor::present_next_system_alert();
+            }
+        }
+        self.lock_mgr.reset_input_tracking();
+        FilterFlow::Stop(true)
     }
 
     fn handle_global_shortcuts(&mut self, event: Event) {

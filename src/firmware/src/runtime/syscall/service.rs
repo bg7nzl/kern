@@ -121,16 +121,17 @@ unsafe fn fill_sys_info(out_info: *mut KrxSysInfo) -> usize {
     out.fw_patch = meta.version_patch;
     out.target_id = meta.target_id;
 
-    let fields: [(&mut [u8], &[u8]); 5] = [
-        (&mut out.model, model),
-        (&mut out.mcu, b"PY32F071xB"),
-        (&mut out.boot_ver, bsp::uid::bootloader_version_str().as_bytes()),
-        (&mut out.git_hash, crate::build_info::GIT_HASH.as_bytes()),
-        (&mut out.build_date, crate::build_info::BUILD_DATE.as_bytes()),
-    ];
-    for (dst, src) in fields {
-        copy_cstr(dst, src);
-    }
+    copy_cstr(&mut out.model, model);
+    copy_cstr(&mut out.mcu, b"PY32F071xB");
+    copy_cstr(
+        &mut out.boot_ver,
+        bsp::uid::bootloader_version_str().as_bytes(),
+    );
+    copy_cstr(&mut out.git_hash, crate::build_info::GIT_HASH.as_bytes());
+    copy_cstr(
+        &mut out.build_date,
+        crate::build_info::BUILD_DATE.as_bytes(),
+    );
 
     if let Some(cert) = py32_hal::uid::SystemInfo::factory_cert_slice() {
         out.flags |= KRX_SYS_INFO_FLAG_HAS_CERT;
@@ -167,12 +168,14 @@ unsafe fn dispatch_sys_sec(sub: u8, a1: usize, a2: usize) -> usize {
     }
     #[cfg(feature = "passcode")]
     {
-        use ::abi::{SEC_FLAG_AVAILABLE, sub::sys_sec};
         use crate::security::vault::{
             SecVault, VAULT_FLAG_ARMED, VAULT_FLAG_DIGITS_ONLY, VAULT_FLAG_EXPOSE_LEN,
             VAULT_FLAG_LOCK_BOOT, VAULT_FLAG_STEALTH, commit_next, read_active,
         };
-        let cur = read_active().map(|(v, _)| v).unwrap_or_else(SecVault::empty);
+        use ::abi::{SEC_FLAG_AVAILABLE, sub::sys_sec};
+        let cur = read_active()
+            .map(|(v, _)| v)
+            .unwrap_or_else(SecVault::empty);
         match sub {
             sys_sec::STATUS => {
                 let is_set = u32::from(cur.is_armed());
@@ -193,9 +196,21 @@ unsafe fn dispatch_sys_sec(sub: u8, a1: usize, a2: usize) -> usize {
                 let mut next = cur;
                 let opt = (a1 as u8) & 0x0E;
                 next.flags = (next.flags & (VAULT_FLAG_ARMED | VAULT_FLAG_LOCK_BOOT))
-                    | if (opt & (1 << 1)) != 0 { VAULT_FLAG_EXPOSE_LEN } else { 0 }
-                    | if (opt & (1 << 2)) != 0 { VAULT_FLAG_STEALTH } else { 0 }
-                    | if (opt & (1 << 3)) != 0 { VAULT_FLAG_DIGITS_ONLY } else { 0 };
+                    | if (opt & (1 << 1)) != 0 {
+                        VAULT_FLAG_EXPOSE_LEN
+                    } else {
+                        0
+                    }
+                    | if (opt & (1 << 2)) != 0 {
+                        VAULT_FLAG_STEALTH
+                    } else {
+                        0
+                    }
+                    | if (opt & (1 << 3)) != 0 {
+                        VAULT_FLAG_DIGITS_ONLY
+                    } else {
+                        0
+                    };
                 let mt = ((a1 >> 8) as u8).clamp(3, 10);
                 next.max_tries = mt;
                 usize::from(commit_next(next).is_err())
@@ -214,7 +229,11 @@ unsafe fn dispatch_sys_sec(sub: u8, a1: usize, a2: usize) -> usize {
                     let mut next = cur;
                     next.failed_attempts = next.failed_attempts.saturating_add(1);
                     let _ = commit_next(next);
-                    if next.failed_attempts >= next.max_tries.max(1) { 2 } else { 1 }
+                    if next.failed_attempts >= next.max_tries.max(1) {
+                        2
+                    } else {
+                        1
+                    }
                 }
             }
             sys_sec::SET => {
@@ -222,9 +241,19 @@ unsafe fn dispatch_sys_sec(sub: u8, a1: usize, a2: usize) -> usize {
                 let pin = unsafe { slice_or_empty(a1 as *const u8, len) };
                 let mut next = cur;
                 let opt = ((a2 >> 16) as u8) & 0x0E;
-                next.flags = if (opt & (1 << 1)) != 0 { VAULT_FLAG_EXPOSE_LEN } else { 0 }
-                    | if (opt & (1 << 2)) != 0 { VAULT_FLAG_STEALTH } else { 0 }
-                    | if (opt & (1 << 3)) != 0 { VAULT_FLAG_DIGITS_ONLY } else { 0 };
+                next.flags = if (opt & (1 << 1)) != 0 {
+                    VAULT_FLAG_EXPOSE_LEN
+                } else {
+                    0
+                } | if (opt & (1 << 2)) != 0 {
+                    VAULT_FLAG_STEALTH
+                } else {
+                    0
+                } | if (opt & (1 << 3)) != 0 {
+                    VAULT_FLAG_DIGITS_ONLY
+                } else {
+                    0
+                };
                 next.max_tries = ((a2 >> 24) as u8).clamp(3, 10);
                 next.failed_attempts = 0;
                 if len >= 3 {
@@ -273,6 +302,7 @@ fn required_live_cap(id: u8) -> Option<::abi::Cap> {
 }
 
 /// Read any live scalar (`0xC0..=0xFE`) without redundant per-domain boilerplate.
+#[inline(never)]
 pub fn live_prop_get(id: u8) -> usize {
     use ::abi::prop;
     let p = crate::services::power();
@@ -327,6 +357,7 @@ pub fn live_prop_get(id: u8) -> usize {
 }
 
 /// Write any live control (`0xC0..=0xFE`); returns `0` on success (or status value where specified).
+#[inline(never)]
 pub fn live_prop_set(id: u8, val: usize) -> usize {
     use ::abi::prop;
     match id {
@@ -757,14 +788,13 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
     match sub {
         ipc::HANDOFF_PUT | ipc::HANDOFF_TAKE => {
             let kind = (a0 >> 8) as u8;
-            let is_nav = kind == HANDOFF_KIND_NAV;
             let (buf_ptr, cap, len_slot, kind_slot) = unsafe {
-                if is_nav {
+                if kind == HANDOFF_KIND_NAV {
                     (
                         (*core::ptr::addr_of_mut!(IPC_NAV_BUF)).as_mut_ptr(),
                         16usize,
                         &mut *core::ptr::addr_of_mut!(IPC_NAV_LEN),
-                        None,
+                        core::ptr::null_mut::<u8>(),
                     )
                 } else {
                     (
@@ -773,38 +803,30 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
                             .cast::<u8>(),
                         192usize,
                         &mut *core::ptr::addr_of_mut!(IPC_HANDOFF_LEN),
-                        Some(&mut *core::ptr::addr_of_mut!(IPC_HANDOFF_KIND)),
+                        core::ptr::addr_of_mut!(IPC_HANDOFF_KIND),
                     )
                 }
             };
             if sub == ipc::HANDOFF_PUT {
                 let n = a2.min(cap);
-                if n == 0 {
-                    *len_slot = 0;
-                    if let Some(ks) = kind_slot {
-                        *ks = 0;
-                    }
-                    return 0;
+                if n > 0 {
+                    let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
+                        return 1;
+                    };
+                    unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), buf_ptr, n) };
                 }
-                let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
-                    return 1;
-                };
-                unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), buf_ptr, n) };
                 *len_slot = n as u8;
-                if let Some(ks) = kind_slot {
-                    *ks = kind;
+                if !kind_slot.is_null() {
+                    unsafe { *kind_slot = if n > 0 { kind } else { 0 } };
                 }
                 0
             } else {
                 let cur_len = *len_slot as usize;
-                let kind_mismatch = kind_slot
-                    .as_deref()
-                    .is_some_and(|&ck| kind != 0 && ck != kind);
-                if cur_len == 0 || kind_mismatch {
+                let mismatch = !kind_slot.is_null() && kind != 0 && unsafe { *kind_slot } != kind;
+                if cur_len == 0 || mismatch {
                     return 0;
                 }
                 if a1 == 0 {
-                    // Orthogonal non-destructive length peek when dst_ptr == 0.
                     return cur_len;
                 }
                 let n = cur_len.min(a2);
