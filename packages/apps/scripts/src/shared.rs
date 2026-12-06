@@ -1,0 +1,198 @@
+//! Shared State, Bytecode ISA, Permissions & Helpers for `scripts.krx` (`P1 v2`).
+#![allow(dead_code, unused_imports)]
+
+pub use kern_sdk::util::{
+    byte_at, call_paged, copy_bytes, draw_key_badge_right, fill_bytes, push_u16_dec, set_byte,
+    set_status_title as set_title, subslice, subslice_mut,
+};
+use kern_sdk::{KrxApiTable, Op, sub};
+
+pub const PAGE_SCAN: u8 = 0;
+pub const PAGE_COMPILE: u8 = 1;
+pub const PAGE_VM: u8 = 2;
+pub const PAGE_UI: u8 = 3;
+pub const PAGE_EDIT: u8 = 4;
+
+pub const VIEW_LIST: u8 = 0;
+pub const VIEW_RUN: u8 = 1;
+pub const VIEW_EDIT: u8 = 2;
+pub const VIEW_PERMS: u8 = 3;
+
+pub const MODAL_OPTS: u8 = 70;
+pub const MODAL_DEL: u8 = 71;
+pub const MODAL_EDIT_LINE: u8 = 72;
+pub const MODAL_NEW_NAME: u8 = 73;
+
+pub const MAX_SCRIPTS: usize = 8;
+pub const MAX_SRC: usize = 768;
+pub const MAX_CODE: usize = 512;
+pub const MAX_STRS: usize = 192;
+pub const MAX_VARS: usize = 16;
+pub const MAX_STACK: usize = 24;
+pub const MAX_CON_LINES: usize = 7;
+pub const CON_COLS: usize = 26;
+
+// Sandbox permission bits
+pub const PERM_CONSOLE: u8 = 1 << 0;
+pub const PERM_GFX: u8 = 1 << 1;
+pub const PERM_INPUT: u8 = 1 << 2;
+pub const PERM_AUDIO: u8 = 1 << 3;
+pub const PERM_SYS: u8 = 1 << 4;
+pub const PERM_DEFAULT: u8 = PERM_CONSOLE | PERM_GFX | PERM_INPUT | PERM_SYS;
+
+// VM run states
+pub const VM_IDLE: u8 = 0;
+pub const VM_RUNNING: u8 = 1;
+pub const VM_DONE: u8 = 2;
+pub const VM_ERR: u8 = 3;
+
+// Compact Stack Bytecode ISA (1-byte opcodes + little-endian immediates)
+pub const OP_HALT: u8 = 0x00;
+pub const OP_PUSH_I16: u8 = 0x01; // i16 literal
+pub const OP_PUSH_STR: u8 = 0x02; // u8 offset, u8 len into str_pool
+pub const OP_LOAD: u8 = 0x03;     // u8 var_slot (0..15)
+pub const OP_STORE: u8 = 0x04;    // u8 var_slot (0..15)
+pub const OP_POP: u8 = 0x05;
+pub const OP_ADD: u8 = 0x10;
+pub const OP_SUB: u8 = 0x11;
+pub const OP_MUL: u8 = 0x12;
+pub const OP_DIV: u8 = 0x13;
+pub const OP_MOD: u8 = 0x14;
+pub const OP_NEG: u8 = 0x15;
+pub const OP_EQ: u8 = 0x18;
+pub const OP_NE: u8 = 0x19;
+pub const OP_LT: u8 = 0x1A;
+pub const OP_GT: u8 = 0x1B;
+pub const OP_LE: u8 = 0x1C;
+pub const OP_GE: u8 = 0x1D;
+pub const OP_JMP: u8 = 0x20;      // u16 target PC
+pub const OP_JZ: u8 = 0x21;       // u16 target PC (jumps if top == 0)
+pub const OP_CALL: u8 = 0x30;     // u8 builtin_id, u8 argc
+
+// Sandboxed Built-in Function IDs
+pub const BI_PRINT: u8 = 0;
+pub const BI_CLS: u8 = 1;
+pub const BI_CLEAR: u8 = 2;
+pub const BI_PIXEL: u8 = 3;
+pub const BI_RECT: u8 = 4;
+pub const BI_FILL: u8 = 5;
+pub const BI_LINE: u8 = 6;
+pub const BI_TEXT: u8 = 7;
+pub const BI_KEY: u8 = 8;
+pub const BI_WAIT: u8 = 9;
+pub const BI_BEEP: u8 = 10;
+pub const BI_TORCH: u8 = 11;
+pub const BI_PROP: u8 = 12;
+pub const BI_BATT: u8 = 13;
+pub const BI_TICK: u8 = 14;
+pub const BI_RAND: u8 = 15;
+
+#[inline(always)]
+pub fn cstr_len(buf: &[u8]) -> usize {
+    let mut n = 0usize;
+    while n < buf.len() && byte_at(buf, n) != 0 {
+        n += 1;
+    }
+    n
+}
+
+#[inline(always)]
+pub fn dither_rect(api: &KrxApiTable, x: i16, y: i16, w: i16, h: i16, progress: u8) {
+    let a0 = (sub::gfx_draw::DITHER as usize) | ((progress as usize) << 16);
+    let a1 = (x as u16 as usize) | ((y as u16 as usize) << 16);
+    let a2 = (w as u16 as usize) | ((h as u16 as usize) << 16);
+    let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+}
+
+#[inline(never)]
+pub fn build_script_path(st: &mut ScriptState, idx: usize) -> usize {
+    let mut p = copy_bytes(&mut st.path_buf, 0, b"/user/scripts/");
+    let name = unsafe { st.names.get_unchecked(idx.min(MAX_SCRIPTS - 1)) };
+    let mut k = 0usize;
+    while k < 20 && p < st.path_buf.len() {
+        let b = byte_at(name, k);
+        if b == 0 {
+            break;
+        }
+        set_byte(&mut st.path_buf, p, b);
+        p += 1;
+        k += 1;
+    }
+    p
+}
+
+#[inline(never)]
+pub fn con_push_line(st: &mut ScriptState, line: &[u8]) {
+    // Scroll lines up if full
+    if (st.con_count as usize) >= MAX_CON_LINES {
+        let mut r = 0usize;
+        while r + 1 < MAX_CON_LINES {
+            let mut c = 0usize;
+            while c < CON_COLS {
+                let b = unsafe { *st.con_lines.get_unchecked(r + 1).get_unchecked(c) };
+                unsafe { *st.con_lines.get_unchecked_mut(r).get_unchecked_mut(c) = b };
+                c += 1;
+            }
+            r += 1;
+        }
+        st.con_count = (MAX_CON_LINES - 1) as u8;
+    }
+    let row = st.con_count as usize;
+    let dst = unsafe { st.con_lines.get_unchecked_mut(row) };
+    fill_bytes(dst, 0);
+    let n = line.len().min(CON_COLS - 1);
+    let mut i = 0usize;
+    while i < n {
+        set_byte(dst, i, byte_at(line, i));
+        i += 1;
+    }
+    st.con_count += 1;
+}
+
+#[inline(never)]
+pub fn set_err(st: &mut ScriptState, msg: &[u8]) {
+    st.vm_state = VM_ERR;
+    st.gfx_mode = 0;
+    con_push_line(st, subslice(msg, 0, msg.len().min(CON_COLS - 1)));
+}
+
+#[repr(C, align(4))]
+pub struct ScriptState {
+    pub names: [[u8; 20]; MAX_SCRIPTS],
+    pub perms: [u8; MAX_SCRIPTS],
+    pub count: u8,
+    pub sel: u8,
+    pub view: u8,
+    pub scanned: u8,
+    pub m_down: u8,
+    pub edit_line: u8,
+    pub edit_lines_total: u8,
+    pub perm_sel: u8,
+    pub vm_state: u8,
+    pub gfx_mode: u8,
+    pub last_key: u8,
+    pub con_count: u8,
+    pub src_dirty: u8,
+    pub active_perms: u8,
+    pub sp: u8,
+    pub var_count: u8,
+    pub cur_y: i16,
+    pub target_y: i16,
+    pub pc: u16,
+    pub code_len: u16,
+    pub str_len: u16,
+    pub src_len: u16,
+    pub wait_ms: u16,
+    pub tick_ctr: u16,
+    pub rng_state: u32,
+    pub var_hashes: [u16; MAX_VARS],
+    pub vars: [i32; MAX_VARS],
+    pub stack: [i32; MAX_STACK],
+    pub con_lines: [[u8; CON_COLS]; MAX_CON_LINES],
+    pub err_buf: [u8; 28],
+    pub path_buf: [u8; 40],
+    pub scratch: [u8; 128],
+    pub str_pool: [u8; MAX_STRS],
+    pub code: [u8; MAX_CODE],
+    pub src: [u8; MAX_SRC],
+}

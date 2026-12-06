@@ -120,6 +120,7 @@ pub struct UsbDriver<B: UsbBus> {
     rf_tx_active: bool,
     product_len: u8,
     battery_pct: u8,
+    ext_setup_pending: bool,
 
     // 2-byte fields within ldrh/strh imm5*2 (<= 62 B)
     last_frame: u16,
@@ -132,6 +133,7 @@ pub struct UsbDriver<B: UsbBus> {
     reset_window_start_ms: u32,
     backoff_until_ms: u32,
     ep0_ptr: *const u8,
+    ext: *const abi::KrxUsbExt,
 
     #[cfg(feature = "usb_cdc")]
     cdc: CdcEngine,
@@ -139,6 +141,7 @@ pub struct UsbDriver<B: UsbBus> {
     product_name: [u8; 32],
     serial_id: [u8; 14],
     mac_addr: [u8; 6],
+    ext_setup: [u8; 8],
 
     #[cfg(feature = "usb_msc")]
     msc: MscEngine,
@@ -160,14 +163,14 @@ impl<B: UsbBus> UsbDriver<B> {
         self.bus.reg_read16(off)
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn write_fifo(&self, ep: u8, data: &[u8]) {
         for &b in data {
             self.bus.fifo_write_byte(ep, b);
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn read_fifo(&self, ep: u8, dst: &mut [u8]) {
         for b in dst.iter_mut() {
             *b = self.bus.fifo_read_byte(ep);
@@ -195,6 +198,9 @@ impl<B: UsbBus> UsbDriver<B> {
             },
             serial_id: [0; 14],
             mac_addr: [0; 6],
+            ext: core::ptr::null(),
+            ext_setup_pending: false,
+            ext_setup: [0; 8],
             is_connected: false,
             was_connected: false,
             consecutive_sof: 0,
@@ -384,7 +390,7 @@ impl<B: UsbBus> UsbDriver<B> {
         }
 
         #[cfg(feature = "usb_cdc")]
-        if self.configured {
+        if self.configured && self.ext.is_null() {
             let in_ep = descriptors::CDC_EP_IN & 0x07;
             if (int_in & (1 << in_ep)) != 0 {
                 self.last_sof_ms = self.bus.millis();
@@ -646,7 +652,12 @@ impl<B: UsbBus> UsbDriver<B> {
             }
         } else if req_type == 1 {
             // Class Request
-            self.handle_class_request(bm_req_type, b_request, w_value, w_index, w_length);
+            if !self.ext.is_null() {
+                self.ext_setup = *setup;
+                self.ext_setup_pending = true;
+            } else {
+                self.handle_class_request(bm_req_type, b_request, w_value, w_index, w_length);
+            }
         } else {
             self.ep0_stall();
         }
@@ -731,11 +742,30 @@ impl<B: UsbBus> UsbDriver<B> {
 
         let static_desc: Option<&[u8]> = match desc_type {
             DESC_TYPE_DEVICE => Some(&DEVICE_DESCRIPTOR),
-            DESC_TYPE_CONFIGURATION => Some(&CONFIG_DESCRIPTOR),
+            DESC_TYPE_CONFIGURATION => Some(if !self.ext.is_null() {
+                unsafe {
+                    let e = &*self.ext;
+                    core::slice::from_raw_parts(e.cfg_ptr, e.cfg_len as usize)
+                }
+            } else {
+                &CONFIG_DESCRIPTOR
+            }),
+            0x22 if !self.ext.is_null() => unsafe {
+                let e = &*self.ext;
+                (!e.rep_ptr.is_null())
+                    .then(|| core::slice::from_raw_parts(e.rep_ptr, e.rep_len as usize))
+            },
             DESC_TYPE_STRING => match desc_index {
                 0 => Some(&STRING_LANGID),
-                1 => {
-                    self.ep0_start_string_transfer(b"Quansheng", w_length);
+                1 | 4 | 5 => {
+                    let s: &[u8] = if desc_index == 1 {
+                        b"Quansheng"
+                    } else if desc_index == 4 {
+                        b"Serial"
+                    } else {
+                        b"Kern USB"
+                    };
+                    self.ep0_start_string_transfer(s, w_length);
                     return;
                 }
                 2 => {
@@ -744,15 +774,6 @@ impl<B: UsbBus> UsbDriver<B> {
                 }
                 3 | 6 => {
                     self.ep0_start_identity_transfer(desc_index == 6, w_length);
-                    return;
-                }
-                #[cfg(feature = "usb_cdc")]
-                4 => {
-                    self.ep0_start_string_transfer(b"Serial", w_length);
-                    return;
-                }
-                5 => {
-                    self.ep0_start_string_transfer(b"Kern USB", w_length);
                     return;
                 }
                 #[cfg(feature = "usb_msc")]
@@ -882,6 +903,7 @@ impl<B: UsbBus> UsbDriver<B> {
         }
     }
 
+    #[inline(never)]
     fn ep0_start_transfer(&mut self, data: &[u8], max_len: u16) {
         let total = data.len().min(max_len as usize);
         if total == 0 {
@@ -917,6 +939,86 @@ impl<B: UsbBus> UsbDriver<B> {
     #[inline(always)]
     pub fn is_connected(&self) -> bool {
         self.is_connected
+    }
+
+    /// Unified zero-copy USB class extension control (`USB_ATTACH=3`, `USB_SETUP=4`, `USB_EP0_TX=5`, `USB_EP_IO=6`).
+    #[inline(never)]
+    pub fn ext_ctl(&mut self, a0: usize, a1: usize, a2: usize) -> usize {
+        let sub = a0 as u8;
+        usb_critical(|| match sub {
+            3 => {
+                // USB_ATTACH / detach (a1 == 0)
+                let new_ext = a1 as *const abi::KrxUsbExt;
+                if new_ext.is_null() && self.ext.is_null() {
+                    return 0;
+                }
+                self.ext = new_ext;
+                self.ext_setup_pending = false;
+                self.configured = false;
+                if self.is_initialized {
+                    let pwr = self.rd(0x01);
+                    self.wr(0x01, pwr & !USB_POWER_SOFTCONN);
+                    self.backoff_until_ms = self.bus.millis().wrapping_add(15).max(1);
+                }
+                0
+            }
+            4 => {
+                // USB_SETUP: pop pending 8-byte class SETUP packet
+                if self.ext_setup_pending && a1 != 0 {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(self.ext_setup.as_ptr(), a1 as *mut u8, 8);
+                    }
+                    self.ext_setup_pending = false;
+                    1
+                } else {
+                    0
+                }
+            }
+            5 => {
+                // USB_EP0_TX: a1 == 1 -> STALL, a1 == 0 or a2 == 0 -> ZLP, else transfer a1[..a2]
+                if a1 == 1 {
+                    self.ep0_stall();
+                } else {
+                    let s = if a1 == 0 {
+                        &[]
+                    } else {
+                        unsafe { core::slice::from_raw_parts(a1 as *const u8, a2.min(64)) }
+                    };
+                    self.ep0_start_transfer(s, s.len() as u16);
+                }
+                0
+            }
+            6 => {
+                // USB_EP_IO: direct hardware MUSB FIFO I/O on ep 1..=3
+                let ep = ((a0 >> 8) & 7) as u8;
+                let max_n = a2.min(64);
+                if !self.configured || ep.wrapping_sub(1) > 2 || a1 == 0 || max_n == 0 {
+                    return 0;
+                }
+                self.wr(0x0E, ep);
+                if ((a0 >> 12) & 1) != 0 {
+                    if (self.rd(0x15) & INCSR1_INPKTRDY) == 0 {
+                        self.write_fifo(ep, unsafe {
+                            core::slice::from_raw_parts(a1 as *const u8, max_n)
+                        });
+                        self.wr(0x15, INCSR1_INPKTRDY);
+                        max_n
+                    } else {
+                        0
+                    }
+                } else if (self.rd(0x19) & OUTCSR1_OUTPKTRDY) != 0 {
+                    let cnt = (self.rd16(0x1C) as usize).min(max_n);
+                    self.read_fifo(ep, unsafe {
+                        core::slice::from_raw_parts_mut(a1 as *mut u8, cnt)
+                    });
+                    self.wr(0x19, 0);
+                    cnt
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        })
     }
 
     #[inline(always)]

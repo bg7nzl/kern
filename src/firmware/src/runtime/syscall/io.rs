@@ -14,35 +14,27 @@ const HW_GPIO_PINS: [py32_hal::gpio::Pin; 4] = [
 #[inline(never)]
 fn hw_spi_transfer(cs_pin: u8, tx: &[u8], rx: &mut [u8]) -> Result<(), ()> {
     let is_flash = cs_pin == 0;
-    let cs = if is_flash {
-        bsp::pins::FLASH_CS
-    } else {
-        bsp::pins::LCD_CS
-    };
-    let xfer: fn(u8) -> Result<u8, py32_hal::spi::SpiError> = if is_flash {
-        py32_hal::spi::spi2_transfer
-    } else {
-        py32_hal::spi::transfer_byte
-    };
+    let cs = if is_flash { bsp::pins::FLASH_CS } else { bsp::pins::LCD_CS };
     cs.set_low();
     let count = tx.len().max(rx.len());
     let mut ok = true;
     for i in 0..count {
-        let out_b = tx.get(i).copied().unwrap_or(0);
-        if let Ok(in_b) = xfer(out_b) {
-            if let Some(slot) = rx.get_mut(i) {
-                *slot = in_b;
+        let out_b = if i < tx.len() { tx[i] } else { 0 };
+        let res = if is_flash {
+            py32_hal::spi::spi2_transfer(out_b)
+        } else {
+            py32_hal::spi::transfer_byte(out_b)
+        };
+        if let Ok(in_b) = res {
+            if i < rx.len() {
+                rx[i] = in_b;
             }
         } else {
             ok = false;
             break;
         }
     }
-    let _ = if is_flash {
-        py32_hal::spi::spi2_wait_idle()
-    } else {
-        py32_hal::spi::wait_idle()
-    };
+    let _ = if is_flash { py32_hal::spi::spi2_wait_idle() } else { py32_hal::spi::wait_idle() };
     cs.set_high();
     if ok { Ok(()) } else { Err(()) }
 }
@@ -106,42 +98,48 @@ unsafe fn serial_xfer(is_write: bool, ptr: usize, len: usize) -> usize {
     }
     let hw = crate::kern_hw();
     #[cfg(feature = "usb")]
-    if hw.usb.is_connected() {
-        if !can_raw_serial(kernel::service::PortId::UsbCdc as usize) {
-            return 0;
+    let use_usb = hw.usb.is_connected();
+    #[cfg(not(feature = "usb"))]
+    let use_usb = false;
+    let port_idx = if use_usb {
+        kernel::service::PortId::UsbCdc as usize
+    } else {
+        kernel::service::PortId::Uart0 as usize
+    };
+    if !can_raw_serial(port_idx) {
+        return 0;
+    }
+    if is_write {
+        let src = unsafe { core::slice::from_raw_parts(ptr as *const u8, len) };
+        #[cfg(feature = "usb")]
+        if use_usb {
+            let _ = hw.usb.cdc_write(src);
+            return len;
         }
-        return if is_write {
-            let _ = hw
-                .usb
-                .cdc_write(unsafe { core::slice::from_raw_parts(ptr as *const u8, len) });
-            len
-        } else {
-            hw.usb
-                .cdc_read(unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, len) })
-        };
+        #[cfg(feature = "uart")]
+        {
+            let _ = py32_hal::uart::write_bytes(src);
+            return len;
+        }
+        #[cfg(not(feature = "uart"))]
+        return 0;
+    }
+    let dst = unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, len) };
+    #[cfg(feature = "usb")]
+    if use_usb {
+        return hw.usb.cdc_read(dst);
     }
     #[cfg(feature = "uart")]
     {
-        if !can_raw_serial(kernel::service::PortId::Uart0 as usize) {
-            return 0;
+        let mut n = 0;
+        for b in dst {
+            let Some(rx) = bsp::Board::uart_try_read_byte() else {
+                break;
+            };
+            *b = rx;
+            n += 1;
         }
-        return if is_write {
-            let _ = py32_hal::uart::write_bytes(unsafe {
-                core::slice::from_raw_parts(ptr as *const u8, len)
-            });
-            len
-        } else {
-            let dst = unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, len) };
-            let mut n = 0;
-            for b in dst {
-                let Some(rx) = bsp::Board::uart_try_read_byte() else {
-                    break;
-                };
-                *b = rx;
-                n += 1;
-            }
-            n
-        };
+        n
     }
     #[cfg(not(feature = "uart"))]
     0
@@ -149,13 +147,22 @@ unsafe fn serial_xfer(is_write: bool, ptr: usize, len: usize) -> usize {
 
 pub unsafe fn op_io_serial(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::io_serial;
-    match a0 as u8 {
+    let sub = a0 as u8;
+    match sub {
         io_serial::WRITE | io_serial::READ => unsafe {
-            serial_xfer((a0 as u8) == io_serial::WRITE, a1, (a2 as u16) as usize)
+            serial_xfer(sub == io_serial::WRITE, a1, (a2 as u16) as usize)
         },
         io_serial::FLUSH => {
             py32_hal::uart::wait_tx_complete();
             0
+        }
+        #[cfg(feature = "usb")]
+        io_serial::USB_ATTACH..=io_serial::USB_EP_IO => {
+            if let Some(usb) = crate::hardware::active_usb_driver_mut() {
+                usb.ext_ctl(a0, a1, a2)
+            } else {
+                0
+            }
         }
         _ => 0,
     }

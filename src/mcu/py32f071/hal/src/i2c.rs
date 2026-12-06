@@ -32,14 +32,28 @@ impl<SCL: OutputPin + InputPin, SDA: OutputPin + InputPin> BitbangI2c<SCL, SDA> 
         Self { scl, sda }
     }
 
+    #[inline(never)]
     fn delay(&self) {
         // ~1 us half-bit delay scaled to active SYSCLK without hardware division.
         let cycles = (crate::rcc::sysclk_hz() >> 20).max(4);
         cortex_m::asm::delay(cycles);
     }
 
+    #[inline(never)]
+    fn set_sda(&mut self, high: bool) {
+        let _ = if high { self.sda.set_high() } else { self.sda.set_low() };
+        self.delay();
+    }
+
+    #[inline(never)]
+    fn scl_low(&mut self) {
+        let _ = self.scl.set_low();
+        self.delay();
+    }
+
+    #[inline(never)]
     fn release_scl_and_wait(&mut self) -> Result<(), BitbangI2cError> {
-        self.scl.set_high().map_err(|_| BitbangI2cError::Timeout)?;
+        let _ = self.scl.set_high();
         let mut spins = 1_000u32;
         while self.scl.is_low().unwrap_or(false) && spins > 0 {
             spins -= 1;
@@ -51,59 +65,44 @@ impl<SCL: OutputPin + InputPin, SDA: OutputPin + InputPin> BitbangI2c<SCL, SDA> 
         Ok(())
     }
 
+    #[inline(never)]
     fn start(&mut self) -> Result<(), BitbangI2cError> {
-        self.sda.set_high().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
+        self.set_sda(true);
         self.release_scl_and_wait()?;
-        self.sda.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
-        self.scl.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
+        self.set_sda(false);
+        self.scl_low();
         Ok(())
     }
 
+    #[inline(never)]
     fn stop(&mut self) -> Result<(), BitbangI2cError> {
-        self.sda.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
+        self.set_sda(false);
         self.release_scl_and_wait()?;
-        self.sda.set_high().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
+        self.set_sda(true);
         Ok(())
     }
 
+    #[inline(never)]
     fn write_byte(&mut self, mut byte: u8) -> Result<(), BitbangI2cError> {
         for _ in 0..8 {
-            if (byte & 0x80) != 0 {
-                self.sda.set_high().map_err(|_| BitbangI2cError::Timeout)?;
-            } else {
-                self.sda.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-            }
+            self.set_sda((byte & 0x80) != 0);
             byte <<= 1;
-            self.delay();
             self.release_scl_and_wait()?;
-            self.scl.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-            self.delay();
+            self.scl_low();
         }
 
         // ACK Check
-        self.sda.set_high().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
+        self.set_sda(true);
         self.release_scl_and_wait()?;
-
         let ack = self.sda.is_low().unwrap_or(false);
+        self.scl_low();
 
-        self.scl.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
-
-        if ack {
-            Ok(())
-        } else {
-            Err(BitbangI2cError::NoAcknowledge)
-        }
+        if ack { Ok(()) } else { Err(BitbangI2cError::NoAcknowledge) }
     }
 
+    #[inline(never)]
     fn read_byte(&mut self, ack: bool) -> Result<u8, BitbangI2cError> {
-        self.sda.set_high().map_err(|_| BitbangI2cError::Timeout)?;
+        self.set_sda(true);
         let mut byte = 0u8;
 
         for _ in 0..8 {
@@ -112,20 +111,12 @@ impl<SCL: OutputPin + InputPin, SDA: OutputPin + InputPin> BitbangI2c<SCL, SDA> 
             if self.sda.is_high().unwrap_or(false) {
                 byte |= 1;
             }
-            self.scl.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-            self.delay();
+            self.scl_low();
         }
 
-        if ack {
-            self.sda.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-        } else {
-            self.sda.set_high().map_err(|_| BitbangI2cError::Timeout)?;
-        }
-
+        self.set_sda(!ack);
         self.release_scl_and_wait()?;
-        self.scl.set_low().map_err(|_| BitbangI2cError::Timeout)?;
-        self.delay();
-
+        self.scl_low();
         Ok(byte)
     }
 

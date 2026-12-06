@@ -7,8 +7,6 @@ use drivers::bk4829::Bk4829;
 use drivers::keyboard::KeypadScanner;
 use drivers::st7565::St7565;
 use kernel::event::Event;
-#[cfg(feature = "usb")]
-use kernel::service::PowerService;
 
 #[derive(Clone, Copy, Default)]
 pub struct SystemSerialPort {
@@ -60,6 +58,16 @@ fn active_usb_driver() -> Option<&'static drivers::usb::UsbDriver<bsp::BspUsbBus
         None
     } else {
         Some(unsafe { &*ptr })
+    }
+}
+
+#[cfg(feature = "usb")]
+pub fn active_usb_driver_mut() -> Option<&'static mut drivers::usb::UsbDriver<bsp::BspUsbBus>> {
+    let ptr = unsafe { ACTIVE_USB_DRIVER };
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { &mut *ptr })
     }
 }
 
@@ -274,12 +282,6 @@ impl<'a> SystemHardware<'a> {
         cfg: &crate::config::MasterConfig,
     ) {
         usb.update_device_identity(cfg.system.model_str(), cfg.system.tag_str());
-        let pwr = crate::power_service();
-        usb.update_power_telemetry(
-            pwr.battery_voltage_mv(),
-            pwr.battery_percentage(),
-            pwr.is_charging,
-        );
     }
 
     #[cfg(feature = "krx_native")]
@@ -295,6 +297,7 @@ impl<'a> SystemHardware<'a> {
     }
 
     #[cfg(all(feature = "radio", feature = "filesystem"))]
+    #[inline(never)]
     pub fn sync_radio_calibration(&mut self) {
         let target = if self.radio.is_tx() {
             self.radio.slot(self.radio.tx_slot)
@@ -323,7 +326,11 @@ impl<'a> SystemHardware<'a> {
             self.sync_radio_calibration();
             let env = crate::services::radio::radio_env();
             let (radio_ev, view) = self.radio.tick_10ms(&env);
-            crate::TX_ACTIVE_IRQ.store(self.radio.is_tx(), core::sync::atomic::Ordering::Release);
+            let tx_now = self.radio.is_tx();
+            crate::TX_ACTIVE_IRQ.store(tx_now, core::sync::atomic::Ordering::Release);
+            if env.pvd_quenched && !tx_now {
+                crate::PVD_TX_QUENCHED.store(false, core::sync::atomic::Ordering::Release);
+            }
             crate::services::radio::RADIO_VIEW.write(view);
             if let Some(bus_ev) = radio_ev.to_bus_event(2) {
                 crate::system::enqueue_event(kernel::event::Event::Bus(bus_ev));

@@ -790,6 +790,54 @@ impl KrxApiTable {
     }
 
     #[inline(always)]
+    pub fn usb_attach(&self, ext: &KrxUsbExt) -> bool {
+        self.call_op(
+            Op::IoSerial,
+            crate::sub::io_serial::USB_ATTACH as usize,
+            ext as *const KrxUsbExt as usize,
+            0,
+        ) == 0
+    }
+
+    #[inline(always)]
+    pub fn usb_detach(&self) {
+        let _ = self.call_op(
+            Op::IoSerial,
+            crate::sub::io_serial::USB_ATTACH as usize,
+            0,
+            0,
+        );
+    }
+
+    #[inline(always)]
+    pub fn usb_poll_setup(&self, out: &mut [u8; 8]) -> bool {
+        self.call_op(
+            Op::IoSerial,
+            crate::sub::io_serial::USB_SETUP as usize,
+            out.as_mut_ptr() as usize,
+            8,
+        ) != 0
+    }
+
+    #[inline(always)]
+    pub fn usb_ep0_reply(&self, data: *const u8, len: usize) {
+        let _ = self.call_op(
+            Op::IoSerial,
+            crate::sub::io_serial::USB_EP0_TX as usize,
+            data as usize,
+            len,
+        );
+    }
+
+    #[inline(always)]
+    pub fn usb_ep_io(&self, ep: u8, is_tx: bool, buf: *mut u8, len: usize) -> usize {
+        let a0 = (crate::sub::io_serial::USB_EP_IO as usize)
+            | (((ep & 7) as usize) << 8)
+            | ((is_tx as usize) << 12);
+        self.call_op(Op::IoSerial, a0, buf as usize, len)
+    }
+
+    #[inline(always)]
     pub fn set_status_bar(&self, sb: &KrxStatusBar) {
         let _ = self.call_op(
             Op::UiModal,
@@ -1548,6 +1596,20 @@ pub struct KrxSysInfo {
 }
 
 const _: () = assert!(core::mem::size_of::<KrxSysInfo>() == 128);
+
+/// USB class extension descriptor table (`16 B`, passed to `io_serial::USB_ATTACH`).
+/// Descriptor buffers must remain pinned in module SRAM while attached.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KrxUsbExt {
+    pub cfg_ptr: *const u8,
+    pub rep_ptr: *const u8,
+    pub cfg_len: u16,
+    pub rep_len: u16,
+    pub in_ep_mask: u8,
+    pub out_ep_mask: u8,
+    pub _pad: [u8; 2],
+}
 
 unsafe impl Sync for KrxSysInfo {}
 unsafe impl Send for KrxSysInfo {}

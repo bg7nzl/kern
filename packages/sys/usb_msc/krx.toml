@@ -1,0 +1,41 @@
+name = "USB Drive"
+output = "usb_msc.mod"
+author = "KERN-SYS"
+type = "module"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
+icon = "USB"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "SERIAL_COMM",
+    "STORAGE_READ",
+]
+root = "main.rs"
+blocks = [
+    "page_fat.rs",
+]
+
+icon_8 = """
+.######.
+#......#
+#.#..#.#
+#......#
+########
+#..##..#
+.######.
+........
+"""
+
+[[action]]
+scope = ["SYSTEM_PAGE"]
+hook = "settings.system"
+label = "USB Mass Storage"
+
+[[action]]
+id = 1
+scope = ["SHORTCUT"]
+label = "USB Mass Storage"

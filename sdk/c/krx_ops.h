@@ -187,6 +187,10 @@
 #define SUB_IO_SERIAL_WRITE        0u
 #define SUB_IO_SERIAL_READ         1u
 #define SUB_IO_SERIAL_FLUSH        2u
+#define SUB_IO_SERIAL_USB_ATTACH   3u
+#define SUB_IO_SERIAL_USB_SETUP    4u
+#define SUB_IO_SERIAL_USB_EP0_TX   5u
+#define SUB_IO_SERIAL_USB_EP_IO    6u
 
 /* io_bus */
 #define SUB_IO_BUS_I2C             0u

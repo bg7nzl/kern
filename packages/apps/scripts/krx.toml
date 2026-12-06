@@ -1,0 +1,55 @@
+name = "Scripts"
+output = "scripts.krx"
+author = "KERN-SYS"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
+icon = "APPS"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "AUDIO_OUTPUT",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+]
+root = "main.rs"
+blocks = [
+    "page_scan.rs",
+    "page_compile.rs",
+    "page_vm.rs",
+    "page_ui.rs",
+    "page_edit.rs",
+]
+
+icon_8 = """
+.######.
+#......#
+#.#....#
+#..#...#
+#.#.##.#
+#......#
+.######.
+........
+"""
+
+icon_16 = """
+................
+.##############.
+##............##
+#..............#
+#..#...........#
+#...#..........#
+#....#.........#
+#.....#........#
+#....#.........#
+#...#..........#
+#..#...######..#
+#..............#
+#..............#
+##............##
+.##############.
+................
+"""

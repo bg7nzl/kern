@@ -1,0 +1,283 @@
+//! `usb_msc.mod` — Installable Full-Speed USB Mass Storage Drive (`0 B` Resident Flash).
+#![no_std]
+#![no_main]
+
+mod shared;
+
+use kern_sdk::types::KrxUsbExt;
+use kern_sdk::{
+    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KRX_EV_KEY,
+    KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent,
+    key, krx_entry, prop,
+};
+use shared::*;
+
+/// Standard USB 2.0 Mass Storage Bulk-Only Configuration Descriptor (32 B: EP1 IN 0x81, EP2 OUT 0x02).
+const MSC_CFG_DESC: [u8; 32] = [
+    0x09, 0x02, 32, 0x00, 0x01, 0x01, 0x00, 0x80, 0x32,
+    0x09, 0x04, 0x00, 0x00, 0x02, 0x08, 0x06, 0x50, 0x00,
+    0x07, 0x05, 0x81, 0x02, 64, 0x00, 0x00, // EP1 IN Bulk 64 B
+    0x07, 0x05, 0x02, 0x02, 64, 0x00, 0x00, // EP2 OUT Bulk 64 B
+];
+
+const INQUIRY_RESP: [u8; 36] = [
+    0x00, 0x80, 0x02, 0x02, 31, 0, 0, 0,
+    b'K', b'E', b'R', b'N', b' ', b' ', b' ', b' ',
+    b'U', b'S', b'B', b' ', b'F', b'l', b'a', b's', b'h', b' ', b'D', b'r', b'i', b'v', b'e', b' ',
+    b'1', b'.', b'0', b' ',
+];
+
+static mut STATE: core::mem::MaybeUninit<MscState> = core::mem::MaybeUninit::uninit();
+
+#[inline(always)]
+fn be32(b: &[u8], o: usize) -> u32 {
+    ((byte_at(b, o) as u32) << 24)
+        | ((byte_at(b, o + 1) as u32) << 16)
+        | ((byte_at(b, o + 2) as u32) << 8)
+        | (byte_at(b, o + 3) as u32)
+}
+
+#[inline(never)]
+fn handle_cbw(api: &KrxApiTable, st: &mut MscState, cbw: &[u8; 64]) {
+    if byte_at(cbw, 0) != 0x55
+        || byte_at(cbw, 1) != 0x53
+        || byte_at(cbw, 2) != 0x42
+        || byte_at(cbw, 3) != 0x43
+    {
+        return;
+    }
+    st.cbw_tag = (byte_at(cbw, 4) as u32)
+        | ((byte_at(cbw, 5) as u32) << 8)
+        | ((byte_at(cbw, 6) as u32) << 16)
+        | ((byte_at(cbw, 7) as u32) << 24);
+    let data_len = (byte_at(cbw, 8) as u32)
+        | ((byte_at(cbw, 9) as u32) << 8)
+        | ((byte_at(cbw, 10) as u32) << 16)
+        | ((byte_at(cbw, 11) as u32) << 24);
+    let op = byte_at(cbw, 15);
+    st.csw_status = 0;
+    st.rem_blocks = 0;
+    st.sec_off = 0;
+    st.tx_len = 0;
+
+    match op {
+        0x00 | 0x1E => st.bot_state = MSC_SEND_CSW, // TEST_UNIT_READY / PREVENT_ALLOW
+        0x12 => {
+            // INQUIRY
+            let n = (data_len as usize).min(36);
+            let _ = copy_bytes(&mut st.sec_buf, 0, subslice(&INQUIRY_RESP, 0, n));
+            st.tx_len = n as u16;
+            st.bot_state = MSC_DATA_IN;
+        }
+        0x25 => {
+            // READ_CAPACITY_10 (last_lba BE32, block_size=512 BE32)
+            let last = TOTAL_SECTORS - 1;
+            let resp = [
+                (last >> 24) as u8, (last >> 16) as u8, (last >> 8) as u8, last as u8,
+                0, 0, 0x02, 0x00,
+            ];
+            let _ = copy_bytes(&mut st.sec_buf, 0, &resp);
+            st.tx_len = 8;
+            st.bot_state = MSC_DATA_IN;
+        }
+        0x1A => {
+            // MODE_SENSE_6 (read-only virtual FAT16 disk: WP bit 0x80)
+            let resp = [0x03, 0x00, 0x80, 0x00];
+            let _ = copy_bytes(&mut st.sec_buf, 0, &resp);
+            st.tx_len = 4;
+            st.bot_state = MSC_DATA_IN;
+        }
+        0x03 => {
+            // REQUEST_SENSE
+            fill_bytes(subslice_mut(&mut st.sec_buf, 0, 18), 0);
+            set_byte(&mut st.sec_buf, 0, 0x70);
+            set_byte(&mut st.sec_buf, 7, 10);
+            st.tx_len = 18;
+            st.bot_state = MSC_DATA_IN;
+        }
+        0x28 => {
+            // READ_10
+            st.cur_lba = be32(cbw, 17);
+            st.rem_blocks = ((byte_at(cbw, 22) as u16) << 8) | (byte_at(cbw, 23) as u16);
+            if st.rem_blocks > 0 {
+                let _ = call_paged(api, 0, st, 1);
+                st.tx_len = 512;
+                st.bot_state = MSC_DATA_IN;
+            } else {
+                st.bot_state = MSC_SEND_CSW;
+            }
+        }
+        0x2A => {
+            // WRITE_10: drain OUT data cleanly, report write-protected status
+            st.rx_rem = data_len;
+            st.csw_status = 1;
+            st.bot_state = if data_len > 0 { MSC_DATA_OUT } else { MSC_SEND_CSW };
+        }
+        _ => {
+            st.csw_status = 1;
+            st.bot_state = MSC_SEND_CSW;
+        }
+    }
+}
+
+#[inline(never)]
+fn pump_msc(api: &KrxApiTable, st: &mut MscState) -> bool {
+    let mut moved = false;
+    // 1. Answer EP0 MSC class requests (GET_MAX_LUN 0xFE, BOT_RESET 0xFF)
+    let mut setup = [0u8; 8];
+    while api.usb_poll_setup(&mut setup) {
+        let req = byte_at(&setup, 1);
+        if req == 0xFE {
+            let lun = [0u8];
+            api.usb_ep0_reply(lun.as_ptr(), 1);
+        } else if req == 0xFF {
+            st.bot_state = MSC_IDLE;
+            api.usb_ep0_reply(core::ptr::null(), 0);
+        } else {
+            api.usb_ep0_reply(1 as *const u8, 0);
+        }
+    }
+    // 2. Burst-pump up to 16 hardware 64 B packets per tick (full 12 Mbps hardware FIFO speed!)
+    let mut burst = 16u8;
+    while burst > 0 {
+        burst -= 1;
+        match st.bot_state {
+            MSC_IDLE => {
+                let mut cbw = [0u8; 64];
+                let n = api.usb_ep_io(2, false, cbw.as_mut_ptr(), 64);
+                if n >= 31 {
+                    handle_cbw(api, st, &cbw);
+                    moved = true;
+                } else {
+                    break;
+                }
+            }
+            MSC_DATA_IN => {
+                let off = st.sec_off as usize;
+                let rem = (st.tx_len as usize).saturating_sub(off);
+                if rem == 0 {
+                    if st.rem_blocks > 1 {
+                        st.rem_blocks -= 1;
+                        st.cur_lba += 1;
+                        st.sec_off = 0;
+                        st.kb_read = st.kb_read.wrapping_add(1);
+                        let _ = call_paged(api, 0, st, 1);
+                        moved = true;
+                    } else {
+                        st.bot_state = MSC_SEND_CSW;
+                    }
+                    continue;
+                }
+                let chunk = rem.min(64);
+                let sent = api.usb_ep_io(1, true, unsafe { st.sec_buf.as_mut_ptr().add(off) }, chunk);
+                if sent == 0 {
+                    break;
+                }
+                st.sec_off += sent as u16;
+                moved = true;
+            }
+            MSC_DATA_OUT => {
+                let mut sink = [0u8; 64];
+                let n = api.usb_ep_io(2, false, sink.as_mut_ptr(), 64);
+                if n == 0 {
+                    break;
+                }
+                st.rx_rem = st.rx_rem.saturating_sub(n as u32);
+                if st.rx_rem == 0 {
+                    st.bot_state = MSC_SEND_CSW;
+                }
+                moved = true;
+            }
+            MSC_SEND_CSW => {
+                let tag = st.cbw_tag;
+                let mut csw = [0u8; 13];
+                let _ = copy_bytes(&mut csw, 0, b"USBS");
+                set_byte(&mut csw, 4, (tag & 0xFF) as u8);
+                set_byte(&mut csw, 5, ((tag >> 8) & 0xFF) as u8);
+                set_byte(&mut csw, 6, ((tag >> 16) & 0xFF) as u8);
+                set_byte(&mut csw, 7, ((tag >> 24) & 0xFF) as u8);
+                set_byte(&mut csw, 12, st.csw_status);
+                if api.usb_ep_io(1, true, csw.as_mut_ptr(), 13) == 13 {
+                    st.bot_state = MSC_IDLE;
+                    moved = true;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    moved
+}
+
+fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
+    let st = unsafe { (*core::ptr::addr_of_mut!(STATE)).assume_init_mut() };
+    match op {
+        KRX_OP_START => {
+            let raw = unsafe {
+                core::slice::from_raw_parts_mut(
+                    st as *mut MscState as *mut u8,
+                    core::mem::size_of::<MscState>(),
+                )
+            };
+            fill_bytes(raw, 0);
+            let _ = copy_bytes(&mut st.cfg, 0, &MSC_CFG_DESC);
+            st.ext = KrxUsbExt {
+                cfg_ptr: st.cfg.as_ptr(),
+                rep_ptr: core::ptr::null(),
+                cfg_len: 32,
+                rep_len: 0,
+                in_ep_mask: 1 << 1,
+                out_ep_mask: 1 << 2,
+                _pad: [0; 2],
+            };
+            let _ = call_paged(api, 0, st, 0);
+            let _ = api.usb_attach(&st.ext);
+            set_status_title(api, b"USB Drive");
+            1
+        }
+        KRX_OP_EVENT => {
+            if param.is_null() {
+                return 0;
+            }
+            let ev = unsafe { &*(param as *const KrxEvent) };
+            if ev.kind == KRX_EV_TICK {
+                return u32::from(pump_msc(api, st));
+            }
+            if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_RELEASED && ev.key == key::EXIT {
+                api.usb_detach();
+                return 0;
+            }
+            0
+        }
+        KRX_OP_RENDER => {
+            api.clear();
+            let conn = api.prop_get(prop::USB_CONNECTED) != 0;
+            api.draw_text(
+                64,
+                19,
+                if conn { b"KERN RADIO (FAT16)" } else { b"Connect USB-C..." },
+                FONT_MUMATRIX,
+                COLOR_FILL,
+                ALIGN_CENTER,
+            );
+            let p = copy_bytes(&mut st.fmt, 0, b"Files: ");
+            let p = push_u16_dec(&mut st.fmt, p, st.file_count as u16, 1);
+            let p = copy_bytes(&mut st.fmt, p, b"  Rd: ");
+            let p = push_u16_dec(&mut st.fmt, p, st.kb_read >> 1, 1);
+            let p = copy_bytes(&mut st.fmt, p, b" KB");
+            api.draw_text(64, 34, subslice(&st.fmt, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+            api.fill_rect(0, 53, 128, 11, COLOR_CLEAR);
+            api.draw_text(3, 61, b"Read-Only Drive", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            draw_key_badge_right(api, 125, 55, b"E", b"Eject");
+            1
+        }
+        KRX_OP_EXIT => {
+            api.usb_detach();
+            1
+        }
+        _ => 0,
+    }
+}
+
+krx_entry!(app_entry);

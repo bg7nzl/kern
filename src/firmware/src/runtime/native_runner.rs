@@ -1060,6 +1060,10 @@ pub unsafe fn native_on_render(_canvas: &mut Canvas, status_bar: &mut StatusBarC
 pub(crate) fn teardown_slot_and_hw(pid: kernel::proc::Pid, persist_tray: bool) {
     let slot = slot_mut();
     crate::audio_capture_mut().stop_capture();
+    #[cfg(feature = "usb")]
+    if let Some(usb) = crate::hardware::active_usb_driver_mut() {
+        usb.ext_ctl(::abi::sub::io_serial::USB_ATTACH as usize, 0, 0);
+    }
     let cfg = crate::master_config();
     cfg.release_controls();
     if pid.0 != 0 {

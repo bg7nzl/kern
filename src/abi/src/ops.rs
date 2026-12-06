@@ -473,6 +473,10 @@ abi_sub! {
         WRITE      = 0,
         READ       = 1,
         FLUSH      = 2,
+        USB_ATTACH = 3,
+        USB_SETUP  = 4,
+        USB_EP0_TX = 5,
+        USB_EP_IO  = 6,
     }
     io_bus {
         I2C        = 0,
