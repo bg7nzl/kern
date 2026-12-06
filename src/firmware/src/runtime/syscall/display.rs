@@ -86,15 +86,10 @@ pub unsafe fn op_gfx_draw(a0: usize, a1: usize, a2: usize) -> usize {
         gfx_draw::ICON => draw_icon(x, y, a2 as u8, col_u8),
         gfx_draw::SCROLL => {
             let dx = a1 as i8;
-            let dy = (a1 >> 8) as i8;
-            if dy != 0 {
-                canvas.scroll_vertical(dy, col_u8);
-            }
             if dx != 0 {
                 canvas.scroll_horizontal(dx, col_u8);
             }
         }
-        gfx_draw::DOTTED_H => gfx::draw::draw_dotted_line_h(canvas, x, y, w, extra, col),
         gfx_draw::CLEAR => canvas.clear(),
         gfx_draw::FB => {
             canvas.mark_all_dirty();

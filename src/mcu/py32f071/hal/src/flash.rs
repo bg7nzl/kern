@@ -19,6 +19,11 @@ pub const FIRMWARE_MIN_ADDR: u32 = if cfg!(feature = "target_k10pro") {
     0x0800_2800
 };
 pub const FLASH_END_ADDR: u32 = 0x0802_0000;
+/// Top 512 B (2 x 256 B pages) reserved exclusively for the on-die A/B Monotonic Security Vault
+/// (`SecVault`), outside the firmware linker region (`LENGTH = 120,320 B`) and immune to external
+/// SPI Flash wipes or swaps.
+pub const SECVAULT_PAGE_A: u32 = 0x0801_FE00;
+pub const SECVAULT_PAGE_B: u32 = 0x0801_FF00;
 const FLASH_WAIT_TIMEOUT: u32 = 250_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

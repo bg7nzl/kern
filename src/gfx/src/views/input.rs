@@ -1,9 +1,9 @@
 //! Multi-Tap & Localized T9 Text Input Prompt View (`TextPromptView`, `TextPromptState`).
 
 use super::View;
-use crate::elements::{
-    draw_key_badge, draw_key_badge_right, draw_negated_header, draw_rounded_box,
-};
+use crate::elements::{draw_key_badge, draw_key_badge_right, draw_negated_header};
+#[cfg(feature = "passcode")]
+use crate::elements::draw_rounded_box;
 use crate::fonts::mumatrix_regular::FONT as MUMATRIX;
 use crate::fonts::tomthumb::FONT as TOMTHUMB;
 use crate::text::{self, Align};

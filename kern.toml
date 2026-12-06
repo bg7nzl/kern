@@ -11,7 +11,7 @@ version = "0.1.0"
 authors = ["kern-team"]
 edition_string = "Kern OS"
 chip = "PY32F071xB"
-flash_budget = 120832   # 118 KB (safe margin below 128KB)
+flash_budget = 120320   # 117.5 KB (top 512 B reserved for on-die MCU Monotonic Security Vault)
 flash_ceiling = 113864  # Ratchet: release flash may only go down; lower after each saving
 ram_budget = 16384      # 16 KB SRAM
 

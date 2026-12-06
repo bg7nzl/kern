@@ -9,6 +9,7 @@ pub mod keychain;
 #[cfg(feature = "passcode")]
 pub mod passcode;
 pub mod port_lock;
+pub mod vault;
 
 pub use attributes::FileSecurityLevel;
 pub use kdf::ProgressHook;
@@ -29,6 +30,35 @@ pub enum StorageSecurityStatus {
     UnlockedByPasscode,
     LockedByPasscode { encrypted_files: usize },
     EncryptedWithoutEngine { encrypted_files: usize },
+}
+
+/// Derive a 128-bit domain-separated per-device key rooted in hardware TRNG `/sys/device.key`
+/// (when present on KernFS) mixed with the 96-bit `MCU_UID` via `Ascon-128-MAC`.
+/// Never falls back to any hardcoded shared secret.
+#[inline(never)]
+pub fn derive_device_domain_key(
+    filesystem: Option<
+        &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+    >,
+    domain: &[u8; 16],
+) -> [u8; 16] {
+    let uid = bsp::uid::read_mcu_uid();
+    let mut key = [0u8; 16];
+    key[..12].copy_from_slice(&uid);
+    let mut salt = [0u8; 36];
+    let salt_len = if let Some(fs) = filesystem {
+        fs.read_file("/sys/device.key", &mut salt).unwrap_or(0)
+    } else {
+        0
+    };
+    if salt_len >= 36 {
+        let mut i = 0;
+        while i < 16 {
+            key[i] ^= salt[4 + i] ^ salt[20 + i];
+            i += 1;
+        }
+    }
+    crypto::ascon::Ascon128::new(key).compute_mac(domain, &uid, &salt[..salt_len])
 }
 
 /// Counts files marked `ATTR_ENCRYPTED` across mounted storage metadata in a single pass.
@@ -129,40 +159,28 @@ pub fn format_storage_alert_message(
     out: &mut utils::format::InlineStr<88>,
 ) -> Option<&'static str> {
     out.clear();
-    let mut num_buf = [0u8; 12];
-    let (title, count, mid, tail) = match status {
+    let (title, count, tail) = match status {
         StorageSecurityStatus::LockedByPasscode { encrypted_files: 0 } => (
             "Storage Protected",
             0,
-            "",
-            "Passcode set; Flash a Passcode build to unlock.",
+            "Passcode set; flash Passcode build to unlock.",
         ),
         StorageSecurityStatus::LockedByPasscode { encrypted_files } => (
             "Storage Protected",
             encrypted_files,
-            if encrypted_files == 1 {
-                " encrypted file"
-            } else {
-                " encrypted files"
-            },
-            ", passcode unlock disabled.",
+            " encrypted; passcode unlock disabled.",
         ),
         StorageSecurityStatus::EncryptedWithoutEngine { encrypted_files } => (
             "Encrypted Storage",
             encrypted_files,
-            if encrypted_files == 1 {
-                " file is"
-            } else {
-                " files are"
-            },
             " encrypted; Secure Storage disabled.",
         ),
         _ => return None,
     };
     if count > 0 {
+        let mut num_buf = [0u8; 12];
         let _ = out.push_str(gfx::text::format_u32(count as u32, &mut num_buf));
     }
-    let _ = out.push_str(mid);
     let _ = out.push_str(tail);
     Some(title)
 }
@@ -249,21 +267,21 @@ mod tests {
             &mut msg,
         );
         assert_eq!(title, Some("Storage Protected"));
-        assert!(msg.as_str().contains("Flash a Passcode build"));
+        assert!(msg.as_str().contains("flash Passcode build"));
 
         let title = format_storage_alert_message(
             StorageSecurityStatus::LockedByPasscode { encrypted_files: 1 },
             &mut msg,
         );
         assert_eq!(title, Some("Storage Protected"));
-        assert!(msg.as_str().contains("1 encrypted file,"));
+        assert!(msg.as_str().contains("1 encrypted;"));
 
         let title = format_storage_alert_message(
             StorageSecurityStatus::EncryptedWithoutEngine { encrypted_files: 2 },
             &mut msg,
         );
         assert_eq!(title, Some("Encrypted Storage"));
-        assert!(msg.as_str().contains("2 files are encrypted"));
+        assert!(msg.as_str().contains("2 encrypted;"));
     }
 
     #[cfg(feature = "secure_fs")]
