@@ -32,7 +32,8 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(arg as *mut StorageState) };
     if st.ok == 0 {
-        api.draw_text(64, 34, b"Storage unavailable", FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+        let msg: &[u8] = if st.scanned == 0 { b"Scanning..." } else { b"Storage unavailable" };
+        api.draw_text(64, 34, msg, FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
         return 0;
     }
 

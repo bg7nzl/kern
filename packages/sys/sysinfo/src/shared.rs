@@ -1,29 +1,27 @@
-//! Shared State & Helpers for `sysinfo.krx` (Continuous Settings-Style System Info).
+//! Shared State & Helpers for `sysinfo.krx` (Pure Read-Only Continuous Radio & Regulatory Info).
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{
-    byte_at, call_paged, copy_bytes, draw_key_badge, draw_key_badge_right, fill_bytes,
-    push_u16_dec, set_byte, set_status_title as set_title, subslice, udiv32,
+    byte_at, call_paged, copy_bytes, draw_key_badge, fill_bytes, push_u16_dec, set_byte,
+    set_status_title as set_title, subslice, udiv32,
 };
-use kern_sdk::{KrxApiTable, KrxSysInfo, Op};
+use kern_sdk::{ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, KrxSysInfo, Op};
+
+pub const PAGE_TOP: u8 = 0;
+pub const PAGE_HW: u8 = 1;
+pub const PAGE_ID: u8 = 2;
+pub const PAGE_REG: u8 = 3;
+
+/// Total continuous scroll height (`y = 9..62` = `53 px` viewport).
+pub const CONTENT_H: i16 = 344;
+pub const VIEW_H: i16 = 53;
+pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
 
 pub fn udivmod32(api: &KrxApiTable, n: u32, d: u32) -> (u32, u32) {
     let mut rem = 0u32;
     let q = api.call_op(Op::SysDiv, n as usize, d as usize, &raw mut rem as usize) as u32;
     (q, rem)
 }
-
-pub const PAGE_TOP: u8 = 0;
-pub const PAGE_BOTTOM: u8 = 1;
-
-pub const MODAL_ACTIONS: u8 = 60;
-pub const MODAL_REBOOT: u8 = 61;
-pub const MODAL_REG: u8 = 62;
-
-/// Total scrollable content height (pixels) and viewport height (`y = 9..54` = 45 px).
-pub const CONTENT_H: i16 = 170;
-pub const VIEW_H: i16 = 45;
-pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
 
 pub fn cstr(b: &[u8]) -> &[u8] {
     let mut n = 0usize;
@@ -42,27 +40,68 @@ pub fn push_hex2(dst: &mut [u8], off: usize, v: u8) -> usize {
     off + 2
 }
 
+pub fn push_hex_u32(dst: &mut [u8], mut off: usize, v: u32, nibbles: u8) -> usize {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut i = nibbles as i32;
+    while i > 0 && off < dst.len() {
+        i -= 1;
+        set_byte(dst, off, byte_at(HEX, ((v >> (i * 4)) & 0xF) as usize));
+        off += 1;
+    }
+    off
+}
+
+#[inline(never)]
+pub fn kv_row(api: &KrxApiTable, y: i16, k: &[u8], v: &[u8]) {
+    if y >= 8 && y <= 63 {
+        api.draw_text(4, y, k, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(121, y, v, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+    }
+}
+
 #[repr(C, align(4))]
 pub struct SysInfoState {
     pub info: KrxSysInfo,
+    pub jedec_id: u32,
+    pub rf_chip_id: u32,
+    pub radio_id: u32,
+    pub owner: [u8; 12],
+    pub tag: [u8; 8],
+    pub model_idx: u8,
+    pub has_calib: u8,
+    pub xtal_trim: i16,
     pub cur_y: i16,
     pub target_y: i16,
     pub tick_ctr: u16,
+    pub repeat_ms: u16,
+    pub held_key: u8,
+    pub repeat_steps: u8,
     pub ok: u8,
-    pub _pad: u8,
-    pub fmt_buf: [u8; 40],
+    pub probed: u8,
+    pub fmt_buf: [u8; 44],
 }
 
 impl SysInfoState {
     pub const fn new() -> Self {
         Self {
             info: unsafe { core::mem::zeroed() },
+            jedec_id: 0,
+            rf_chip_id: 0,
+            radio_id: 0,
+            owner: [0; 12],
+            tag: [0; 8],
+            model_idx: 0,
+            has_calib: 0,
+            xtal_trim: 0,
             cur_y: 0,
             target_y: 0,
             tick_ctr: 0,
+            repeat_ms: 0,
+            held_key: 0,
+            repeat_steps: 0,
             ok: 0,
-            _pad: 0,
-            fmt_buf: [0; 40],
+            probed: 0,
+            fmt_buf: [0; 44],
         }
     }
 }

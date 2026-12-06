@@ -67,17 +67,15 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::action("Tag", ACT_DEV_TAG),
     ItemSpec::action("Radio ID", ACT_DEV_RADIO_ID),
     ItemSpec::action("Bandplans", ACT_BANDPLANS),
-    // Apps (26..31) — dynamically extended by `hook = "settings.apps"` (e.g. Packages)
-    ItemSpec::choice("Launcher Style", prop::LAUNCHER_STYLE, CH_LAUNCHER),
-    ItemSpec::toggle("Key Badges", prop::SHOW_NUMBERS),
-    ItemSpec::toggle("App Titles", prop::SHOW_LABELS),
+    // Apps (26..29) — streamlined so "Packages" fits on screen 1 + dynamically extended by "settings.apps"
+    ItemSpec::choice("Home Style", prop::LAUNCHER_STYLE, CH_LAUNCHER),
     ItemSpec::choice("Startup App", prop::STARTUP_APP, CH_STARTUP),
     ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
-    // System (31..34) — dynamically extended by `hook = "settings.system"` (Info/Storage/Calib/DFU)
+    // System (29..32) — dynamically extended by `hook = "settings.system"` (Info/Calib/DFU)
     ItemSpec::action("Tweaks", ACT_SUB_SYS_TWEAKS),
     ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
     ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
-    // Security (34..39)
+    // Security (32..37)
     ItemSpec::action("Passcode", ACT_SEC_PASSCODE),
     ItemSpec::action("Show Length", ACT_SEC_EXPOSE),
     ItemSpec::action("Only Digits", ACT_SEC_DIGITS),

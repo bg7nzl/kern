@@ -291,6 +291,7 @@ impl Orchestrator {
         Self::quench_app_radio(closing_app);
         self.lock_mgr.reset_input_tracking();
         self.nav_stack.clear();
+        clear_krx_return_stack();
         self.switch_app_internal(APP_ID_LAUNCHER, false);
         if closing_app >= crate::AppRegistry::count() {
             Self::reap_dynamic_app(closing_app);

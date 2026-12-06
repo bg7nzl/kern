@@ -16,6 +16,11 @@ blocks = [
     "page_actions.rs",
 ]
 
+[[action]]
+scope = ["SYSTEM_PAGE"]
+hook = "settings.storage"
+label = "Storage"
+
 icon_8 = """
 .######.
 #......#

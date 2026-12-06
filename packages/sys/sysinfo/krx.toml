@@ -7,11 +7,13 @@ page_size = 2048
 cache_blocks = 0
 root_max = 3072
 icon = "APP_ABOUT"
-caps = ["DISPLAY_DIRECT", "KEYPAD", "POWER_MANAGE", "TASK_CONTROL"]
+caps = ["DISPLAY_DIRECT", "KEYPAD", "STORAGE_READ", "RADIO_RX"]
 root = "main.rs"
 blocks = [
     "page_top.rs",
-    "page_bottom.rs",
+    "page_hw.rs",
+    "page_id.rs",
+    "page_reg.rs",
 ]
 
 # Placement in Settings -> System.

@@ -448,6 +448,7 @@
 #define KRX_PROP_TRAY_ICON         217u
 #define KRX_PROP_SELF_PID          218u
 #define KRX_PROP_PROC_COUNT        219u
+#define KRX_PROP_FLASH_JEDEC       220u
 #define KRX_PROP_RF_FREQ           224u
 #define KRX_PROP_RF_RSSI           225u
 #define KRX_PROP_RF_CARRIER        226u
@@ -473,6 +474,7 @@
 #define KRX_PROP_FM_RSSI           246u
 #define KRX_PROP_FM_VOLUME         247u
 #define KRX_PROP_FM_MUTE           248u
+#define KRX_PROP_RF_CHIP_ID        249u
 
 /* Declared-action scopes (abi::scope) */
 #define KRX_SCOPE_SHORTCUT         1u

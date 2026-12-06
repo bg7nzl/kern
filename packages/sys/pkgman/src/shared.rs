@@ -1,14 +1,32 @@
-//! Shared state and zero-reloc helpers for `pkgman.mod` (P1 paged).
+//! Shared state and zero-reloc helpers for `pkgman.mod` (P1 paged, 0-lag SRAM cache).
+#![allow(dead_code)]
 
 use kern_sdk::{KrxApiTable, div_rem_10_u16};
 
+pub const CACHE_CAP: usize = 24;
 pub const WINDOW_ROWS: usize = 4;
+pub const ROW_STEP_Y: i16 = 13;
 pub const DETAIL_PAGES: u8 = 3;
 pub const MODAL_CONFIRM_DEL: u8 = 1;
 
+pub const CMD_SCAN_STEP: u32 = 0;
+pub const CMD_SCAN_DETAIL: u32 = 1;
+
+/// Compact cached row metadata (`24 B` × `28` = `672 B`): zero flash reads on scroll!
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct PkgItem {
+pub struct PkgSummary {
+    pub name: [u8; 16], // 16 B: NUL-terminated display title
+    pub size: u32,      // 4 B:  File size in bytes
+    pub dir_off: u16,   // 2 B:  `/apps` directory index for on-demand detail read
+    pub exec_type: u8,  // 1 B:  1=App, 2=Service, 3=Daemon, 4=Driver, 5=Module
+    pub icon_id: u8,    // 1 B:  8x8 SYSTEM_ICONS_8 glyph ID
+}
+
+/// Full metadata loaded ONCE when opening `Detail` for a single package.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PkgDetail {
     pub name: [u8; 16],
     pub file: [u8; 20],
     pub author: [u8; 16],
@@ -21,25 +39,30 @@ pub struct PkgItem {
     pub icon_id: u8,
     pub abi: u8,
     pub signed: u8,
-    pub icon16_off: u16,
-    pub _pad: u16,
+    pub icon16: [u8; 32],
+    pub has_icon16: u8,
+    pub _pad: [u8; 3],
 }
 
 #[repr(C, align(4))]
 pub struct State {
-    pub rows: [PkgItem; WINDOW_ROWS],
-    pub detail_icon16: [u8; 32],
-    pub has_icon16: u8,
-    pub _pad0: u8,
-    pub total: u16,
-    pub sel: u16,
+    pub items: [PkgSummary; CACHE_CAP],
+    pub detail: PkgDetail,
+    pub dir_total: u16,    // Total scanned files cached in `items[0..dir_total.min(CACHE_CAP)]`
+    pub scan_off: u16,     // Next `/apps` directory offset for progressive background scan
+    pub sel: u16,          // Selected index within active filter view
     pub top: u16,
-    pub win_len: u8,
+    pub cur_y: i16,
+    pub target_y: i16,
+    pub repeat_ms: u16,
+    pub scan_done: u8,
     pub filter: u8,        // 0=All, 1=Apps, 2=Modules
     pub view: u8,          // 0=List, 1=Detail
     pub detail_scroll: u8, // 0=Hero+Actions, 1=Permissions, 2=Binary Details
     pub btn: u8,           // 0=Launch, 1=Remove
     pub direct_detail: u8, // 1 if launched directly into detail from Home Hold
+    pub held_key: u8,
+    pub repeat_steps: u8,
 }
 
 #[inline(always)]
@@ -62,6 +85,14 @@ pub fn subslice(b: &[u8], start: usize, end: usize) -> &[u8] {
 #[inline(always)]
 pub fn subslice_mut(b: &mut [u8], start: usize, end: usize) -> &mut [u8] {
     unsafe { core::slice::from_raw_parts_mut(b.as_mut_ptr().add(start), end.saturating_sub(start)) }
+}
+
+pub fn fill_bytes(dst: &mut [u8], v: u8) {
+    let mut i = 0;
+    while i < dst.len() {
+        set_byte(dst, i, v);
+        i += 1;
+    }
 }
 
 pub fn cstr(b: &[u8]) -> &[u8] {
@@ -165,7 +196,29 @@ pub fn push_u32(api: &KrxApiTable, dst: &mut [u8], off: usize, mut v: u32) -> us
 }
 
 #[inline(always)]
-pub fn selected_item(st: &State) -> &PkgItem {
-    let rel = st.sel.saturating_sub(st.top) as usize;
-    unsafe { st.rows.get_unchecked(rel.min(WINDOW_ROWS - 1)) }
+pub fn matches_filter(exec_type: u8, filter: u8) -> bool {
+    let is_mod = exec_type >= 2;
+    match filter {
+        1 => !is_mod,
+        2 => is_mod,
+        _ => true,
+    }
+}
+
+pub fn filtered_lookup(st: &State, target_pos: u16) -> (u16, Option<&PkgSummary>) {
+    let n = (st.dir_total as usize).min(CACHE_CAP);
+    let mut count = 0u16;
+    let mut hit: Option<&PkgSummary> = None;
+    let mut i = 0usize;
+    while i < n {
+        let it = unsafe { st.items.get_unchecked(i) };
+        if matches_filter(it.exec_type, st.filter) {
+            if count == target_pos {
+                hit = Some(it);
+            }
+            count += 1;
+        }
+        i += 1;
+    }
+    (count, hit)
 }

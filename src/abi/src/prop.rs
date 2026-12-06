@@ -158,7 +158,8 @@ props! {
         TRAY_ICON            = 0xD9,
         SELF_PID             = 0xDA,
         PROC_COUNT           = 0xDB,
-        // Live Radio & Broadcast FM Scalars (0xE0..=0xF8; 0xFF reserved for UI local sentinels)
+        FLASH_JEDEC          = 0xDC,
+        // Live Radio & Broadcast FM Scalars (0xE0..=0xF9; 0xFF reserved for UI local sentinels)
         RF_FREQ              = 0xE0,
         RF_RSSI              = 0xE1,
         RF_CARRIER           = 0xE2,
@@ -184,6 +185,7 @@ props! {
         FM_RSSI              = 0xF6,
         FM_VOLUME            = 0xF7,
         FM_MUTE              = 0xF8,
+        RF_CHIP_ID           = 0xF9,
     }
 }
 

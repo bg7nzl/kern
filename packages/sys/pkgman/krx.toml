@@ -4,6 +4,7 @@ author = "KERN-SYS"
 type = "module"
 profile = "p1"
 page_size = 2048
+root_max = 4096
 icon = "APPS"
 caps = [
     "DISPLAY_DIRECT",

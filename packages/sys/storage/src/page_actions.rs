@@ -56,10 +56,16 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     match op {
         CMD_ACT_OPEN => {
+            let tlen = copy_bytes(&mut st.sheet_buf, 0, b"Storage Actions");
+            let oend = copy_bytes(
+                &mut st.sheet_buf,
+                20,
+                b"Browse Files\0Clean Caches\0Flush Configs\0Rescan Usage\0Format Storage\0",
+            );
             api.show_sheet(
                 MODAL_ACTIONS,
-                b"Storage Actions",
-                b"Browse Files\0Clean Caches\0Flush Configs\0Rescan Usage\0Format Storage\0",
+                subslice(&st.sheet_buf, 0, tlen),
+                subslice(&st.sheet_buf, 20, oend),
                 0,
                 false,
             );
@@ -100,12 +106,20 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 1 // signal rescan
             }
             4 => {
+                let tlen = copy_bytes(&mut st.sheet_buf, 0, b"Format Storage?");
+                let mend = copy_bytes(
+                    &mut st.sheet_buf,
+                    20,
+                    b"Erases apps & user data.\nCalibration is preserved.",
+                );
+                let ok_end = copy_bytes(&mut st.sheet_buf, 80, b"Hold");
+                let c_end = copy_bytes(&mut st.sheet_buf, 92, b"Cancel");
                 api.show_confirm(
                     MODAL_FORMAT,
-                    b"Format Storage?",
-                    b"Erases apps & user data.\nCalibration is preserved.",
-                    b"Hold",
-                    b"Cancel",
+                    subslice(&st.sheet_buf, 0, tlen),
+                    subslice(&st.sheet_buf, 20, mend),
+                    subslice(&st.sheet_buf, 80, ok_end),
+                    subslice(&st.sheet_buf, 92, c_end),
                     1500,
                 );
                 0

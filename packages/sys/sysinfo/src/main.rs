@@ -1,13 +1,12 @@
-//! Kern System Info (`sysinfo.krx`, P1 Paged, Continuous Kinetic Single-Scroll).
+//! Kern System Info (`sysinfo.krx`, P1 Paged, Pure Read-Only Continuous Kinetic Scroll).
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED,
-    MODAL_RESULT_SHEET_SELECTED, Op, key, krx_entry, prop, sub,
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
+    KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
 };
 use shared::*;
 
@@ -18,102 +17,94 @@ fn scroll_by(st: &mut SysInfoState, delta: i16) {
     st.target_y = (st.target_y + delta).clamp(0, MAX_SCROLL);
 }
 
+fn dir_of(k: u8, flip: bool) -> i16 {
+    match k {
+        key::UP => if flip { 18 } else { -18 },
+        key::DOWN => if flip { -18 } else { 18 },
+        key::KEY2 => -18,
+        key::KEY8 => 18,
+        _ => 0,
+    }
+}
+
+#[inline(never)]
+fn probe_once(api: &KrxApiTable, st: &mut SysInfoState) {
+    st.ok = u8::from(api.sys_info(&mut st.info));
+    st.jedec_id = api.prop_get32(prop::FLASH_JEDEC);
+    st.rf_chip_id = api.prop_get32(prop::RF_CHIP_ID);
+    let mut cfg = [0u8; 32];
+    if api.read_file_at(b"/pref/system.cfg", 0, &mut cfg) >= 28 {
+        st.model_idx = byte_at(&cfg, 1);
+        st.radio_id = u32::from_le_bytes([
+            byte_at(&cfg, 4),
+            byte_at(&cfg, 5),
+            byte_at(&cfg, 6),
+            byte_at(&cfg, 7),
+        ]);
+        let _ = copy_bytes(&mut st.owner, 0, cstr(subslice(&cfg, 8, 20)));
+        let _ = copy_bytes(&mut st.tag, 0, cstr(subslice(&cfg, 20, 28)));
+    }
+    let mut cal = [0u8; 2];
+    if api.read_file_at(b"/sys/calib.dat", 0x188, &mut cal) == 2 {
+        st.has_calib = 1;
+        st.xtal_trim = i16::from_le_bytes([byte_at(&cal, 0), byte_at(&cal, 1)]);
+    }
+}
+
 #[inline(never)]
 fn on_event(api: &KrxApiTable, st: &mut SysInfoState, ev: &KrxEvent) -> u32 {
     match ev.kind {
         KRX_EV_TICK => {
             st.tick_ctr = st.tick_ctr.wrapping_add(1);
+            let mut redraw = false;
+            if st.probed == 0 {
+                st.probed = 1;
+                probe_once(api, st);
+                redraw = true;
+            }
             let diff = st.target_y - st.cur_y;
             if diff != 0 {
                 st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
-                return 1;
+                redraw = true;
             }
-            // Refresh live uptime / stack / temp / USB once per second (~30 ticks)
-            u32::from((st.tick_ctr & 31) == 0)
+            if st.held_key != 0 {
+                let dt = (ev.payload as u16).max(16);
+                if st.repeat_ms > dt {
+                    st.repeat_ms -= dt;
+                } else {
+                    let d = dir_of(st.held_key - 1, api.prop_get(prop::NAV_LAYOUT) != 0);
+                    if d != 0 {
+                        scroll_by(st, d);
+                        redraw = true;
+                    }
+                    let ms = 30u16 + (api.prop_get(prop::REPEAT_RATE).min(3) as u16) * 25;
+                    st.repeat_steps = st.repeat_steps.saturating_add(1);
+                    st.repeat_ms = if st.repeat_steps >= 4 { (ms >> 1).max(20) } else { ms };
+                }
+            }
+            u32::from(redraw || (st.tick_ctr & 31) == 0)
         }
         KRX_EV_ENCODER => {
             scroll_by(st, if (ev.payload as i32) < 0 { -16 } else { 16 });
             1
         }
         KRX_EV_KEY => {
+            if ev.payload == key::STATE_RELEASED {
+                st.held_key = 0;
+                return 0;
+            }
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
-            let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
-            match ev.key {
-                key::EXIT => 0,
-                key::UP => {
-                    scroll_by(st, if flip { 18 } else { -18 });
-                    1
-                }
-                key::DOWN => {
-                    scroll_by(st, if flip { -18 } else { 18 });
-                    1
-                }
-                key::KEY2 => {
-                    scroll_by(st, -18);
-                    1
-                }
-                key::KEY8 => {
-                    scroll_by(st, 18);
-                    1
-                }
-                key::STAR => {
-                    st.ok = u8::from(api.sys_info(&mut st.info));
-                    api.show_toast(b"Info Updated", 900);
-                    1
-                }
-                key::MENU | key::KEY5 => {
-                    api.show_sheet(
-                        MODAL_ACTIONS,
-                        b"System Actions",
-                        b"Refresh Info\0Regulatory\0Reboot Radio\0DFU Mode\0",
-                        0,
-                        false,
-                    );
-                    1
-                }
-                _ => 0,
+            if ev.key == key::EXIT {
+                return 0;
             }
-        }
-        KRX_EV_MODAL => {
-            if ev.key == MODAL_ACTIONS && ev.flags == MODAL_RESULT_SHEET_SELECTED {
-                match ev.payload {
-                    0 => {
-                        st.ok = u8::from(api.sys_info(&mut st.info));
-                        api.show_toast(b"Info Updated", 900);
-                    }
-                    1 => {
-                        api.show_confirm(
-                            MODAL_REG,
-                            b"Regulatory",
-                            b"FCC Part 15B / 97\nCE RED 2014/53/EU\nHold TX 25mm from face.",
-                            b"OK",
-                            b"Close",
-                            0,
-                        );
-                    }
-                    2 => {
-                        api.show_confirm(
-                            MODAL_REBOOT,
-                            b"Reboot Radio?",
-                            b"Restart Kern OS now?",
-                            b"Reboot",
-                            b"Cancel",
-                            0,
-                        );
-                    }
-                    3 => {
-                        if !api.launch_pkg(b"/apps/dfu.mod") {
-                            let _ = api.call_op(Op::SysCtl, sub::sys_ctl::REBOOT as usize, 1, 0);
-                        }
-                    }
-                    _ => {}
-                }
-                return 1;
-            }
-            if ev.key == MODAL_REBOOT && ev.flags == MODAL_RESULT_CONFIRMED {
-                let _ = api.call_op(Op::SysCtl, sub::sys_ctl::REBOOT as usize, 0, 0);
+            let d = dir_of(ev.key, api.prop_get(prop::NAV_LAYOUT) != 0);
+            if d != 0 {
+                st.held_key = ev.key.wrapping_add(1);
+                st.repeat_steps = 0;
+                st.repeat_ms = 250 + (api.prop_get(prop::HOLD_DELAY).min(3) as u16) * 125;
+                scroll_by(st, d);
                 return 1;
             }
             0
@@ -134,7 +125,6 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             };
             fill_bytes(raw, 0);
             set_title(api, b"System Info");
-            st.ok = u8::from(api.sys_info(&mut st.info));
             1
         }
         KRX_OP_EVENT => {
@@ -147,7 +137,9 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         KRX_OP_RENDER => {
             api.clear();
             let _ = call_paged(api, PAGE_TOP, st, 0);
-            let _ = call_paged(api, PAGE_BOTTOM, st, 0);
+            let _ = call_paged(api, PAGE_HW, st, 0);
+            let _ = call_paged(api, PAGE_ID, st, 0);
+            let _ = call_paged(api, PAGE_REG, st, 0);
             1
         }
         KRX_OP_EXIT => 1,

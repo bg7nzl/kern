@@ -46,10 +46,10 @@ pub const CAT_SLICES: [(u8, u8); 10] = [
     (17, 4), // Battery  (+ dynamic "settings.battery" hooks, e.g. Power Lab)
     (0, 0),  // Storage  (direct launch of /apps/storage.mod)
     (21, 5), // Device
-    (26, 5), // Apps     (+ dynamic "settings.apps" hooks, e.g. Packages)
+    (26, 3), // Apps     (Home Style, Startup App, Runtime + dynamic "Packages")
     (0, 0),  // Language (direct sheet)
-    (31, 3), // System   (+ dynamic "settings.system" hooks, e.g. System Info/Calib/DFU)
-    (34, 5), // Security
+    (29, 3), // System   (+ dynamic "settings.system" hooks, e.g. System Info/Calib/DFU)
+    (32, 5), // Security
 ];
 pub const SUB_SLICES: [(u8, u8); 7] = [
     (0, 3),  // Boot Splash
@@ -57,8 +57,8 @@ pub const SUB_SLICES: [(u8, u8); 7] = [
     (7, 3),  // Audio Tweaks
     (10, 5), // Button Tweaks
     (15, 5), // Battery Tweaks
-    (20, 6), // Apps Runtime
-    (26, 2), // System Tweaks
+    (20, 8), // Apps Runtime (+ Key Badges, App Titles)
+    (28, 2), // System Tweaks
 ];
 pub const SUB_TITLES: &[u8] =
     b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Battery Tweaks\0Runtime\0System Tweaks\0";

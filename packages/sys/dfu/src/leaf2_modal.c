@@ -37,10 +37,13 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
 
     if (st->op == KRX_OP_EVENT) {
         const KrxEvent* ev = (const KrxEvent*)st->param;
-        if (ev && ev->kind == KRX_EV_MODAL && ev->key == TAG_CONFIRM_DFU
-            && ev->flags == MODAL_RESULT_CONFIRMED) {
-            krx_sys_flush_config(api);
-            krx_sys_reboot(api, 1u);
+        if (ev && ev->kind == KRX_EV_MODAL && ev->key == TAG_CONFIRM_DFU) {
+            if (ev->flags == MODAL_RESULT_CONFIRMED) {
+                krx_sys_flush_config(api);
+                krx_sys_reboot(api, 1u);
+            } else {
+                krx_call(api, OP_PROC_CTL, SUB_PROC_CTL_LAUNCH_PKG, 0u, 0u);
+            }
             return 1u;
         }
     }

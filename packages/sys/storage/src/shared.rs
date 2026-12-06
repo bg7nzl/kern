@@ -71,8 +71,9 @@ pub struct StorageState {
     pub cur_y: i16,
     pub target_y: i16,
     pub ok: u8,
-    pub _pad: u8,
+    pub scanned: u8,
     pub fmt_buf: [u8; 36],
+    pub sheet_buf: [u8; 112],
 }
 
 impl StorageState {
@@ -91,8 +92,9 @@ impl StorageState {
             cur_y: 0,
             target_y: 0,
             ok: 0,
-            _pad: 0,
+            scanned: 0,
             fmt_buf: [0; 36],
+            sheet_buf: [0; 112],
         }
     }
 }

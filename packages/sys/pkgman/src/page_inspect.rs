@@ -21,7 +21,7 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &*(param as *const State) };
-    let it = selected_item(st);
+    let it = &st.detail;
     let mut buf = [0u8; 32];
 
     let title: &[u8] = if st.detail_scroll == 1 {

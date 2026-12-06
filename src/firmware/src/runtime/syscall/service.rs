@@ -292,6 +292,7 @@ pub fn live_prop_get(id: u8) -> usize {
         }
         prop::SELF_PID => active_caller_pid() as usize,
         prop::PROC_COUNT => active_slot_scan(u8::MAX).0 as usize,
+        prop::FLASH_JEDEC => crate::services::storage_mut().dev.read_jedec_id() as usize,
         prop::RF_FREQ..=0xFE => super::radio::radio_prop_get(id),
         _ => 0,
     }

@@ -32,9 +32,6 @@ const CAT_HOOK_IDS: [u16; 10] = [
 fn enter_cat(api: &KrxApiTable, st: &mut SharedState, slide: i8, ret_no_ch: u32) -> u32 {
     scroll_adjust(st, st.sel, st.slice_count + st.hook_count, false);
     enter_view(api, st, VIEW_CATEGORY, nth_packed_slice(CAT_NAMES, st.cat_idx), slide);
-    if st.hooks_scanned == 0 {
-        return chain_page(PAGE_HOOKS, 0, ret_no_ch as u8);
-    }
     if (CAT_HAS_CHOICES & (1u16 << (st.cat_idx & 15))) != 0 {
         chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, ret_no_ch as u8)
     } else {

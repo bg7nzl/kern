@@ -164,7 +164,8 @@ static void enter_dfu_session(const KrxApiTable* api) {
 
 int krx_main(u32 op, const KrxApiTable* api, const void* param) {
     if (!api) return 0;
-    if (op == KRX_OP_START && param != 0) {
+    /* Only early-boot recovery invokes start with sentinel param == 1; GUI / Hook launches pass 0 or hook_id. */
+    if (op == KRX_OP_START && (u32)param == 1u) {
         enter_dfu_session(api);
     }
     if (op <= KRX_OP_RENDER) {

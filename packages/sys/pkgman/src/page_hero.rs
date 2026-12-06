@@ -1,9 +1,4 @@
 //! P1 Block 0 (`page_hero.rs`): Minimalist Kern Hero Card + Actions (Scroll 0).
-//!
-//! Matches Kern's 128×64 visual language cleanly:
-//! - `16×16` package artwork + bold `FONT_MUMATRIX` title + subtle right-aligned type label
-//! - Clean 2-line metadata (`vX.Y.Z · size · Signed`, `/apps/file · P1`)
-//! - Balanced 13px rounded `FONT_MUMATRIX` action pills (`Launch` / `Remove`) matching Settings row height.
 #![no_std]
 #![no_main]
 
@@ -48,13 +43,12 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &*(param as *const State) };
-    let it = selected_item(st);
+    let it = &st.detail;
     let mut buf = [0u8; 40];
 
-    // Top Hero Header (y = 10..26)
     let hy = 10i16;
-    let tx: i16 = if st.has_icon16 != 0 {
-        api.draw_bitmap(4, hy, 16, 16, &st.detail_icon16);
+    let tx: i16 = if it.has_icon16 != 0 {
+        api.draw_bitmap(4, hy, 16, 16, &it.icon16);
         24
     } else {
         let ic = if it.icon_id != 0 {
@@ -68,7 +62,6 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         17
     };
 
-    // Bold title + clean minimalist type label (no clunky box)
     api.draw_text(tx, hy + 7, cstr(&it.name), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
     let tb = nth_packed_slice(
         b"App\0Service\0Daemon\0Driver\0Module\0",
@@ -76,7 +69,6 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     );
     api.draw_text(120, hy + 7, tb, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-    // Subtitle line 1: `vX.Y.Z  size  [Signed]`
     set_byte(&mut buf, 0, b'v');
     let p = push_u16_dec(&mut buf, 1, it.ver[0] as u16, false);
     set_byte(&mut buf, p, b'.');
@@ -92,10 +84,8 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     };
     api.draw_text(tx, hy + 15, subslice(&buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
-    // Subtle hairline divider
     api.fill_rect(4, 30, 116, 1, COLOR_FILL);
 
-    // Metadata line: `/apps/file` (left) | `P1  v5` (right)
     let p = copy_bytes(&mut buf, 0, b"/apps/");
     let p = copy_bytes(&mut buf, p, cstr(&it.file));
     api.draw_text(4, 40, subslice(&buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
@@ -105,7 +95,6 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let p = push_u16_dec(&mut buf, p, it.abi as u16, false);
     api.draw_text(120, 40, subslice(&buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
-    // Two balanced 13px rounded action pills matching Settings row height (y = 48..61)
     draw_pill_btn(api, 4, 48, 56, b"Launch", st.btn == 0);
     draw_pill_btn(api, 64, 48, 56, b"Remove", st.btn == 1);
     0

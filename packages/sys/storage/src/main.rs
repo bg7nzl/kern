@@ -22,6 +22,11 @@ fn scroll_by(st: &mut StorageState, delta: i16) {
 fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
     match ev.kind {
         KRX_EV_TICK => {
+            if st.scanned == 0 {
+                st.scanned = 1;
+                let _ = call_paged(api, PAGE_SCAN, st, 0);
+                return 1;
+            }
             let diff = st.target_y - st.cur_y;
             if diff != 0 {
                 st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
@@ -106,7 +111,6 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             };
             fill_bytes(raw, 0);
             set_title(api, b"Storage");
-            let _ = call_paged(api, PAGE_SCAN, st, 0);
             1
         }
         KRX_OP_EVENT => {

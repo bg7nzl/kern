@@ -66,6 +66,7 @@ pub fn radio_prop_get(id: u8) -> usize {
         prop::RF_BANDWIDTH => r.active().bandwidth().in_hz() as usize,
         prop::RF_MODULATION => r.active().modulation as usize,
         prop::RF_TX => r.is_tx() as usize,
+        prop::RF_CHIP_ID => r.chip_mut().read_reg(drivers::bk4829::registers::REG_CHIP_ID) as usize,
         prop::RF_RSSI => r.chip_mut().get_rssi_dbm() as i32 as u32 as usize,
         prop::RF_CARRIER => usize::from(r.carrier_open || r.chip_mut().is_carrier_open()),
         prop::RF_MONITOR => r.monitor as usize,

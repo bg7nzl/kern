@@ -22,7 +22,7 @@ const fn num(p: u8, u: u8) -> [u8; 2] { [p, (KIND_NUM << 6) | u] }
 const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
 const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
 
-const SUB_ITEMS: [[u8; 2]; 28] = [
+const SUB_ITEMS: [[u8; 2]; 30] = [
     // Submenu 0: Boot Splash (0..3)
     act(ACT_ASSET_SPLASH),
     chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
@@ -48,14 +48,16 @@ const SUB_ITEMS: [[u8; 2]; 28] = [
     num(PROP_BATT_TWEAK, UNIT_SMV),
     num(PROP_BATT_WARN, UNIT_MV),
     num(PROP_BATT_SHUT, UNIT_MV),
-    // Submenu 5: Apps Runtime (20..26)
+    // Submenu 5: Apps Runtime (20..28)
     chc(prop::PAGER_POLICY, CH_PAGER),
     chc(prop::SWAP_POLICY, CH_SWAP),
     num(prop::ZONE_B_CACHE_KB, UNIT_KB),
     num(prop::MAX_STRIKES, UNIT_RAW),
     num(prop::DAEMON_BUDGET_MS, UNIT_MS),
     num(prop::HOOK_BUDGET_MS, UNIT_MS),
-    // Submenu 6: System Tweaks (26..28)
+    tog(prop::SHOW_NUMBERS),
+    tog(prop::SHOW_LABELS),
+    // Submenu 6: System Tweaks (28..30)
     chc(prop::CPU_CLOCK, CH_CPU_CLK),
     chc(prop::UART_BAUD, CH_UART_BAUD),
 ];
@@ -66,7 +68,7 @@ Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
 Mic Gain\0RX Profile\0Voice Prompt\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0F-Key Drawer\0Nav Layout\0\
 Power Profile\0Charge Detect\0Calib Tweak\0Low Warn\0Cutoff Volt\0\
-Pager Policy\0Swap Policy\0Zone B Cache\0Max Strikes\0Daemon Budget\0Hook Budget\0\
+Pager Policy\0Swap Policy\0Zone B Cache\0Max Strikes\0Daemon Budget\0Hook Budget\0Key Badges\0App Titles\0\
 CPU Clock\0UART Baud\0";
 
 const NUM_BOUNDS: [[u8; 4]; 5] = {
