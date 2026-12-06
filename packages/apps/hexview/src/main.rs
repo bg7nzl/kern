@@ -12,9 +12,10 @@
 use kern_sdk::util::{draw_key_badge, draw_key_badge_right};
 use kern_sdk::{
     ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KRX_EV_ENCODER, KRX_EV_KEY,
-    KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KRX_STATUS_CUSTOM_TITLE,
+    KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KRX_STATUS_CUSTOM_TITLE,
     KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxDirEntry,
     KrxEvent, KrxStatusBar, KrxWidget, Op, div_rem_10_u16, icon, key, krx_entry, nth_packed_slice,
+    prop,
 };
 
 const MAX_FILES: usize = 16;
@@ -39,7 +40,13 @@ struct State {
     page_base: u32,
     cursor: u32,
     mark_active: u8,
-    _pad: [u8; 3],
+    held_key: u8,
+    repeat_steps: u8,
+    _pad: u8,
+    cur_y: i16,
+    target_y: i16,
+    repeat_ms: u16,
+    _pad2: u16,
     mark_off: u32,
 }
 
@@ -181,6 +188,8 @@ fn scan_dir(api: &KrxApiTable, st: &mut State) {
     }
     st.sel = 0;
     st.top = 0;
+    st.cur_y = 0;
+    st.target_y = 0;
     set_title(api, st, dir);
 }
 
@@ -235,17 +244,94 @@ fn move_cursor(api: &KrxApiTable, st: &mut State, delta: i32) {
     }
 }
 
-fn clamp_picker(st: &mut State) {
+fn clamp_picker(api: &KrxApiTable, st: &mut State, anim: bool) {
     if st.sel < st.top {
         st.top = st.sel;
     } else if st.sel >= st.top + 3 {
         st.top = st.sel - 2;
+    }
+    st.target_y = (st.top as i16) * 13;
+    if !anim || api.prop_get(prop::UI_ANIMATIONS) == 0 {
+        st.cur_y = st.target_y;
+    }
+}
+
+fn step_key(api: &KrxApiTable, st: &mut State, k: u8) -> bool {
+    let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
+    let d: i32 = if k == key::UP {
+        if flip { 1 } else { -1 }
+    } else if k == key::DOWN {
+        if flip { -1 } else { 1 }
+    } else if k == key::KEY2 {
+        -1
+    } else if k == key::KEY8 {
+        1
+    } else {
+        0
+    };
+    if st.view == 0 {
+        if d != 0 && st.file_count > 0 {
+            st.sel = if d < 0 {
+                if st.sel == 0 { st.file_count - 1 } else { st.sel - 1 }
+            } else if st.sel + 1 >= st.file_count {
+                0
+            } else {
+                st.sel + 1
+            };
+            clamp_picker(api, st, true);
+            return true;
+        }
+        return false;
+    }
+    let stride = if st.mode == 1 { 8 } else if st.mode == 0 { 4 } else { 1 };
+    if d != 0 {
+        move_cursor(api, st, d * stride);
+        true
+    } else if k == key::KEY4 {
+        move_cursor(api, st, -1);
+        true
+    } else if k == key::KEY6 {
+        move_cursor(api, st, 1);
+        true
+    } else if k == key::KEY1 {
+        move_cursor(api, st, -64);
+        true
+    } else if k == key::KEY7 {
+        move_cursor(api, st, 64);
+        true
+    } else {
+        false
     }
 }
 
 #[inline(never)]
 fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
     match ev.kind {
+        KRX_EV_TICK => {
+            let mut redraw = false;
+            let diff = st.target_y - st.cur_y;
+            if diff != 0 {
+                st.cur_y += if diff > 0 { (diff + 1) >> 1 } else { (diff - 1) >> 1 };
+                redraw = true;
+            }
+            if st.held_key != 0 {
+                let dt = (ev.payload as u16).max(16);
+                if st.repeat_ms > dt {
+                    st.repeat_ms -= dt;
+                } else {
+                    if step_key(api, st, st.held_key - 1) {
+                        redraw = true;
+                    }
+                    let mut ms = 30u16 + (api.prop_get(prop::REPEAT_RATE).min(3) as u16) * 25;
+                    if api.prop_get(prop::FAST_SCROLL) != 0 && st.repeat_steps >= 4 {
+                        ms = (ms >> 1).max(20);
+                    }
+                    st.repeat_steps = st.repeat_steps.saturating_add(1);
+                    st.repeat_ms = ms;
+                }
+            }
+            u32::from(redraw)
+        }
         KRX_EV_ENCODER => {
             let d = if (ev.payload as i32) < 0 { -1 } else { 1 };
             if st.view == 0 {
@@ -257,7 +343,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     } else {
                         st.sel + 1
                     };
-                    clamp_picker(st);
+                    clamp_picker(api, st, true);
                 }
             } else {
                 let stride = if st.mode == 1 { 8 } else if st.mode == 0 { 4 } else { 1 };
@@ -266,11 +352,16 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             1
         }
         KRX_EV_KEY => {
+            if ev.payload == key::STATE_RELEASED {
+                st.held_key = 0;
+                return 0;
+            }
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
             let k = ev.key;
             if k == key::EXIT {
+                st.held_key = 0;
                 if st.view == 1 {
                     st.view = 0;
                     set_title(api, st, nth_packed_slice(DIRS, st.dir_idx));
@@ -278,24 +369,16 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 }
                 return 0;
             }
+            if step_key(api, st, k) {
+                st.held_key = k.wrapping_add(1);
+                st.repeat_steps = 0;
+                st.repeat_ms = 250 + (api.prop_get(prop::HOLD_DELAY).min(3) as u16) * 125;
+                return 1;
+            }
             if st.view == 0 {
                 if k == key::STAR {
                     st.dir_idx = if st.dir_idx >= 4 { 0 } else { st.dir_idx + 1 };
                     scan_dir(api, st);
-                    return 1;
-                }
-                if k == key::UP || k == key::KEY2 {
-                    if st.file_count > 0 {
-                        st.sel = if st.sel == 0 { st.file_count - 1 } else { st.sel - 1 };
-                        clamp_picker(st);
-                    }
-                    return 1;
-                }
-                if k == key::DOWN || k == key::KEY8 {
-                    if st.file_count > 0 {
-                        st.sel = if st.sel + 1 >= st.file_count { 0 } else { st.sel + 1 };
-                        clamp_picker(st);
-                    }
                     return 1;
                 }
                 if k == key::MENU || k == key::KEY5 {
@@ -303,31 +386,6 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     return 1;
                 }
             } else {
-                let stride = if st.mode == 1 { 8 } else if st.mode == 0 { 4 } else { 1 };
-                if k == key::UP || k == key::KEY2 {
-                    move_cursor(api, st, -stride);
-                    return 1;
-                }
-                if k == key::DOWN || k == key::KEY8 {
-                    move_cursor(api, st, stride);
-                    return 1;
-                }
-                if k == key::KEY4 {
-                    move_cursor(api, st, -1);
-                    return 1;
-                }
-                if k == key::KEY6 {
-                    move_cursor(api, st, 1);
-                    return 1;
-                }
-                if k == key::KEY1 {
-                    move_cursor(api, st, -64);
-                    return 1;
-                }
-                if k == key::KEY7 {
-                    move_cursor(api, st, 64);
-                    return 1;
-                }
                 if k == key::STAR {
                     st.mode = if st.mode >= 2 { 0 } else { st.mode + 1 };
                     return 1;
@@ -358,45 +416,59 @@ fn render(api: &KrxApiTable, st: &State) {
             draw_key_badge(api, 2, 56, b"*", next_dir);
             return;
         }
-        let mut row = 0u8;
-        while row < 3 && (st.top + row) < st.file_count {
-            let idx = ((st.top + row) as usize).min(MAX_FILES - 1);
-            let lbl = cstr(unsafe { st.files.get_unchecked(idx) });
-            let sz_b = unsafe { *st.sizes.get_unchecked(idx) };
-            let mut sz = [0u8; 8];
-            let p = if sz_b >= 1024 {
-                let p = push_u16(&mut sz, 0, ((sz_b + 511) >> 10) as u16);
-                set_byte(&mut sz, p, b'K');
-                p + 1
-            } else {
-                let p = push_u16(&mut sz, 0, sz_b as u16);
-                set_byte(&mut sz, p, b'B');
-                p + 1
-            };
-            let is_sel = (st.top + row) == st.sel;
-            let w = KrxWidget {
-                p0: lbl.as_ptr(),
-                p1: sz.as_ptr(),
-                x: 2,
-                y: 9 + (row as i16) * 13,
-                len0: lbl.len() as u16,
-                len1: p as u16,
-                extra: 0,
-                w: 120,
-                h: 13,
-                a: if is_sel { 1 | 2 } else { 0 },
-                b: icon::FILE_BIN,
-                _pad: [0; 2],
-            };
-            let _ = api.call_op(
-                Op::UiWidget,
-                KRX_WIDGET_MENU_ITEM as usize,
-                &raw const w as usize,
-                0,
-            );
-            row += 1;
+        let mut i = 0u8;
+        while i < st.file_count {
+            let y = 10 + (i as i16) * 13 - st.cur_y;
+            if y > -13 && y < 53 {
+                let idx = (i as usize).min(MAX_FILES - 1);
+                let lbl = cstr(unsafe { st.files.get_unchecked(idx) });
+                let sz_b = unsafe { *st.sizes.get_unchecked(idx) };
+                let mut sz = [0u8; 8];
+                let p = if sz_b >= 1024 {
+                    let p = push_u16(&mut sz, 0, ((sz_b + 511) >> 10) as u16);
+                    set_byte(&mut sz, p, b'K');
+                    p + 1
+                } else {
+                    let p = push_u16(&mut sz, 0, sz_b as u16);
+                    set_byte(&mut sz, p, b'B');
+                    p + 1
+                };
+                let is_sel = i == st.sel;
+                let w = KrxWidget {
+                    p0: lbl.as_ptr(),
+                    p1: sz.as_ptr(),
+                    x: 2,
+                    y,
+                    len0: lbl.len() as u16,
+                    len1: p as u16,
+                    extra: 0,
+                    w: 120,
+                    h: 13,
+                    a: if is_sel { 1 | 2 } else { 0 },
+                    b: icon::FILE_BIN,
+                    _pad: [0; 2],
+                };
+                let _ = api.call_op(
+                    Op::UiWidget,
+                    KRX_WIDGET_MENU_ITEM as usize,
+                    &raw const w as usize,
+                    0,
+                );
+            }
+            i += 1;
         }
-        api.draw_scrollbar(124, 9, 40, st.top as u16, st.file_count as u16, 3);
+        api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
+        api.fill_rect(0, 52, 128, 12, COLOR_CLEAR);
+        if st.file_count > 3 {
+            api.draw_scrollbar(
+                125,
+                10,
+                40,
+                st.cur_y.max(0) as u16,
+                (st.file_count as u16) * 13,
+                39,
+            );
+        }
         draw_key_badge(api, 2, 56, b"*", next_dir);
         draw_key_badge_right(api, 126, 56, b"M", b"Open");
         return;
