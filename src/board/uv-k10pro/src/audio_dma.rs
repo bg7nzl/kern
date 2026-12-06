@@ -55,6 +55,26 @@ pub fn decimate_2x_u12_to_i16(src: &[u16], dst: &mut [i16]) -> usize {
     pairs
 }
 
+/// 2× linear upsampler (`12 kHz` signed `i16` baseband -> `24 kHz` 12-bit unsigned `DAC1` samples).
+///
+/// Writes `2 * n` samples into `dst` (where `n = min(src.len(), dst.len() / 2)`), updating
+/// `prev_sample` for seamless ping-pong DMA half-buffer continuity.
+pub fn upsample_2x_i16_to_u12(src: &[i16], prev_sample: &mut i16, dst: &mut [u16]) -> usize {
+    let n = src.len().min(dst.len() >> 1);
+    let mut prev = *prev_sample as i32;
+    let mut i = 0usize;
+    while i < n {
+        let cur = src[i] as i32;
+        let mid = (prev + cur) >> 1;
+        dst[i << 1] = ((mid >> 4) + 2048).clamp(0, 4095) as u16;
+        dst[(i << 1) + 1] = ((cur >> 4) + 2048).clamp(0, 4095) as u16;
+        prev = cur;
+        i += 1;
+    }
+    *prev_sample = prev as i16;
+    n << 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +95,18 @@ mod tests {
         assert_eq!(dst[0], 0);
         assert_eq!(dst[1], -32768);
         assert_eq!(dst[2], 32752);
+    }
+
+    #[test]
+    fn upsample_2x_interpolates_midpoints_and_preserves_continuity() {
+        let mut prev = 0i16;
+        let src = [16_384i16, 32_767, -32_768];
+        let mut dst = [0u16; 6];
+        assert_eq!(upsample_2x_i16_to_u12(&src, &mut prev, &mut dst), 6);
+        assert_eq!(dst[0], 2560); // mid(0, 16384) = 8192 -> 2048 + 512
+        assert_eq!(dst[1], 3072); // 16384 -> 2048 + 1024
+        assert_eq!(dst[3], 4095); // +rail
+        assert_eq!(dst[5], 0); // -rail
+        assert_eq!(prev, -32_768);
     }
 }

@@ -77,6 +77,61 @@ impl RgbColor {
         g: 128,
         b: 0,
     };
+    pub const PANIC_CRIMSON: Self = Self {
+        r: 255,
+        g: 16,
+        b: 24,
+    };
+    pub const DFU_CYAN: Self = Self {
+        r: 0,
+        g: 220,
+        b: 255,
+    };
+    /// 630 nm Night-Vision Red preserving dark-adapted vision.
+    pub const NIGHT_RED: Self = Self {
+        r: 180,
+        g: 0,
+        b: 0,
+    };
+
+    /// Perceptual quadratic gamma-scaled RGB duty (`brightness`: `0..=100`%).
+    #[inline]
+    pub const fn scale_gamma(self, brightness: u8) -> Self {
+        let b = if brightness > 100 { 100 } else { brightness } as u32;
+        // Quadratic gamma approximation: g = (b * b * 255) / 10000
+        let g = (b * b * 255) / 10_000;
+        Self {
+            r: ((self.r as u32 * g + 127) / 255) as u8,
+            g: ((self.g as u32 * g + 127) / 255) as u8,
+            b: ((self.b as u32 * g + 127) / 255) as u8,
+        }
+    }
+}
+
+/// Semantic ambient backlight theme mapped to 8-bit gamma-corrected RGB channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AmbientTheme {
+    Standby = 0,
+    RxEmerald = 1,
+    TxAmber = 2,
+    PanicCrimson = 3,
+    DfuCyan = 4,
+    NightVisionRed = 5,
+}
+
+impl AmbientTheme {
+    #[inline(always)]
+    pub const fn color(self) -> RgbColor {
+        match self {
+            Self::Standby => RgbColor::STANDBY,
+            Self::RxEmerald => RgbColor::RX_GREEN,
+            Self::TxAmber => RgbColor::TX_AMBER,
+            Self::PanicCrimson => RgbColor::PANIC_CRIMSON,
+            Self::DfuCyan => RgbColor::DFU_CYAN,
+            Self::NightVisionRed => RgbColor::NIGHT_RED,
+        }
+    }
 }
 
 /// `BL1551B` analog/UART mux routing on `USART1` (`PA9`/`PA10`) controlled via `BK4829 GPIO5/6`.
@@ -103,6 +158,55 @@ impl PortMuxRoute {
             Self::Kenwood => 38_400,
             Self::Gnss => 9_600,
         }
+    }
+}
+
+/// Non-blocking `USART1` + `BL1551B` arbitrator: time-slices `ATGM336H` GNSS when idle
+/// and locks exclusively to Kenwood K-plug during RigWire, DFU, or `buddy.krx` sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortMux {
+    kplug_leases: u8,
+    gnss_enabled: bool,
+    ble_enabled: bool,
+}
+
+impl PortMux {
+    pub const fn new() -> Self {
+        Self {
+            kplug_leases: 0,
+            gnss_enabled: false,
+            ble_enabled: false,
+        }
+    }
+
+    pub fn set_gnss_enabled(&mut self, enabled: bool) {
+        self.gnss_enabled = enabled;
+    }
+
+    pub fn set_ble_enabled(&mut self, enabled: bool) {
+        self.ble_enabled = enabled;
+    }
+
+    pub fn acquire_kplug(&mut self) {
+        self.kplug_leases = self.kplug_leases.saturating_add(1);
+    }
+
+    pub fn release_kplug(&mut self) {
+        self.kplug_leases = self.kplug_leases.saturating_sub(1);
+    }
+
+    #[inline(always)]
+    pub const fn active_route(&self) -> PortMuxRoute {
+        if self.kplug_leases > 0 || !self.gnss_enabled {
+            PortMuxRoute::Kenwood
+        } else {
+            PortMuxRoute::Gnss
+        }
+    }
+
+    #[inline(always)]
+    pub const fn bk_gpio_levels(&self) -> (bool, bool) {
+        self.active_route().bk_gpio_levels(self.ble_enabled)
     }
 }
 
@@ -150,13 +254,18 @@ impl K10ProRgbBacklight {
             active_color: RgbColor::STANDBY,
         }
     }
+
+    #[inline(always)]
+    pub fn set_theme(&mut self, theme: AmbientTheme) {
+        self.active_color = theme.color();
+    }
 }
 
 impl BacklightOutput for K10ProRgbBacklight {
     #[inline(always)]
     fn set_output(&mut self, enabled: bool, brightness: u8) {
         if enabled && brightness > 0 {
-            UvK10ProBoard::set_rgb(self.active_color);
+            UvK10ProBoard::set_rgb(self.active_color.scale_gamma(brightness));
         } else {
             UvK10ProBoard::set_rgb(RgbColor::OFF);
         }
@@ -178,5 +287,36 @@ mod tests {
         assert_eq!(PortMuxRoute::Gnss.baud_rate(), 9_600);
         assert_eq!(PortMuxRoute::Gnss.bk_gpio_levels(true), (true, true));
         assert_eq!(PortMuxRoute::Kenwood.bk_gpio_levels(false), (false, false));
+    }
+
+    #[test]
+    fn rgb_gamma_scaling_and_ambient_themes_behave_monotonically() {
+        let full = AmbientTheme::TxAmber.color().scale_gamma(100);
+        let half = AmbientTheme::TxAmber.color().scale_gamma(50);
+        let zero = AmbientTheme::TxAmber.color().scale_gamma(0);
+        assert_eq!(full, RgbColor::TX_AMBER);
+        assert_eq!(zero, RgbColor::OFF);
+        assert!(half.r > 0 && half.r < full.r / 2);
+        assert_eq!(AmbientTheme::NightVisionRed.color().g, 0);
+        assert_eq!(AmbientTheme::NightVisionRed.color().b, 0);
+    }
+
+    #[test]
+    fn port_mux_prioritizes_kplug_leases_over_background_gnss() {
+        let mut mux = PortMux::new();
+        assert_eq!(mux.active_route(), PortMuxRoute::Kenwood);
+        mux.set_gnss_enabled(true);
+        mux.set_ble_enabled(true);
+        assert_eq!(mux.active_route(), PortMuxRoute::Gnss);
+        assert_eq!(mux.bk_gpio_levels(), (true, true));
+
+        // Active RigWire/Buddy/DFU session locks USART1 to Kenwood K-plug
+        mux.acquire_kplug();
+        assert_eq!(mux.active_route(), PortMuxRoute::Kenwood);
+        assert_eq!(mux.bk_gpio_levels(), (true, false));
+
+        // Releasing lease restores background GNSS time-slicing
+        mux.release_kplug();
+        assert_eq!(mux.active_route(), PortMuxRoute::Gnss);
     }
 }
