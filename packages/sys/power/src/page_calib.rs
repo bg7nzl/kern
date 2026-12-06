@@ -13,44 +13,34 @@ use shared::*;
 
 fn write_batt_tweak(api: &KrxApiTable, st: &mut PowerState, internal_auto: bool) {
     let mut bcfg = [0u8; 20];
-    if api.read_file(b"/pref/battery.cfg", &mut bcfg) >= 20 {
-        let cur = i16::from_le_bytes([byte_at(&bcfg, 6), byte_at(&bcfg, 7)]);
-        let next = if internal_auto {
-            // Internal Auto: sample live VREFINT-compensated ADC (4x average) & align to silicon reference
-            let mut sum = 0u32;
-            let mut i = 0u8;
-            while i < 4 {
-                sum = sum.saturating_add(api.prop_get32(prop::BATT_ADC));
-                i += 1;
-            }
-            let adc = (sum >> 2) as u16;
-            if adc > 0 {
-                st.adc_raw = adc;
-            }
-            // Factory VREFINT bandgap divider baseline (zero manual drift offset)
-            0i16
-        } else {
-            let diff = clamp_i16((st.cal_ref_mv as i32 - st.v_mv as i32) as i16, -500, 500);
-            clamp_i16(cur + diff, -500, 500)
-        };
-        let nb = next.to_le_bytes();
-        set_byte(&mut bcfg, 6, nb[0]);
-        set_byte(&mut bcfg, 7, nb[1]);
-        let crc = api.crc32(subslice(&bcfg, 0, 16)).to_le_bytes();
-        let _ = copy_bytes(&mut bcfg, 16, &crc);
-        if api.write_file(b"/pref/battery.cfg", &bcfg) {
-            st.cal_tweak_mv = next;
-            let _ = api.call_op(kern_sdk::Op::SysQuery, kern_sdk::sub::sys_query::RELOAD as usize, 0, 0);
-            api.show_toast(
-                if internal_auto {
-                    b"Auto VREFINT saved"
-                } else {
-                    b"Multimeter trim saved"
-                },
-                1200,
-            );
-            return;
-        }
+    let _ = api.flush();
+    if api.read_file(b"/pref/battery.cfg", &mut bcfg) < 20 {
+        let _ = copy_bytes(&mut bcfg, 0, &[1, 1, 1, 2, 0, 0, 0, 0, 1]);
+    }
+    let cur = i16::from_le_bytes([byte_at(&bcfg, 6), byte_at(&bcfg, 7)]);
+    let next = if internal_auto {
+        0i16
+    } else {
+        let diff = clamp_i16((st.cal_ref_mv as i32 - st.v_mv as i32) as i16, -500, 500);
+        clamp_i16(cur + diff, -500, 500)
+    };
+    let nb = next.to_le_bytes();
+    set_byte(&mut bcfg, 6, nb[0]);
+    set_byte(&mut bcfg, 7, nb[1]);
+    let crc = api.crc32(subslice(&bcfg, 0, 16)).to_le_bytes();
+    let _ = copy_bytes(&mut bcfg, 16, &crc);
+    if api.write_file(b"/pref/battery.cfg", &bcfg) {
+        st.cal_tweak_mv = next;
+        let _ = api.call_op(kern_sdk::Op::SysQuery, kern_sdk::sub::sys_query::RELOAD as usize, 0, 0);
+        api.show_toast(
+            if internal_auto {
+                b"Auto VREFINT saved"
+            } else {
+                b"Multimeter trim saved"
+            },
+            1200,
+        );
+        return;
     }
     api.show_toast(b"Save Failed", 1000);
 }
@@ -76,9 +66,9 @@ fn draw_mode_tab(api: &KrxApiTable, x: i16, w: u8, label: &[u8], active: bool) {
     if active {
         api.fill_rect(x, 10, w, 9, COLOR_FILL);
         api.clear_corners(x, 10, w, 9);
-        api.draw_text(x + ((w as i16) >> 1), 17, label, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_CENTER);
+        api.draw_text(x + ((w as i16) >> 1), 16, label, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_CENTER);
     } else {
-        api.draw_text(x + ((w as i16) >> 1), 17, label, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+        api.draw_text(x + ((w as i16) >> 1), 16, label, FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
     }
 }
 
@@ -101,7 +91,7 @@ fn render_auto_calib(api: &KrxApiTable, st: &mut PowerState) {
     api.draw_text(
         64,
         39,
-        if is_auto { b"1.2V bandgap auto-trim" } else { b"Match meter (hold=fast)" },
+        if is_auto { b"Zero-drift silicon ref" } else { b"Match your multimeter" },
         FONT_TOMTHUMB,
         COLOR_FILL,
         ALIGN_CENTER,

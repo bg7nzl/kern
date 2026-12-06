@@ -201,10 +201,7 @@ pub fn draw_selection_capsule(canvas: &mut Canvas, bounds: [u8; 4], flags: u8) -
 }
 
 pub(crate) fn key_badge_key_width(key_str: &str) -> u8 {
-    match key_str.as_bytes() {
-        b"^" | b"v" | b"V" => 5,
-        _ => text::str_width(key_str, &TOMTHUMB) as u8,
-    }
+    text::str_width(key_str, &TOMTHUMB) as u8
 }
 
 /// Render an inverted key badge box at `(x, y)` (7px tall) and return its pixel width.
@@ -216,18 +213,7 @@ pub fn draw_key_badge_box(canvas: &mut Canvas, x: i16, y: i16, key_str: &str, on
         (Color::Fill, Color::Clear)
     };
     canvas.fill_rect(x as u8, y as u8, box_w, 7, box_col);
-
-    match key_str {
-        "^" | "v" | "V" => {
-            let is_up = key_str == "^";
-            for dx in 0..5u8 {
-                let d = dx.abs_diff(2) as i16;
-                let py = if is_up { y + 2 + d } else { y + 4 - d };
-                canvas.draw_pixel((x + 2 + dx as i16) as u8, py as u8, fg_col);
-            }
-        }
-        _ => text::draw_str(canvas, x + 2, y + 5, key_str, &TOMTHUMB, fg_col),
-    }
+    text::draw_str(canvas, x + 2, y + 5, key_str, &TOMTHUMB, fg_col);
     box_w
 }
 

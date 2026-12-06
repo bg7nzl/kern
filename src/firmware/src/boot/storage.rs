@@ -55,27 +55,52 @@ pub fn flush_crash_log_if_pending(fs: &mut KernFS<'_, Py25q16FlashDriver<bsp::Fl
 }
 
 #[cfg(feature = "filesystem")]
-fn render_boot_screen(
+utils::static_bytes!(
+    static BOOT_STRS = b"\
+Storage Corrupt\0Calib safe\0Default calib\0Restoring\0Calibration...\0\
+First-Time Setup\0Formatting\0Initializing...\0Safe Mode\0\
+Storage unmounted.\nRepair in Kern Dock.\0Default Calib\0\
+Factory calib missing.\nRestore in Kern Dock.\0";
+);
+
+#[cfg(feature = "filesystem")]
+#[inline(never)]
+fn bstr(idx: u8) -> &'static str {
+    utils::format::nth_cstr(&BOOT_STRS, idx)
+}
+
+#[cfg(feature = "filesystem")]
+#[inline(never)]
+fn show_boot_screen(
     lcd: &mut St7565<bsp::LcdBus>,
-    big_title: &str,
-    sub_title: &str,
+    radio: &mut drivers::bk4829::Bk4829<'_, bsp::RadioBus>,
+    title_idx: u8,
+    sub_idx: u8,
     progress_percent: u8,
-    hold_prompt: bool,
+    flags: u8, // bit 0: hold_prompt, bit 1: init_dialog
 ) {
     let canvas = crate::system_canvas();
-    if hold_prompt {
+    let title = bstr(title_idx);
+    let sub = bstr(sub_idx);
+    if (flags & 1) != 0 {
         gfx::views::dialog::draw_dialog_hold_prompt(
             canvas,
-            big_title,
-            sub_title,
+            title,
+            sub,
             "Hold",
             "Safe",
             progress_percent,
         );
     } else {
-        gfx::views::dialog::draw_dialog_progress(canvas, big_title, sub_title, progress_percent);
+        gfx::views::dialog::draw_dialog_progress(canvas, title, sub, progress_percent);
     }
     lcd.blit(canvas);
+    if (flags & 2) != 0 {
+        drivers::backlight::BACKLIGHT_DUTY.store(10, core::sync::atomic::Ordering::Relaxed);
+        bsp::pins::BACKLIGHT.set_high();
+        lcd.turn_on();
+        radio.set_status_led(bsp::StatusLed::Orange);
+    }
 }
 
 #[cfg(feature = "filesystem")]
@@ -117,10 +142,7 @@ fn finish_calib_or_warn(
     if has_hw_calib {
         crate::services::calibration::persist_calib_bundle(vfs, raw_calib);
     } else {
-        crate::orchestrator::compositor::queue_system_alert(
-            "Default Calib",
-            "Factory calib missing.\nRestore in Kern Dock.",
-        );
+        crate::orchestrator::compositor::queue_system_alert(bstr(10), bstr(11));
     }
     radio.set_status_led(bsp::StatusLed::Off);
 }
@@ -136,31 +158,14 @@ fn wait_keys_released(key_scanner: &mut KeypadScanner<bsp::BspKeyMatrix>) {
 }
 
 #[cfg(feature = "filesystem")]
-fn prepare_boot_dialog(
-    lcd: &mut St7565<bsp::LcdBus>,
-    radio: &mut drivers::bk4829::Bk4829<'_, bsp::RadioBus>,
-) {
-    // Set non-zero PWM duty alongside GPIO high so 20 kHz SysTick PWM does not zero BACKLIGHT.
-    drivers::backlight::BACKLIGHT_DUTY.store(10, core::sync::atomic::Ordering::Relaxed);
-    bsp::pins::BACKLIGHT.set_high();
-    lcd.turn_on();
-    radio.set_status_led(bsp::StatusLed::Orange);
-}
-
-#[cfg(feature = "filesystem")]
 fn confirm_corrupt_format(
     lcd: &mut St7565<bsp::LcdBus>,
     key_scanner: &mut KeypadScanner<bsp::BspKeyMatrix>,
     radio: &mut drivers::bk4829::Bk4829<'_, bsp::RadioBus>,
     has_hw_calib: bool,
 ) -> bool {
-    let calib_sub = if has_hw_calib {
-        "Calib safe"
-    } else {
-        "Default calib"
-    };
-    render_boot_screen(lcd, "Storage Corrupt", calib_sub, 0, true);
-    prepare_boot_dialog(lcd, radio);
+    let sub_idx = if has_hw_calib { 1 } else { 2 };
+    show_boot_screen(lcd, radio, 0, sub_idx, 0, 3);
     wait_keys_released(key_scanner);
 
     let mut hold = gfx::views::HoldProgress::new();
@@ -197,7 +202,7 @@ fn confirm_corrupt_format(
             let pct = hold.percent();
             if pct != last_pct {
                 last_pct = pct;
-                render_boot_screen(lcd, "Storage Corrupt", calib_sub, pct, true);
+                show_boot_screen(lcd, radio, 0, sub_idx, pct, 1);
             }
         }
         py32_hal::delay::delay_ms(10);
@@ -215,8 +220,7 @@ fn recover_calibration_to_fs(
         crate::services::calibration::read_valid_calib(vfs, "/prov/calib.dat", raw_calib);
     let has_hw_calib = from_prov || rescue_raw_calibration(vfs, raw_calib);
     if has_hw_calib && crate::system::admits_physical_input() {
-        render_boot_screen(lcd, "Restoring", "Calibration...", 80, false);
-        prepare_boot_dialog(lcd, radio);
+        show_boot_screen(lcd, radio, 3, 4, 80, 2);
     }
     finish_calib_or_warn(vfs, raw_calib, has_hw_calib, radio);
 }
@@ -243,13 +247,7 @@ pub fn mount_or_format<'a>(
 
         if do_format {
             if crate::system::admits_physical_input() {
-                let title = if blank {
-                    "First-Time Setup"
-                } else {
-                    "Formatting"
-                };
-                render_boot_screen(lcd, title, "Initializing...", 50, false);
-                prepare_boot_dialog(lcd, radio);
+                show_boot_screen(lcd, radio, if blank { 5 } else { 6 }, 7, 50, 2);
             }
             bsp::Board::wdt_feed();
             if filesystem.format(None).is_ok() {
@@ -259,10 +257,7 @@ pub fn mount_or_format<'a>(
             radio.set_status_led(bsp::StatusLed::Off);
         }
 
-        crate::orchestrator::compositor::queue_system_alert(
-            "Safe Mode",
-            "Storage unmounted.\nRepair in Kern Dock.",
-        );
+        crate::orchestrator::compositor::queue_system_alert(bstr(8), bstr(9));
     } else if !has_valid_calib_file(filesystem) {
         recover_calibration_to_fs(lcd, radio, filesystem);
     }

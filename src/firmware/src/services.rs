@@ -309,6 +309,9 @@ pub const fn system_caps() -> ::abi::CapabilitySet {
         .with(::abi::Cap::HardwareCrc)
         .with(::abi::Cap::RealTimeClock)
         .with(::abi::Cap::PowerManage)
+        .with(::abi::Cap::RawPeripheral)
+        .with(::abi::Cap::BusAccess)
+        .with(::abi::Cap::GpioAccess)
         .with(::abi::Cap::FactoryCalib)
         .with(::abi::Cap::Preferences);
 

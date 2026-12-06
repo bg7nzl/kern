@@ -45,12 +45,12 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::action("Boot Splash", ACT_SUB_SPLASH),
     ItemSpec::action("Display Effects", ACT_SUB_DISP_TWEAKS),
     // Audio (6..12)
-    ItemSpec::number("Speaker Volume", prop::VOLUME, UNIT_RAW),
+    ItemSpec::number("Volume", prop::VOLUME, UNIT_RAW),
     ItemSpec::number("Mic Gain", prop::MIC_GAIN, UNIT_DB),
-    ItemSpec::choice("Key Beep", prop::KEY_BEEP, CH_KEY_BEEP),
-    ItemSpec::action("Roger Beep", ACT_ASSET_ROGER),
+    ItemSpec::choice("Key Tones", prop::KEY_BEEP, CH_KEY_BEEP),
+    ItemSpec::action("Roger Tone", ACT_ASSET_ROGER),
     ItemSpec::action("Startup Chime", ACT_ASSET_JINGLE),
-    ItemSpec::action("Audio DSP", ACT_SUB_AUDIO_TWEAKS),
+    ItemSpec::action("Voice & DSP", ACT_SUB_AUDIO_TWEAKS),
     // Buttons (12..17)
     ItemSpec::action("Shortcuts", ACT_SHORTCUTS),
     ItemSpec::choice("PTT Mode", prop::PTT_MODE, CH_PTT_MODE),
@@ -63,16 +63,18 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::action("Tag", ACT_DEV_TAG),
     ItemSpec::action("Radio ID", ACT_DEV_RADIO_ID),
     ItemSpec::action("Bandplans", ACT_BANDPLANS),
-    // Apps (22..25) — streamlined so "Packages" fits on screen 1 + dynamically extended by "settings.apps"
+    // Apps (22..27) — dynamic "Packages" hook renders FIRST at row 0!
     ItemSpec::choice("Home Style", prop::LAUNCHER_STYLE, CH_LAUNCHER),
     ItemSpec::choice("Startup App", prop::STARTUP_APP, CH_STARTUP),
+    ItemSpec::toggle("Key Badges", prop::SHOW_NUMBERS),
+    ItemSpec::toggle("App Titles", prop::SHOW_LABELS),
     ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
-    // System (25..29) — direct CPU Clock & UART Baud + dynamic `hook = "settings.system"` (DFU Update)
+    // System (27..31) — direct CPU Clock & UART Baud + dynamic `hook = "settings.system"` (DFU Update)
     ItemSpec::choice("CPU Clock", prop::CPU_CLOCK, CH_CPU_CLK),
     ItemSpec::choice("UART Baud", prop::UART_BAUD, CH_UART_BAUD),
     ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
     ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
-    // Security (29..34)
+    // Security (31..36)
     ItemSpec::action("Passcode", ACT_SEC_PASSCODE),
     ItemSpec::action("Show Length", ACT_SEC_EXPOSE),
     ItemSpec::action("Only Digits", ACT_SEC_DIGITS),
@@ -169,14 +171,21 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
+    let hooks_first = st.cat_idx == 6;
     if cmd as u8 == CMD_CAT_LOAD_SEL {
-        if st.arg0 >= st.slice_count {
+        let is_hook = if hooks_first {
+            st.arg0 < st.hook_count
+        } else {
+            st.arg0 >= st.slice_count
+        };
+        if is_hook {
             st.sel_kind = KIND_HOOK;
             st.sel_prop = 0;
-            st.sel_meta = st.arg0 - st.slice_count;
+            st.sel_meta = if hooks_first { st.arg0 } else { st.arg0 - st.slice_count };
             return 0;
         }
-        let gidx = ((st.slice_start as usize) + (st.arg0 as usize)).min(ITEM_COUNT - 1);
+        let item_idx = if hooks_first { st.arg0 - st.hook_count } else { st.arg0 };
+        let gidx = ((st.slice_start as usize) + (item_idx as usize)).min(ITEM_COUNT - 1);
         let [p_or_a, km] = unsafe { *ITEMS.get_unchecked(gidx) };
         let kind = km >> 6;
         let meta = km & 0x3F;
@@ -211,9 +220,10 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let mut idx = 0u8;
     while idx < total {
         let y = ROW_START_Y + (idx as i16) * ROW_STEP_Y - sy;
-        if idx >= count {
+        let is_hook = if hooks_first { idx < hcount } else { idx >= count };
+        if is_hook {
             if y > -ROW_STEP_Y && y < 64 {
-                let slot = (idx - count) as usize;
+                let slot = (if hooks_first { idx } else { idx - count }) as usize;
                 let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize).min(MAX_CAT_HOOKS - 1);
                 let hook = unsafe { st.hooks.get_unchecked(h) };
                 let is_sel = idx == sel;
@@ -223,14 +233,15 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     y,
                     hook.label_bytes(),
                     b"",
-                    ((flags as u16) << 8),
+                    (flags as u16) << 8,
                     anim,
                 );
             }
             idx += 1;
             continue;
         }
-        let gidx = ((start as usize) + (idx as usize)).min(ITEM_COUNT - 1);
+        let item_idx = if hooks_first { idx - hcount } else { idx };
+        let gidx = ((start as usize) + (item_idx as usize)).min(ITEM_COUNT - 1);
         let [p_or_a, km] = unsafe { *ITEMS.get_unchecked(gidx) };
         let kind = km >> 6;
         let meta = km & 0x3F;

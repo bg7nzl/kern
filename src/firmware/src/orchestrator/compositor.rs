@@ -156,6 +156,7 @@ impl ModalCompositor {
         self.set_hold_ms(hold_ms);
     }
 
+    #[inline(always)]
     pub fn show_popup(&mut self, tag: u8, title: &str, message: &str) {
         self.show_confirm(tag, title, message, "", "");
     }

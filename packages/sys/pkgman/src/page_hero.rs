@@ -53,15 +53,16 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             api.draw_icon(9, hy + 7, ic, COLOR_FILL);
         }
 
-        // Full human-readable package type pill on the right (App / Service / Daemon / Driver / Module)
+        // Full human-readable package type pill on the right with balanced 3px/2px padding
         let tb = nth_packed_slice(
             b"App\0Service\0Daemon\0Driver\0Module\0",
             it.exec_type.saturating_sub(1).min(4),
         );
-        let tw = ((tb.len() as i16) * 4 + 4).min(36);
+        let tw = (api.measure_text(tb, FONT_TOMTHUMB) + 6).min(38);
         let tx = 122 - tw;
-        api.fill_rect(tx, hy + 2, tw as u8, 7, COLOR_FILL);
-        api.draw_text(120, hy + 7, tb, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_RIGHT);
+        api.fill_rect(tx, hy + 1, tw as u8, 9, COLOR_FILL);
+        api.clear_corners(tx, hy + 1, tw as u8, 9);
+        api.draw_text(tx + (tw >> 1), hy + 7, tb, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_CENTER);
 
         api.draw_text(26, hy + 9, cstr(&it.name), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 

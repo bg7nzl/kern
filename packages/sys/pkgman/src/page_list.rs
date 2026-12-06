@@ -10,8 +10,58 @@ use kern_sdk::{
 };
 use shared::*;
 
-fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
+fn cap_path<'a>(st: &State, buf: &'a mut [u8; 32]) -> &'a [u8] {
+    let mut p = copy_bytes(buf, 0, b"/pref/app/");
+    let fnm = cstr(&st.detail.file);
+    p = copy_bytes(buf, p, subslice(fnm, 0, fnm.len().min(16)));
+    p = copy_bytes(buf, p, b".cap");
+    subslice(buf, 0, p)
+}
+
+fn page_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     if param.is_null() {
+        return 0;
+    }
+    if op == 1 || op == 2 {
+        let st = unsafe { &mut *(param as *mut State) };
+        if st.btn < 2 {
+            return 0;
+        }
+        let ci = ((st.btn - 2) as usize).min(CAP_COUNT - 1);
+        let bit = unsafe { *CAP_BITS.get_unchecked(ci) };
+        let mask = 1u32 << bit;
+        if op == 1 {
+            let will_grant = (st.detail.caps & mask) == 0;
+            api.show_confirm(
+                2,
+                if will_grant {
+                    b"Grant Permission?"
+                } else {
+                    b"Revoke Permission?"
+                },
+                if will_grant {
+                    b"Allow this package to use\nthis hardware capability?"
+                } else {
+                    b"Block this package from\nusing this capability?"
+                },
+                if will_grant { b"Grant" } else { b"Revoke" },
+                b"Cancel",
+                0,
+            );
+        } else {
+            st.detail.caps ^= mask;
+            let granted = (st.detail.caps & mask) != 0;
+            let mut pbuf = [0u8; 32];
+            let _ = api.write_file(cap_path(st, &mut pbuf), &st.detail.caps.to_le_bytes());
+            api.show_toast(
+                if granted {
+                    b"Permission granted"
+                } else {
+                    b"Permission revoked"
+                },
+                900,
+            );
+        }
         return 0;
     }
     let st = unsafe { &*(param as *const State) };

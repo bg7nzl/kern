@@ -22,47 +22,45 @@ const fn num(p: u8, u: u8) -> [u8; 2] { [p, (KIND_NUM << 6) | u] }
 const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
 const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
 
-const SUB_ITEMS: [[u8; 2]; 27] = [
+const SUB_ITEMS: [[u8; 2]; 25] = [
     // Submenu 0: Boot Splash (0..3)
     act(ACT_ASSET_SPLASH),
     chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
     chc(prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    // Submenu 1: Display Tweaks (3..8) — incl. K10 Pro RGB Backlight Color & Animation Speed
+    // Submenu 1: Display Effects (3..8) — incl. K10 Pro RGB Backlight Color & Animation Speed
     chc(prop::BACKLIGHT_COLOR, CH_BL_COLOR),
     tog(prop::INVERT_PIXELS),
     chc(prop::SHADING_MODE, CH_SHADING),
     chc(prop::UI_ANIMATIONS, CH_ANIMATION),
     chc(prop::REFRESH_RATE, CH_REFRESH),
-    // Submenu 2: Audio Tweaks (8..14) — full Audio DSP & Tone suite
-    num(prop::BEEP_GAIN, UNIT_RAW),
+    // Submenu 2: Voice & DSP (8..14) — logical DSP then tone/voice ordering
     chc(prop::AUDIO_PROFILE, CH_AUDIO_PROF),
-    chc(prop::AUDIO_COMPANDER, CH_COMPANDER),
     chc(prop::AUDIO_FILTER, CH_AF_FILTER),
+    chc(prop::AUDIO_COMPANDER, CH_COMPANDER),
     chc(prop::SQUELCH_TAIL, CH_SQL_TAIL),
+    num(prop::BEEP_GAIN, UNIT_RAW),
     tog(prop::VOICE_PROMPT),
-    // Submenu 3: Button Tweaks (14..19)
+    // Submenu 3: Key Timing (14..19)
     chc(prop::HOLD_DELAY, CH_HOLD_DELAY),
     chc(prop::REPEAT_RATE, CH_REPEAT),
     tog(prop::FAST_SCROLL),
     tog(prop::F_DRAWER),
     chc(prop::NAV_LAYOUT, CH_NAV_LAYOUT),
-    // Submenu 4: Apps Runtime (19..27)
+    // Submenu 4: Apps Runtime (19..25) — pure execution engine settings
     chc(prop::PAGER_POLICY, CH_PAGER),
     chc(prop::SWAP_POLICY, CH_SWAP),
     num(prop::ZONE_B_CACHE_KB, UNIT_KB),
     num(prop::MAX_STRIKES, UNIT_RAW),
     num(prop::DAEMON_BUDGET_MS, UNIT_MS),
     num(prop::HOOK_BUDGET_MS, UNIT_MS),
-    tog(prop::SHOW_NUMBERS),
-    tog(prop::SHOW_LABELS),
 ];
 
 const SUB_LABELS: &[u8] = b"\
 Image\0Animation\0Duration\0\
 RGB Color\0Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
-Beep Volume\0RX Profile\0Compander\0AF Filter\0Squelch Tail\0Voice Prompt\0\
+RX Profile\0AF Filter\0Compander\0Squelch Tail\0Beep Volume\0Voice Prompt\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0F-Key Drawer\0Nav Layout\0\
-Pager\0Swap\0Cache Size\0Crash Limit\0Daemon Cap\0Hook Cap\0Key Badges\0App Titles\0";
+Pager\0Swap\0Cache Size\0Crash Limit\0Daemon Cap\0Hook Cap\0";
 
 const NUM_BOUNDS: [[u8; 4]; 5] = {
     let mut out = [[0u8; 4]; 5];

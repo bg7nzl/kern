@@ -52,11 +52,11 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
     (0, 0),  // Battery     (direct hook "settings.battery" -> power.mod)
     (0, 0),  // Storage     (direct hook "settings.storage" -> storage.mod)
     (17, 5), // Device
-    (22, 3), // Apps        (Home Style, Startup App, Runtime + dynamic "Packages")
+    (22, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
     (0, 0),  // Language    (direct sheet)
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
-    (25, 4), // System      (CPU Clock, UART Baud, Reset, Restart + dynamic "settings.system" hooks)
-    (29, 5), // Security
+    (27, 4), // System      (CPU Clock, UART Baud, Reset, Restart + dynamic "settings.system" hooks)
+    (31, 5), // Security
     (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
 ];
 pub const SUB_SLICES: [(u8, u8); 5] = [
@@ -64,10 +64,10 @@ pub const SUB_SLICES: [(u8, u8); 5] = [
     (3, 5),  // Display Tweaks (+ Backlight Color RGB, Animations speed picker)
     (8, 6),  // Audio Tweaks (Beep Vol, RX Profile, Compander, AF Filter, Squelch Tail, Voice Prompt)
     (14, 5), // Button Tweaks
-    (19, 8), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap, Key Badges, App Titles)
+    (19, 6), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap)
 ];
 pub const SUB_TITLES: &[u8] =
-    b"Boot Splash\0Display Tweaks\0Audio Tweaks\0Button Tweaks\0Runtime\0";
+    b"Boot Splash\0Display Effects\0Voice & DSP\0Key Timing\0Runtime\0";
 
 // ── Action IDs ───────────────────────────────────────────────────────────────
 pub const ACT_INSTALLED_APPS: u8 = 1;

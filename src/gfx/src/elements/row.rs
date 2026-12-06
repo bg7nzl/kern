@@ -74,7 +74,7 @@ fn draw_row_right_value(
     let arrow_left = (s.flags & ROW_ARROW_LEFT) != 0;
     let arrow_right = (s.flags & ROW_ARROW_RIGHT) != 0;
     let val_right = if is_outline && (arrow_left || arrow_right) {
-        let arrow_y = s.y + if s.h >= 12 { 3 } else { 2 };
+        let arrow_y = s.y + if s.h >= 12 { 4 } else { 3 };
         if arrow_right {
             icons::draw_icon_8(canvas, right_edge - 8, arrow_y, icons::ARROW_RIGHT, tc);
         }

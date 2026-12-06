@@ -226,16 +226,13 @@ impl<'a> StatusRightConfig<'a> {
         }
         canvas.fill_rect(x + 1, y + 1, 10, 3, bg);
 
-        let (full_bars, partial) = if self.shading_mode == 2 {
-            (
-                (((self.percentage as u16 + 5) * 205) >> 11).min(10) as u8,
-                0u8,
-            )
+        let p = self.percentage.min(100) as u32;
+        let total_steps = (((p * 1229) + 614) >> 12).min(30) as u8;
+        let full_bars = ((total_steps as u16 * 86) >> 8).min(10) as u8;
+        let partial = if self.shading_mode == 2 {
+            0
         } else {
-            let p = self.percentage.min(100) as u32;
-            let total_steps = (((p * 1229) + 614) >> 12).min(30) as u8;
-            let fb = ((total_steps as u16 * 86) >> 8).min(10) as u8;
-            (fb, total_steps - (fb * 3))
+            total_steps - (full_bars * 3)
         };
 
         let is_charging = self.is_charging();
@@ -306,7 +303,7 @@ impl<'a> StatusRightConfig<'a> {
                 "v"
             }
             6 => {
-                val = utils::math::div100_u16(self.voltage_mv).0 as i32;
+                val = utils::math::div10_u16(utils::math::div10_u16(self.voltage_mv).0).0 as i32;
                 dec = 1;
                 "v"
             }

@@ -84,12 +84,10 @@ fn step_list(api: &KrxApiTable, st: &mut State, dir: i8) {
 #[inline(never)]
 fn enter_detail(api: &KrxApiTable, st: &mut State, dir_off: u16) {
     call_block(api, 2, CMD_SCAN_DETAIL | ((dir_off as u32) << 8), st as *const State);
-    // Load any saved user permission override mask from /pref/app/<file>.cap
     let mut pbuf = [0u8; 32];
     let mut p = copy_bytes(&mut pbuf, 0, b"/pref/app/");
     let fnm = cstr(&st.detail.file);
-    let flen = fnm.len().min(16);
-    p = copy_bytes(&mut pbuf, p, subslice(fnm, 0, flen));
+    p = copy_bytes(&mut pbuf, p, subslice(fnm, 0, fnm.len().min(16)));
     p = copy_bytes(&mut pbuf, p, b".cap");
     let mut mbuf = [0u8; 4];
     if api.read_file(subslice(&pbuf, 0, p), &mut mbuf) == 4 {
@@ -198,6 +196,10 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             api.show_toast(b"Removed", 900);
             return 1;
         }
+        if ev.key == 2 && ev.flags == MODAL_RESULT_CONFIRMED {
+            call_block(api, 3, 2, st as *const State);
+            return 1;
+        }
         return 0;
     }
     if ev.kind == KRX_EV_KEY {
@@ -271,17 +273,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                         1000,
                     );
                 } else {
-                    let ci = ((st.btn - 2) as usize).min(CAP_COUNT - 1);
-                    let bit = unsafe { *CAP_BITS.get_unchecked(ci) };
-                    let mask = 1u32 << bit;
-                    st.detail.caps ^= mask;
-                    let granted = (st.detail.caps & mask) != 0;
-                    let mut p = copy_bytes(&mut pbuf, 0, b"/pref/app/");
-                    let fnm = cstr(&st.detail.file);
-                    p = copy_bytes(&mut pbuf, p, subslice(fnm, 0, fnm.len().min(16)));
-                    p = copy_bytes(&mut pbuf, p, b".cap");
-                    let _ = api.write_file(subslice(&pbuf, 0, p), &st.detail.caps.to_le_bytes());
-                    api.show_toast(if granted { b"Granted" } else { b"Revoked" }, 700);
+                    call_block(api, 3, 1, st as *const State);
                 }
                 return 1;
             }
