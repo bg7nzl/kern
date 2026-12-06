@@ -75,12 +75,15 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             m = copy_bytes(&mut st.fmt_buf, m, b"mAh");
             dt(api, 4, hy + 29, subslice(&st.fmt_buf, 0, m), FONT_TOMTHUMB, ALIGN_LEFT);
 
-            let hrs = udiv32(api, rem as u32, (st.i_ma as u32).max(15)).min(999) as u16;
-            set_byte(&mut st.fmt_buf, 0, b'~');
-            let mut h = push_u16_dec(&mut st.fmt_buf, 1, hrs, 1);
-            set_byte(&mut st.fmt_buf, h, b'h');
-            h += 1;
-            dt(api, 121, hy + 29, subslice(&st.fmt_buf, 0, h), FONT_TOMTHUMB, ALIGN_RIGHT);
+            if api.prop_get(prop::CHARGING) != 0 {
+                dt(api, 121, hy + 29, b"Charging", FONT_TOMTHUMB, ALIGN_RIGHT);
+            } else {
+                let hrs = udiv32(api, rem as u32, (st.i_ma as u32).max(35)).min(999) as u16;
+                set_byte(&mut st.fmt_buf, 0, b'~');
+                let h = push_u16_dec(&mut st.fmt_buf, 1, hrs, 1);
+                set_byte(&mut st.fmt_buf, h, b'h');
+                dt(api, 121, hy + 29, subslice(&st.fmt_buf, 0, h + 1), FONT_TOMTHUMB, ALIGN_RIGHT);
+            }
         } else {
             dt(api, 4, hy + 29, b"External PSU", FONT_TOMTHUMB, ALIGN_LEFT);
         }
