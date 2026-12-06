@@ -467,6 +467,108 @@ const _: () = {
     assert!(core::mem::align_of::<CrashRecord>() == 4);
 };
 
+/// 32-byte ($2^5$) versioned board capability & TX-safety descriptor (Blueprint Rev 2 §2/§3).
+///
+/// Emitted as `const` per board profile and shared with host tools/KRX apps; enforces
+/// `compiled_features ⊆ board_declared_features` at compile time or boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4))]
+pub struct BoardCapabilities {
+    pub schema_ver: u8,
+    pub isa_id: u8,
+    pub rf_chains: u8,
+    pub display_format: u8,
+    pub board_id: u16,
+    pub display_width: u16,
+    pub display_height: u16,
+    pub input_flags: u16,
+    pub rf_mode_mask: u16,
+    pub tx_safety_flags: u16,
+    pub declared_features: u32,
+    pub internal_flash_kb: u16,
+    pub sram_kb: u16,
+    pub ext_flash_kb: u32,
+    pub _reserved: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<BoardCapabilities>() == 32);
+    assert!(core::mem::align_of::<BoardCapabilities>() == 4);
+};
+
+impl BoardCapabilities {
+    pub const ISA_ARMV6M: u8 = 1;
+    pub const ISA_ARMV7EM: u8 = 2;
+    pub const ISA_RV32IMC: u8 = 3;
+
+    pub const TX_SAFE_PA_DEFAULT_OFF: u16 = 1 << 0;
+    pub const TX_SAFE_BOOT_PTT_LOCKOUT: u16 = 1 << 1;
+    pub const TX_SAFE_PVD_QUENCH: u16 = 1 << 2;
+
+    pub const FEAT_RADIO_BK4829: u32 = 1 << 0;
+    pub const FEAT_FM_BK1080: u32 = 1 << 1;
+    pub const FEAT_HF_SI4732: u32 = 1 << 2;
+    pub const FEAT_GNSS: u32 = 1 << 3;
+    pub const FEAT_BLE_SERIAL: u32 = 1 << 4;
+    pub const FEAT_RGB_BACKLIGHT: u32 = 1 << 5;
+    pub const FEAT_USB_CDC: u32 = 1 << 6;
+    pub const FEAT_DMA_AUDIO: u32 = 1 << 7;
+
+    /// Reference Quansheng UV-K1 / UV-K5 v3 (PY32F071xB, single BK4829, 128×64 mono).
+    pub const UV_K1: Self = Self {
+        schema_ver: 1,
+        isa_id: Self::ISA_ARMV6M,
+        rf_chains: 1,
+        display_format: 0,
+        board_id: 0x0001,
+        display_width: 128,
+        display_height: 64,
+        input_flags: 0x0003,
+        rf_mode_mask: 0x007F,
+        tx_safety_flags: Self::TX_SAFE_PA_DEFAULT_OFF
+            | Self::TX_SAFE_BOOT_PTT_LOCKOUT
+            | Self::TX_SAFE_PVD_QUENCH,
+        declared_features: Self::FEAT_RADIO_BK4829 | Self::FEAT_FM_BK1080 | Self::FEAT_USB_CDC,
+        internal_flash_kb: 128,
+        sram_kb: 16,
+        ext_flash_kb: 2048,
+        _reserved: 0,
+    };
+
+    /// Reference Quansheng UV-K10 Pro (PY32F071xB, BK4829 + Si4732 + GNSS + BLE + RGB).
+    pub const UV_K10_PRO: Self = Self {
+        schema_ver: 1,
+        isa_id: Self::ISA_ARMV6M,
+        rf_chains: 2,
+        display_format: 0,
+        board_id: 0x0002,
+        display_width: 128,
+        display_height: 64,
+        input_flags: 0x0007,
+        rf_mode_mask: 0x00FF,
+        tx_safety_flags: Self::TX_SAFE_PA_DEFAULT_OFF
+            | Self::TX_SAFE_BOOT_PTT_LOCKOUT
+            | Self::TX_SAFE_PVD_QUENCH,
+        declared_features: Self::FEAT_RADIO_BK4829
+            | Self::FEAT_HF_SI4732
+            | Self::FEAT_GNSS
+            | Self::FEAT_BLE_SERIAL
+            | Self::FEAT_RGB_BACKLIGHT
+            | Self::FEAT_USB_CDC
+            | Self::FEAT_DMA_AUDIO,
+        internal_flash_kb: 128,
+        sram_kb: 16,
+        ext_flash_kb: 2048,
+        _reserved: 0,
+    };
+
+    /// Verify `compiled_features ⊆ board_declared_features` at compile time or boot.
+    #[inline(always)]
+    pub const fn admits_compiled_features(&self, compiled_mask: u32) -> bool {
+        (compiled_mask & !self.declared_features) == 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,5 +593,21 @@ mod tests {
         assert_eq!(k10.io_caps & TargetGeometry::IO_TORCH_LED, 0);
         assert_ne!(k10.io_caps & TargetGeometry::IO_RGB_BACKLIGHT, 0);
         assert_ne!(k10.rf_caps & TargetGeometry::RF_SI4732_HF, 0);
+    }
+
+    #[test]
+    fn board_capabilities_validates_compiled_feature_subset() {
+        assert!(BoardCapabilities::UV_K1.admits_compiled_features(
+            BoardCapabilities::FEAT_RADIO_BK4829 | BoardCapabilities::FEAT_USB_CDC
+        ));
+        assert!(!BoardCapabilities::UV_K1.admits_compiled_features(
+            BoardCapabilities::FEAT_RADIO_BK4829 | BoardCapabilities::FEAT_BLE_SERIAL
+        ));
+        assert!(BoardCapabilities::UV_K10_PRO.admits_compiled_features(
+            BoardCapabilities::FEAT_RADIO_BK4829
+                | BoardCapabilities::FEAT_HF_SI4732
+                | BoardCapabilities::FEAT_BLE_SERIAL
+                | BoardCapabilities::FEAT_DMA_AUDIO
+        ));
     }
 }

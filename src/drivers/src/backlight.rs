@@ -40,6 +40,22 @@ pub fn current_rgb_bytes() -> [u8; 3] {
     }
 }
 
+/// Returns `true` only when intermediate software PWM (`duty` in `1..=9`) is active.
+///
+/// When `duty == 0` (off) or `duty >= 10` (steady full-on), the caller can suspend
+/// high-frequency SysTick software PWM ticks and enter tickless `WFI` sleep (Overhaul Plan §3 C1).
+#[inline(always)]
+pub fn needs_software_pwm() -> bool {
+    let duty = BACKLIGHT_DUTY.load(Ordering::Relaxed);
+    duty > 0 && duty < 10
+}
+
+/// Current backlight duty cycle in permille (`0..=1000`) for direct hardware timer PWM (`TIM14`/`TIM16`).
+#[inline(always)]
+pub fn hardware_pwm_permille() -> u16 {
+    (BACKLIGHT_DUTY.load(Ordering::Relaxed).min(10) as u16) * 100
+}
+
 /// SysTick 20 kHz Delta-Sigma Rate Multiplier Software PWM Tick (called inside 50 µs SysTick interrupt handler)
 #[inline(always)]
 pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
