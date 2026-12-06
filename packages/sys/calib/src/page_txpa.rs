@@ -10,7 +10,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const BAND_NAMES: &[u8] = b"50M\0 108M\0 137M VHF\0 174M\0 350M\0 400M UHF\0 470M\0";
+const BAND_NAMES: &[u8] = b"50-76M\0108-137M\0137-174M\0174-350M\0350-400M\0400-470M\0470-600M\0";
 const PWR_NAMES: &[u8] = b"LOW\0MID\0HIGH\0";
 const PT_NAMES: &[u8] = b"Low\0Mid\0High\0";
 
@@ -24,15 +24,12 @@ fn render(api: &KrxApiTable, st: &mut CalibState) {
     let pwr = st.pwr_idx.min(2);
     let sel = st.sub_sel.min(2);
 
-    // Top bar: Band name + Power level + Safety ceiling
-    let mut h = copy_bytes(&mut st.fmt_buf, 0, b"B");
-    h = push_u16_dec(&mut st.fmt_buf, h, band as u16, 1);
-    set_byte(&mut st.fmt_buf, h, b' ');
-    h = copy_bytes(&mut st.fmt_buf, h + 1, nth_packed_slice(BAND_NAMES, band));
-    api.draw_text(4, 16, subslice(&st.fmt_buf, 0, h), FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
+    // Top bar: Exact band frequency span + Power tier + Safety ceiling
+    let bname = nth_packed_slice(BAND_NAMES, band);
+    api.draw_text(4, 16, bname, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
     let mut pr = copy_bytes(&mut st.fmt_buf, 0, nth_packed_slice(PWR_NAMES, pwr));
-    pr = copy_bytes(&mut st.fmt_buf, pr, b" Max 175");
+    pr = copy_bytes(&mut st.fmt_buf, pr, b" /175");
     api.draw_text(124, 16, subslice(&st.fmt_buf, 0, pr), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
 
     // Graphical 3-point vertical bar chart (Lo / Mid / Hi freq across band)
@@ -69,7 +66,7 @@ fn render(api: &KrxApiTable, st: &mut CalibState) {
     }
 
     draw_key_badge(api, 2, 56, b"*", b"Pwr");
-    api.draw_text(64, 62, b"4/6:Band", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+    draw_key_badge(api, 40, 56, b"<>", b"Band");
     draw_key_badge_right(api, 126, 56, b"M", if st.editing != 0 { b"Done" } else { b"Edit" });
 }
 

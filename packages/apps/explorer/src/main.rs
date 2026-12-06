@@ -1,7 +1,8 @@
 //! KERN File Explorer (`/apps/explorer.krx`, P1 v2 Paged).
 //!
-//! Browse `/user`, `/pref`, `/sys`, `/apps`, `/ext`, `/log` with kinetic scrolling,
-//! file-type icons, FourCC/ASCII preview, `.krx` launching, and protected deletion.
+//! Full hierarchical KernFS browser starting at `/`: enter folders with `M`, go up
+//! with `EXIT`, inspect any file with a built-in scrollable Hex & Text/ASCII viewer,
+//! launch `.krx`/`.mod` packages, copy small files to `/user/`, and safely delete files.
 #![no_std]
 #![no_main]
 
@@ -9,9 +10,8 @@ mod shared;
 
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE,
-    KrxApiTable, KrxEvent, KrxStatusBar, MODAL_RESULT_CONFIRMED, Op, key, krx_entry,
-    nth_packed_slice, prop, sub,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_CONFIRMED,
+    MODAL_RESULT_SHEET_SELECTED, Op, key, krx_entry, prop, sub,
 };
 use shared::*;
 
@@ -27,16 +27,12 @@ fn call_block(api: &KrxApiTable, blk: usize, cmd: u32, st: *const State) {
     }
 }
 
-#[inline(never)]
-fn set_title(api: &KrxApiTable, s: &[u8]) {
-    let mut sb_buf = [0u8; 64];
-    set_byte(
-        &mut sb_buf,
-        0,
-        KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE,
-    );
-    let _ = copy_bytes(&mut sb_buf, 12, subslice(s, 0, s.len().min(16)));
-    unsafe { api.set_status_bar(&*(sb_buf.as_ptr() as *const KrxStatusBar)) };
+fn update_dir_title(api: &KrxApiTable, st: &State) {
+    if st.cur_dir_len == 0 {
+        set_title(api, b"Files /");
+    } else {
+        set_title(api, subslice(&st.cur_dir, 0, st.cur_dir_len as usize));
+    }
 }
 
 fn sync_scroll(api: &KrxApiTable, st: &mut State, anim: bool) {
@@ -75,6 +71,16 @@ fn step_list(api: &KrxApiTable, st: &mut State, dir: i8) {
     sync_scroll(api, st, true);
 }
 
+fn step_preview(api: &KrxApiTable, st: &mut State, dir: i8) {
+    let step: u32 = if st.preview_mode == 0 { 24 } else { 60 };
+    if dir < 0 {
+        st.preview_off = st.preview_off.saturating_sub(step);
+    } else if st.preview_off + step < st.detail_size {
+        st.preview_off += step;
+    }
+    call_block(api, 3, CMD_LOAD_DETAIL, st as *const State);
+}
+
 fn nav_dir(k: u8, flip: bool) -> i8 {
     if k == key::UP {
         if flip { 1 } else { -1 }
@@ -93,7 +99,32 @@ fn nav_dir(k: u8, flip: bool) -> i8 {
 fn scan_current_dir(api: &KrxApiTable, st: &mut State) {
     call_block(api, 0, CMD_SCAN_DIR, st as *const State);
     sync_scroll(api, st, false);
-    set_title(api, nth_packed_slice(DIRS, st.dir_idx));
+    update_dir_title(api, st);
+}
+
+#[inline(never)]
+fn enter_dir(api: &KrxApiTable, st: &mut State, name: &[u8]) {
+    let mut p = st.cur_dir_len as usize;
+    if p + 1 + name.len() <= st.cur_dir.len() {
+        set_byte(&mut st.cur_dir, p, b'/');
+        p = copy_bytes(&mut st.cur_dir, p + 1, name);
+        st.cur_dir_len = p as u8;
+        scan_current_dir(api, st);
+    }
+}
+
+#[inline(never)]
+fn go_up_dir(api: &KrxApiTable, st: &mut State) -> bool {
+    if st.cur_dir_len == 0 {
+        return false;
+    }
+    let mut i = (st.cur_dir_len as usize).saturating_sub(1);
+    while i > 0 && byte_at(&st.cur_dir, i) != b'/' {
+        i -= 1;
+    }
+    st.cur_dir_len = i as u8;
+    scan_current_dir(api, st);
+    true
 }
 
 #[inline(never)]
@@ -101,11 +132,52 @@ fn open_selected(api: &KrxApiTable, st: &mut State) {
     if st.count == 0 {
         return;
     }
-    call_block(api, 2, CMD_LOAD_DETAIL, st as *const State);
-    st.btn = 0;
+    let ent = unsafe { *st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
+    if ent.is_dir != 0 {
+        enter_dir(api, st, cstr(&ent.name));
+        return;
+    }
+    st.preview_off = 0;
+    st.preview_mode = 0;
+    call_block(api, 3, CMD_LOAD_DETAIL, st as *const State);
     st.view = 1;
-    let ent = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
     set_title(api, cstr(&ent.name));
+}
+
+#[inline(never)]
+fn handle_action_pick(api: &KrxApiTable, st: &mut State, pick: u8) {
+    let path = subslice(&st.cur_path, 0, st.cur_path_len as usize);
+    let is_app = ends_with_ci(path, b".krx") || ends_with_ci(path, b".mod");
+    match pick {
+        0 => {
+            if is_app {
+                if !api.launch_pkg(path) {
+                    api.show_toast(b"Launch failed", 1000);
+                }
+            } else {
+                open_selected(api, st);
+            }
+        }
+        1 => {
+            if is_app {
+                open_selected(api, st);
+            } else if !api.launch_pkg(b"/apps/hexview.krx") {
+                open_selected(api, st);
+            }
+        }
+        2 => {
+            call_block(api, 4, CMD_COPY_USER, st as *const State);
+        }
+        3 => {
+            call_block(api, 4, CMD_PROMPT_DEL, st as *const State);
+        }
+        4 => {
+            st.view = 0;
+            scan_current_dir(api, st);
+            api.show_toast(b"Folder refreshed", 800);
+        }
+        _ => {}
+    }
 }
 
 #[inline(never)]
@@ -143,17 +215,21 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         if st.view == 0 {
             step_list(api, st, dir);
         } else {
-            st.btn ^= 1;
+            step_preview(api, st, dir);
         }
         return 1;
     }
     if ev.kind == KRX_EV_MODAL {
+        if ev.key == MODAL_ACTIONS && ev.flags == MODAL_RESULT_SHEET_SELECTED {
+            handle_action_pick(api, st, ev.payload as u8);
+            return 1;
+        }
         if ev.key == MODAL_DEL && ev.flags == MODAL_RESULT_CONFIRMED {
             let path = subslice(&st.cur_path, 0, st.cur_path_len as usize);
-            let _ = api.remove_file(path);
+            let ok = api.remove_file(path);
             st.view = 0;
             scan_current_dir(api, st);
-            api.show_toast(b"Deleted", 900);
+            api.show_toast(if ok { b"File deleted" } else { b"Delete failed" }, 1000);
             return 1;
         }
         return 0;
@@ -170,23 +246,16 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         if k == key::EXIT {
             if st.view == 1 {
                 st.view = 0;
-                set_title(api, nth_packed_slice(DIRS, st.dir_idx));
+                update_dir_title(api, st);
+                return 1;
+            }
+            if go_up_dir(api, st) {
                 return 1;
             }
             return 0;
         }
+        let dir = nav_dir(k, api.prop_get(prop::NAV_LAYOUT) != 0);
         if st.view == 0 {
-            if k == key::STAR {
-                st.dir_idx = if st.dir_idx + 1 >= DIR_COUNT {
-                    0
-                } else {
-                    st.dir_idx + 1
-                };
-                scan_current_dir(api, st);
-                api.show_toast(nth_packed_slice(DIRS, st.dir_idx), 700);
-                return 1;
-            }
-            let dir = nav_dir(k, api.prop_get(prop::NAV_LAYOUT) != 0);
             if dir != 0 {
                 st.held_key = k.wrapping_add(1);
                 st.repeat_steps = 0;
@@ -194,38 +263,37 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 step_list(api, st, dir);
                 return 1;
             }
+            if k == key::STAR {
+                if st.cur_dir_len == 0 {
+                    scan_current_dir(api, st);
+                    api.show_toast(b"Folders rescanned", 800);
+                } else if st.count > 0 {
+                    let ent = unsafe { *st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
+                    if ent.is_dir != 0 {
+                        enter_dir(api, st, cstr(&ent.name));
+                    } else {
+                        call_block(api, 4, CMD_OPEN_SHEET, st as *const State);
+                    }
+                }
+                return 1;
+            }
             if k == key::MENU || k == key::KEY5 {
                 open_selected(api, st);
                 return 1;
             }
         } else {
-            if k == key::UP || k == key::DOWN || k == key::KEY4 || k == key::KEY6 {
-                st.btn ^= 1;
+            if dir != 0 {
+                step_preview(api, st, dir);
+                return 1;
+            }
+            if k == key::STAR {
+                st.preview_mode ^= 1;
+                st.preview_off = 0;
+                call_block(api, 3, CMD_LOAD_DETAIL, st as *const State);
                 return 1;
             }
             if k == key::MENU || k == key::KEY5 {
-                let path = subslice(&st.cur_path, 0, st.cur_path_len as usize);
-                if st.btn == 0 {
-                    if ends_with_ci(path, b".krx") || ends_with_ci(path, b".mod") {
-                        if !api.launch_pkg(path) {
-                            api.show_toast(b"Launch failed", 900);
-                        }
-                    } else if !api.launch_pkg(b"/apps/hexview.krx") {
-                        api.show_toast(b"HexView missing", 900);
-                    }
-                } else if st.dir_idx == 2 {
-                    api.show_toast(b"Protected /sys", 900);
-                } else {
-                    let ent = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
-                    api.show_confirm(
-                        MODAL_DEL,
-                        b"Delete File?",
-                        cstr(&ent.name),
-                        b"Hold",
-                        b"Cancel",
-                        1000,
-                    );
-                }
+                call_block(api, 4, CMD_OPEN_SHEET, st as *const State);
                 return 1;
             }
         }
@@ -258,9 +326,9 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     if op == KRX_OP_RENDER {
         api.clear();
         if st.view == 0 {
-            call_block(api, 0, CMD_RENDER_LIST, st as *const State);
+            call_block(api, 1, CMD_RENDER_LIST, st as *const State);
         } else {
-            call_block(api, 1, CMD_RENDER_DETAIL, st as *const State);
+            call_block(api, 2, CMD_RENDER_DETAIL, st as *const State);
         }
         return 1;
     }

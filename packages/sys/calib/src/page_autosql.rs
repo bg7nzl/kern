@@ -106,13 +106,22 @@ fn render(api: &KrxApiTable, st: &mut CalibState) {
         let close_r = byte_at(&st.raw, base + 16 + lvl) as u16;
         let open_n = byte_at(&st.raw, base + 32 + lvl) as u16;
         let open_g = byte_at(&st.raw, base + 80 + lvl) as u16;
-        draw_meter_row(api, &mut st.fmt_buf, 26, b"RSSI", st.rssi_raw, 260, open_r, close_r);
-        draw_meter_row(api, &mut st.fmt_buf, 35, b"Noise", st.noise as u16, 127, st.noise as u16, open_n);
-        draw_meter_row(api, &mut st.fmt_buf, 44, b"Glit", st.glitch as u16, 127, st.glitch as u16, open_g);
-        api.draw_text(4, 52, b"4/6:Trim  U/D:Level", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        // RSSI row shows open/close thresholds in real dBm (BK4829: raw/2 - 160)
+        api.draw_text(4, 26, b"RSSI", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        draw_bar(api, 26, 21, 52, 5, st.rssi_raw as u32, 260);
+        let o_dbm = (open_r >> 1) as i16 - 160 + st.ext.rssi_offset_db as i16;
+        let c_dbm = (close_r >> 1) as i16 - 160 + st.ext.rssi_offset_db as i16;
+        let mut p = push_signed_i16(&mut st.fmt_buf, 0, o_dbm);
+        set_byte(&mut st.fmt_buf, p, b'/');
+        p = push_signed_i16(&mut st.fmt_buf, p + 1, c_dbm);
+        api.draw_text(124, 26, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+
+        draw_meter_row(api, &mut st.fmt_buf, 36, b"Noise", st.noise as u16, 127, st.noise as u16, open_n);
+        draw_meter_row(api, &mut st.fmt_buf, 46, b"Glit", st.glitch as u16, 127, st.glitch as u16, open_g);
     }
 
     draw_key_badge(api, 2, 56, b"*", if is_uhf { b"VHF" } else { b"UHF" });
+    draw_key_badge(api, 39, 56, b"<>", b"Trim");
     draw_key_badge_right(api, 126, 56, b"M", b"Auto");
 }
 
