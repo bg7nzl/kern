@@ -53,13 +53,14 @@ pub(crate) struct NativeExecSlot {
     pub(crate) got_base: u32,
     pub(crate) pending_start_arg: u32,
     pub(crate) caps: CapabilitySet,
-    // ── Large arrays & sub-structs at tail ──────────────────────────────────
+    // ── Hot P1 paged window (kept ahead of cold arrays for Thumb-1 imm5 reach) ─
+    #[cfg(feature = "krx_paged")]
+    pub(crate) window: PagedWindowState,
+    // ── Cold arrays & sub-structs at tail ───────────────────────────────────
     pub(crate) l1_pages: [u16; kernfs::format::MAX_L1_ROOTS],
     #[cfg(feature = "krx_paged")]
     pub(crate) inline_bmap: [kernel::runtime::BlockEntry; INLINE_BMAP_CAP],
     pub(crate) pkg_path: utils::format::InlineStr<31>,
-    #[cfg(feature = "krx_paged")]
-    pub(crate) window: PagedWindowState,
     pub(crate) status_bar: kernel::proc::abi::KrxStatusBar,
 }
 
@@ -491,23 +492,21 @@ pub fn krx_page_fault(page_id: u16, func_offset: u16) -> usize {
     }
     let slot = slot_mut();
     let entry_fallback = slot.entry_point;
-    let Some(win) = slot.window_mut() else {
+    if !slot.is_loaded || !slot.is_paged {
         return entry_fallback;
-    };
+    }
 
-    let (slot_idx, loaded_size) = if let Some((s, sz, _)) = win.cache.probe_hit(page_id) {
-        (s, sz)
-    } else {
-        let Some((s, desc)) = fault_in_way(page_id, true) else {
-            return 0;
-        };
-        if (desc.flags & BLOCK_FLAG_HINT_NEXT) != 0
-            && let Some(next_id) = page_id.checked_add(1)
-        {
-            let _ = fault_in_way(next_id, false);
-        }
-        (s, desc.exec_size)
+    // `krx_paged_hit_fast` already checked all resident ways in 0-wait-state SRAM;
+    // any non-zero return here is a guaranteed miss (or invalid offset, rejected below).
+    let Some((slot_idx, desc)) = fault_in_way(page_id, true) else {
+        return 0;
     };
+    if (desc.flags & BLOCK_FLAG_HINT_NEXT) != 0
+        && let Some(next_id) = page_id.checked_add(1)
+    {
+        let _ = fault_in_way(next_id, false);
+    }
+    let loaded_size = desc.exec_size;
 
     if func_offset >= loaded_size {
         return 0;

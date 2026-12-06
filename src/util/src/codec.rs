@@ -157,30 +157,29 @@ pub fn lzss_decompress_inplace(
     if comp_end > buf.len() {
         return Err(());
     }
+    let ptr = buf.as_mut_ptr();
     let mut r = comp_off;
     let mut w = 0usize;
     while r < comp_end {
-        let mut flags = buf[r];
+        let mut flags = unsafe { *ptr.add(r) };
         r += 1;
         for _ in 0..8 {
             if r >= comp_end {
                 break;
             }
             if (flags & 1) == 0 {
-                if w >= r {
-                    if w > r {
-                        return Err(());
-                    }
+                if w > r {
+                    return Err(());
                 }
-                buf[w] = buf[r];
+                unsafe { *ptr.add(w) = *ptr.add(r) };
                 r += 1;
                 w += 1;
             } else {
                 if r + 2 > comp_end {
                     return Err(());
                 }
-                let lo = buf[r] as usize;
-                let hi_len = buf[r + 1] as usize;
+                let lo = unsafe { *ptr.add(r) } as usize;
+                let hi_len = unsafe { *ptr.add(r + 1) } as usize;
                 r += 2;
                 let dist = (lo | ((hi_len & 0xF0) << 4)) + 1;
                 let len = (hi_len & 0x0F) + 3;
@@ -188,7 +187,7 @@ pub fn lzss_decompress_inplace(
                     return Err(());
                 }
                 for _ in 0..len {
-                    buf[w] = buf[w - dist];
+                    unsafe { *ptr.add(w) = *ptr.add(w - dist) };
                     w += 1;
                 }
             }

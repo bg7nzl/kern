@@ -72,7 +72,7 @@ pub struct DmaChannel {
 impl DmaChannel {
     /// Acquire a DMA1 channel (`1..=7`) and ensure the DMA1 AHB clock is enabled.
     pub fn new(channel_idx: u8) -> Self {
-        assert!((1..=7).contains(&channel_idx));
+        debug_assert!((1..=7).contains(&channel_idx));
         crate::rcc::enable_dma1();
         Self { channel_idx }
     }

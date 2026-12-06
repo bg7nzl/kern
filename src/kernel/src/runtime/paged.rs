@@ -140,17 +140,19 @@ pub struct StreamedPageDesc {
 #[derive(Debug, Clone)]
 #[repr(C)]
 pub struct StreamedWindowCache<const MAX_SLOTS: usize = 8> {
-    pub code_flash_offset: u32,
-    pub code_total_size: u32,
-    pub block_map_flash_offset: u32,
+    // Hot 1/2-byte scalars at offset 0..14 for 1-insn Thumb-1 ldrb/ldrh #imm5.
+    pub active_slots: u8,
+    pub page_shift: u8,
     pub page_count: u16,
     pub cache_base_off: u16,
     pub rt_pin_mask: u16,
     pub access_clock: u16,
     pub fault_count: u16,
     pub hit_count: u16,
-    pub active_slots: u8,
-    pub page_shift: u8,
+    _pad0: u16,
+    pub code_flash_offset: u32,
+    pub code_total_size: u32,
+    pub block_map_flash_offset: u32,
     pub ways: [CacheWayMeta; MAX_SLOTS],
 }
 
@@ -174,6 +176,7 @@ impl<const MAX_SLOTS: usize> StreamedWindowCache<MAX_SLOTS> {
             hit_count: 0,
             active_slots: 4,
             page_shift: 9,
+            _pad0: 0,
             ways: [const { CacheWayMeta::empty() }; MAX_SLOTS],
         }
     }
