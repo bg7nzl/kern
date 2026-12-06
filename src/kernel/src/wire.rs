@@ -12,6 +12,7 @@ pub mod ops_control;
 pub mod ops_core;
 pub mod ops_data;
 pub mod ops_events;
+pub mod prop_router;
 pub mod session;
 
 pub use abi::Status;
@@ -23,4 +24,5 @@ pub use ops_control::*;
 pub use ops_core::*;
 pub use ops_data::*;
 pub use ops_events::*;
+pub use prop_router::*;
 pub use session::*;

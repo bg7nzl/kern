@@ -91,6 +91,56 @@ impl Canvas {
         self.mark_all_dirty();
     }
 
+    /// Clear only the content viewport below the 8 px status bar (pages `1..8`),
+    /// preserving page 0 so unchanged status bars avoid redundant redraws and SPI blits.
+    pub fn clear_content(&mut self) {
+        unsafe {
+            core::ptr::write_bytes(self.buffer[1].as_mut_ptr(), 0, LCD_WIDTH * 7);
+            #[cfg(feature = "grayscale")]
+            core::ptr::write_bytes(self.buffer_lo[1].as_mut_ptr(), 0, LCD_WIDTH * 7);
+        }
+        self.dirty |= 0xFE;
+        let mut p = 1usize;
+        while p < 8 {
+            self.dirty_x0[p] = 0;
+            self.dirty_x1[p] = (LCD_WIDTH - 1) as u8;
+            p += 1;
+        }
+    }
+
+    /// Compute the 32-bit dirty-tile mask (`8` pages × `4` 32-pixel horizontal tiles).
+    ///
+    /// Bit `(page * 4) + tile_col` (`0..32`) is set when that `32×8 px` tile was modified.
+    /// Zero extra SRAM cost — derived directly from `dirty`, `dirty_x0`, and `dirty_x1`.
+    pub fn dirty_tiles(&self) -> u32 {
+        let mut mask = 0u32;
+        let mut p = 0usize;
+        while p < 8 {
+            if (self.dirty & (1u8 << p)) != 0 {
+                let t0 = (self.dirty_x0[p] >> 5) as u32;
+                let t1 = (self.dirty_x1[p] >> 5).min(3) as u32;
+                let row_bits = ((1u32 << (t1 - t0 + 1)) - 1) << t0;
+                mask |= row_bits << (p * 4);
+            }
+            p += 1;
+        }
+        mask
+    }
+
+    #[inline(always)]
+    pub const fn color_from_semantic(c: kern_platform_traits::display::SemanticColor) -> Color {
+        use kern_platform_traits::display::SemanticColor as S;
+        match c {
+            S::Bg => Color::Clear,
+            S::Invert => Color::Invert,
+            #[cfg(feature = "grayscale")]
+            S::Muted => Color::LightGray,
+            #[cfg(not(feature = "grayscale"))]
+            S::Muted => Color::Fill,
+            S::Fg | S::Accent | S::Warn | S::Danger => Color::Fill,
+        }
+    }
+
     #[inline(always)]
     pub fn mark_all_dirty(&mut self) {
         self.dirty = 0xFF;

@@ -168,6 +168,82 @@ impl AuthBroker {
     }
 }
 
+/// Derive a 128-bit RigWire session root key from `/sys/device.key`, `passcode_salt`, and `mcu_uid`
+/// using domain-separated `Ascon-Hash256` (Overhaul Plan §6 S3).
+///
+/// Prevents any unprivileged app that reads public `MCU_UID` from reconstructing the RigWire key.
+pub fn derive_rigwire_root_key(
+    device_key: &[u8; 16],
+    passcode_salt: &[u8; 16],
+    mcu_uid: &[u8; 16],
+) -> [u8; 16] {
+    let mut input = [0u8; 64];
+    input[0..16].copy_from_slice(b"KERN-WIRE-KDF-V2");
+    input[16..32].copy_from_slice(device_key);
+    input[32..48].copy_from_slice(passcode_salt);
+    input[48..64].copy_from_slice(mcu_uid);
+    crypto::ascon::AsconHash256::hash16(&input)
+}
+
+/// Pre-computed per-invocation guest memory bounds captured once at `invoke_guest` (Overhaul Plan §6 S2/S5).
+///
+/// Strictly restricts guest pointer ranges to the actor's SRAM arena, its bounded stack window,
+/// and an optional pinned X1 XIP slot — banning arbitrary internal Flash (`0x0800_0000..`) reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4))]
+pub struct GuestMemoryBounds {
+    pub sram_start: usize,
+    pub sram_end: usize,
+    pub stack_floor: usize,
+    pub stack_top: usize,
+    pub xip_start: usize,
+    pub xip_end: usize,
+}
+
+impl GuestMemoryBounds {
+    #[inline(always)]
+    pub const fn new(
+        sram_start: usize,
+        sram_end: usize,
+        stack_floor: usize,
+        stack_top: usize,
+    ) -> Self {
+        Self {
+            sram_start,
+            sram_end,
+            stack_floor,
+            stack_top,
+            xip_start: 0,
+            xip_end: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn with_xip(mut self, xip_start: usize, xip_end: usize) -> Self {
+        self.xip_start = xip_start;
+        self.xip_end = xip_end;
+        self
+    }
+
+    /// Validate that `[ptr, ptr + len)` lies entirely within a single permitted region.
+    #[inline(always)]
+    pub const fn contains(&self, ptr: usize, len: usize, writable: bool) -> bool {
+        let Some(end) = ptr.checked_add(len) else {
+            return false;
+        };
+        if len == 0 {
+            return true;
+        }
+        let in_sram = ptr >= self.sram_start && end <= self.sram_end;
+        let in_stack = ptr >= self.stack_floor && end <= self.stack_top;
+        let in_xip = !writable
+            && self.xip_start < self.xip_end
+            && ptr >= self.xip_start
+            && end <= self.xip_end;
+        in_sram || in_stack || in_xip
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +313,34 @@ mod tests {
         );
         broker.record_success();
         assert_eq!(broker.lockout_remaining_sec(20), 0);
+    }
+
+    #[test]
+    fn rigwire_root_kdf_depends_on_device_key_salt_and_uid() {
+        let dev = [0x11; 16];
+        let salt = [0x22; 16];
+        let uid = [0x33; 16];
+        let k0 = derive_rigwire_root_key(&dev, &salt, &uid);
+        let k_dev = derive_rigwire_root_key(&[0x99; 16], &salt, &uid);
+        let k_salt = derive_rigwire_root_key(&dev, &[0x88; 16], &uid);
+        let k_uid = derive_rigwire_root_key(&dev, &salt, &[0x77; 16]);
+        assert_ne!(k0, k_dev);
+        assert_ne!(k0, k_salt);
+        assert_ne!(k0, k_uid);
+    }
+
+    #[test]
+    fn guest_memory_bounds_blocks_internal_flash_and_allows_xip_ro() {
+        let b = GuestMemoryBounds::new(0x2000_1000, 0x2000_2800, 0x2000_3800, 0x2000_4000);
+        // Actor SRAM and stack permitted for read/write
+        assert!(b.contains(0x2000_1000, 64, true));
+        assert!(b.contains(0x2000_3F00, 128, true));
+        // Blanket internal Flash (0x0800_0000..0x0802_0000) is DENIED
+        assert!(!b.contains(0x0800_2800, 16, false));
+        // Pinned X1 XIP slot permitted read-only, denied writable
+        let bx = b.with_xip(0x0801_4000, 0x0801_6000);
+        assert!(bx.contains(0x0801_4000, 256, false));
+        assert!(!bx.contains(0x0801_4000, 256, true));
+        assert!(!bx.contains(0x0800_2800, 16, false));
     }
 }

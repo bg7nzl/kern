@@ -2,6 +2,7 @@
 
 pub mod assets;
 pub mod canvas;
+pub mod cmd;
 pub mod draw;
 pub mod elements;
 pub mod text;

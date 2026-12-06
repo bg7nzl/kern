@@ -251,11 +251,16 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
         for block_id, source in enumerate(blocks, start=1 if "root" in m else 0):
             builder.add_block_file(block_id, build_unit(src_dir, out_dir, source, builder.page_size, stack_max))
     elif profile == pack_krx.PROFILE_P1_PAGED:
-        if len(builder.payload) > builder.page_size:
+        if len(builder.payload) > builder.page_size and not m.get("auto_page", False):
             fail(
-                f"{rel_name}: P1 root ({len(builder.payload)} B) exceeds page_size ({builder.page_size} B) without explicit `blocks`"
+                f"{rel_name}: paged root ({len(builder.payload)} B) exceeds page_size ({builder.page_size} B); "
+                "set `auto_page = true` for single-crate paging or declare explicit `blocks`"
             )
         builder.auto_page = True
+        if m.get("auto_page", False):
+            step = builder.page_size if builder.page_size in (512, 1024) else 1024
+            n_pages = (len(builder.payload) + step - 1) // step
+            print(f"  auto_page: {len(builder.payload)} B -> {n_pages} x {step} B demand pages")
     def hook_id(point: str) -> int:
         h = 2166136261
         for b in point.encode("utf-8"):

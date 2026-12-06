@@ -274,6 +274,142 @@ impl<const N: usize> GrantStore<N> {
     }
 }
 
+/// 8-byte ($2^3$) declarative binding from an intent or hook ID to a package inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4))]
+pub struct IntentBinding {
+    pub intent_id: u16,
+    pub pkg_ino: u16,
+    pub action_id: u16,
+    pub priority: u8,
+    pub flags: u8,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<IntentBinding>() == 8);
+    assert!(core::mem::align_of::<IntentBinding>() == 4);
+};
+
+impl IntentBinding {
+    pub const FLAG_FALLBACK: u8 = 1 << 0;
+
+    pub const fn empty() -> Self {
+        Self {
+            intent_id: 0,
+            pkg_ino: 0,
+            action_id: 0,
+            priority: 0,
+            flags: 0,
+        }
+    }
+}
+
+/// Zero-allocation declarative intent & hook router (`kernel::pkg`).
+///
+/// Resolves system intents (`os.home`, `os.radio`, `os.settings`, `os.view.<fourcc>`)
+/// and extension hooks (`hook.*`) directly to `(pkg_ino, action_id)` with zero
+/// hardcoded `/apps/*.krx` paths.
+pub struct IntentRouter<const N: usize = 24> {
+    bindings: [IntentBinding; N],
+    len: u8,
+}
+
+impl<const N: usize> Default for IntentRouter<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> IntentRouter<N> {
+    pub const fn new() -> Self {
+        Self {
+            bindings: [IntentBinding::empty(); N],
+            len: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[inline(always)]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Register or update a `(intent_id, pkg_ino)` binding.
+    pub fn register(&mut self, binding: IntentBinding) -> bool {
+        let mut i = 0usize;
+        while i < self.len as usize {
+            if self.bindings[i].intent_id == binding.intent_id
+                && self.bindings[i].pkg_ino == binding.pkg_ino
+            {
+                self.bindings[i] = binding;
+                return true;
+            }
+            i += 1;
+        }
+        if (self.len as usize) < N {
+            self.bindings[self.len as usize] = binding;
+            self.len += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Resolve the highest-priority binding for `intent_id`.
+    pub fn resolve(&self, intent_id: u16) -> Option<IntentBinding> {
+        let mut best: Option<IntentBinding> = None;
+        let mut i = 0usize;
+        while i < self.len as usize {
+            let b = self.bindings[i];
+            if b.intent_id == intent_id {
+                match best {
+                    None => best = Some(b),
+                    Some(cur) if b.priority > cur.priority => best = Some(b),
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        best
+    }
+
+    /// Collect all bindings matching a hook/intent ID into `out`, returning count written.
+    pub fn collect(&self, intent_id: u16, out: &mut [IntentBinding]) -> usize {
+        let mut n = 0usize;
+        let mut i = 0usize;
+        while i < self.len as usize && n < out.len() {
+            if self.bindings[i].intent_id == intent_id {
+                out[n] = self.bindings[i];
+                n += 1;
+            }
+            i += 1;
+        }
+        n
+    }
+
+    /// Remove all bindings owned by an uninstalled package inode.
+    pub fn unregister_ino(&mut self, pkg_ino: u16) {
+        let mut write = 0usize;
+        let mut read = 0usize;
+        while read < self.len as usize {
+            if self.bindings[read].pkg_ino != pkg_ino {
+                self.bindings[write] = self.bindings[read];
+                write += 1;
+            }
+            read += 1;
+        }
+        self.len = write as u8;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +461,34 @@ mod tests {
                 .effective_caps(0xABCD, declared, hw)
                 .contains(Cap::RadioTx)
         );
+    }
+
+    #[test]
+    fn intent_router_resolves_priority_and_unregisters_on_uninstall() {
+        let mut router = IntentRouter::<8>::new();
+        let rom_home = IntentBinding {
+            intent_id: abi::intent::OS_HOME,
+            pkg_ino: 0,
+            action_id: 0,
+            priority: 1,
+            flags: IntentBinding::FLAG_FALLBACK,
+        };
+        let user_home = IntentBinding {
+            intent_id: abi::intent::OS_HOME,
+            pkg_ino: 42,
+            action_id: 1,
+            priority: 10,
+            flags: 0,
+        };
+        assert!(router.register(rom_home));
+        assert!(router.register(user_home));
+        assert_eq!(router.resolve(abi::intent::OS_HOME).unwrap().pkg_ino, 42);
+
+        let mut list = [IntentBinding::empty(); 4];
+        assert_eq!(router.collect(abi::intent::OS_HOME, &mut list), 2);
+
+        // Uninstalling pkg_ino=42 cleanly falls back to ROM failsafe binding
+        router.unregister_ino(42);
+        assert_eq!(router.resolve(abi::intent::OS_HOME).unwrap().pkg_ino, 0);
     }
 }

@@ -57,6 +57,9 @@ jobs:
       - name: Run Kern Dock GUI headless selftest
         run: ./kern dock --selftest
 
+      - name: Run sdk/flashcore C99 verification suite
+        run: gcc -std=c99 -Wall -Wextra -Werror sdk/flashcore/flashcore.c sdk/flashcore/test_flashcore.c -o /tmp/test_flashcore && /tmp/test_flashcore && rm -f /tmp/test_flashcore
+
       - name: Verify architectural & chip-isolation invariants
         run: python3 tools/check_firmware_invariants.py
 

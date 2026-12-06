@@ -121,6 +121,18 @@ def check_p0_retired() -> list[str]:
             errs.append("verify_package() accepted a retired P0 (0x11) image")
         except ValueError:
             pass
+
+    # Verify single-crate auto_page partitioning emits valid BlockMap for multi-page payloads.
+    auto = pack_krx.KrxPackageBuilder("AutoPaged", pack_krx.CLASS_PAGED, pack_krx.PROFILE_P1_PAGED)
+    auto.page_size = 1024
+    auto.auto_page = True
+    auto.set_payload(b"\x70\x47" * 1300)  # 2,600 B -> 3 x 1024 B pages
+    auto_bytes = auto.build()
+    info = pack_krx.verify_package(auto_bytes)
+    if info["profile"] != pack_krx.PROFILE_P1_PAGED:
+        errs.append("auto_page package did not emit PROFILE_P1_PAGED")
+    if not any(sid == pack_krx.SEC_BLOCK_MAP and slen == 4 + 3 * 8 for sid, _, slen in info["sections"]):
+        errs.append(f"auto_page package missing 3-entry BlockMap: {info['sections']}")
     return errs
 
 

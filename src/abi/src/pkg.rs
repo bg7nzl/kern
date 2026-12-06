@@ -244,6 +244,34 @@ pub mod scope {
     }
 }
 
+/// Canonical 16-bit system intent identifiers (`hook_id("os.*")`) for declarative launch
+/// without hardcoded `/apps/*.krx` paths in the kernel or orchestrator.
+pub mod intent {
+    use super::hook_id;
+
+    pub const OS_HOME: u16 = hook_id(b"os.home");
+    pub const OS_RADIO: u16 = hook_id(b"os.radio");
+    pub const OS_SETTINGS: u16 = hook_id(b"os.settings");
+    pub const OS_TEXTINPUT: u16 = hook_id(b"os.textinput");
+    pub const OS_PKGMAN: u16 = hook_id(b"os.pkgman");
+    pub const OS_DFU: u16 = hook_id(b"os.dfu");
+    pub const OS_RECOVERY: u16 = hook_id(b"os.recovery");
+    pub const OS_PANIC: u16 = hook_id(b"os.panic");
+    pub const OS_CALIB: u16 = hook_id(b"os.calib");
+    pub const OS_VIEW_CHAN: u16 = hook_id(b"os.view.CHAN");
+    pub const OS_VIEW_HITS: u16 = hook_id(b"os.view.HITS");
+    pub const OS_VIEW_BIN: u16 = hook_id(b"os.view.BIN ");
+
+    /// Compute a typed file/table viewer intent ID for any 4-byte FourCC (`os.view.<fourcc>`).
+    #[inline(always)]
+    pub const fn for_fourcc(fourcc: [u8; 4]) -> u16 {
+        hook_id(&[
+            b'o', b's', b'.', b'v', b'i', b'e', b'w', b'.', fourcc[0], fourcc[1], fourcc[2],
+            fourcc[3],
+        ])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +296,13 @@ mod tests {
         assert_ne!(batt, sys);
         assert_ne!(batt, vfo);
         assert_ne!(sys, vfo);
+    }
+
+    #[test]
+    fn intent_ids_and_fourcc_geometry_are_valid() {
+        assert_eq!(intent::for_fourcc(*b"CHAN"), intent::OS_VIEW_CHAN);
+        assert_eq!(intent::for_fourcc(*b"HITS"), intent::OS_VIEW_HITS);
+        assert_ne!(intent::OS_HOME, intent::OS_RADIO);
+        assert_ne!(intent::OS_RADIO, intent::OS_SETTINGS);
     }
 }

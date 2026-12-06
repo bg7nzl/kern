@@ -115,6 +115,71 @@ pub trait BacklightOutput {
     fn set_output(&mut self, on: bool, rgb_mask: u8);
 }
 
+/// Display pixel format for display-agnostic layout and color mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PixelFormat {
+    Mono1 = 0,
+    Gray2 = 1,
+    Rgb565 = 2,
+}
+
+/// Logical semantic palette tokens resolved by each display backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SemanticColor {
+    Bg = 0,
+    Fg = 1,
+    Invert = 2,
+    Muted = 3,
+    Accent = 4,
+    Warn = 5,
+    Danger = 6,
+}
+
+/// Display-agnostic geometry and capability descriptor (`16 B` exact $2^4$).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4))]
+pub struct DisplayCaps {
+    pub width: u16,
+    pub height: u16,
+    pub tile_width: u16,
+    pub tile_height: u16,
+    pub safe_top: u8,
+    pub safe_bottom: u8,
+    pub safe_left: u8,
+    pub safe_right: u8,
+    pub format: PixelFormat,
+    pub flags: u8,
+    pub _reserved: [u8; 2],
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<DisplayCaps>() == 16);
+    assert!(core::mem::align_of::<DisplayCaps>() == 4);
+};
+
+impl DisplayCaps {
+    pub const FLAG_ASYNC_DMA: u8 = 1 << 0;
+    pub const FLAG_HAS_BACKLIGHT_PWM: u8 = 1 << 1;
+    pub const FLAG_HAS_RGB_BACKLIGHT: u8 = 1 << 2;
+
+    /// Canonical 128×64 monochrome ST7565 descriptor (`8×4` `32×8 px` tiles).
+    pub const MONO_128X64: Self = Self {
+        width: 128,
+        height: 64,
+        tile_width: 32,
+        tile_height: 8,
+        safe_top: 8,
+        safe_bottom: 0,
+        safe_left: 0,
+        safe_right: 0,
+        format: PixelFormat::Mono1,
+        flags: Self::FLAG_ASYNC_DMA | Self::FLAG_HAS_BACKLIGHT_PWM,
+        _reserved: [0; 2],
+    };
+}
+
 /// 4-wire SPI + CS + DC/A0 + Delay bus for command/data LCD controllers (ST7565, ST7735, etc.).
 pub trait CommandDisplayBus: crate::spi::SpiDevice + crate::time::Delay {
     fn cs_low(&mut self);
