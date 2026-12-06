@@ -154,6 +154,8 @@ fn engage(hw: &mut SystemHardware, enable: bool, wake_panel: bool) {
         );
         if wake_panel {
             hw.lcd.exit_sleep();
+            hw.lcd.turn_on();
+            crate::system_canvas().mark_all_dirty();
             hw.backlight.wake();
             HEADLESS_WAKE_RENDER.store(true, Ordering::Release);
         }

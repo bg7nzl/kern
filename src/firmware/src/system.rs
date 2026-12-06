@@ -135,7 +135,9 @@ fn should_keep_awake_on_keypad(
 fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
     hw.key_scanner.scan_with_dt(dt);
     let admit = admits_physical_input();
-    let release_guard = admit && headless::waiting_escape_release(hw.key_scanner.is_any_key_down());
+    let raw_mask = hw.key_scanner.poll_raw_mask();
+    let release_guard =
+        admit && headless::waiting_escape_release(raw_mask != 0 || hw.key_scanner.is_any_key_down());
     let mut had_event = false;
     while let Some((code, state)) = hw.key_scanner.pop_event() {
         // Headless: the matrix keeps being scanned (debounce state stays coherent) but no
@@ -147,8 +149,11 @@ fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
         enqueue_event(Event::Key { code, state });
     }
     if !admit {
-        let escape_held = hw.key_scanner.is_key_down(kernel::event::KeyCode::Menu)
-            && hw.key_scanner.is_key_down(kernel::event::KeyCode::Exit);
+        let combo = drivers::keyboard::key_to_bit(kernel::event::KeyCode::Menu)
+            | drivers::keyboard::key_to_bit(kernel::event::KeyCode::Exit);
+        let escape_held = (raw_mask & combo) == combo
+            || (hw.key_scanner.is_key_down(kernel::event::KeyCode::Menu)
+                && hw.key_scanner.is_key_down(kernel::event::KeyCode::Exit));
         if headless::poll_physical_escape(dt, escape_held) {
             set_headless(hw, false);
             crate::radio_state().tone_seq.enqueue(
@@ -195,12 +200,18 @@ fn drain_events_and_render(
     is_ui_live: bool,
     dirty_render: &mut bool,
     dimmed_dirty: &mut bool,
+    krx_animating: &mut bool,
 ) -> bool {
     while let Some(ev) = dequeue_event() {
         let had_lock = hw.orchestrator.is_lock_overlay_active();
         let consumed = hw.dispatch_event_and_actions(&ev);
         if had_lock || hw.orchestrator.is_lock_overlay_active() {
             *dimmed_dirty = true;
+        }
+        if matches!(ev, Event::Tick) {
+            *krx_animating = consumed;
+        } else if matches!(ev, Event::Key { .. } | Event::Encoder(_)) {
+            *krx_animating = true;
         }
         if !matches!(ev, Event::Tick) || consumed || is_anim {
             *dirty_render = true;
@@ -246,6 +257,7 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
     let mut last_radio_tick = t0;
     let mut dirty_render = false;
     let mut dimmed_dirty = false;
+    let mut krx_animating = false;
     let mut crash_loop_cleared = false;
     let mut low_batt_warning_timer = 0u8;
 
@@ -288,7 +300,7 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         let (is_ui_live, is_anim) = ui_cadence(
             is_headless(),
             is_display_awake,
-            hw.orchestrator.is_animating(),
+            hw.orchestrator.is_animating() || krx_animating,
             hw.orchestrator.is_lock_overlay_animating(),
         );
 
@@ -354,6 +366,7 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
             is_ui_live,
             &mut dirty_render,
             &mut dimmed_dirty,
+            &mut krx_animating,
         );
         #[cfg(feature = "grayscale")]
         if rendered {
