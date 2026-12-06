@@ -28,3 +28,46 @@ pub trait VoiceAdcBackend {
     /// Non-blocking abort probe (e.g. keypad press during capture batch).
     fn should_abort(&self) -> bool;
 }
+
+/// Baseband / audio sample encoding (Audit §2 & Blueprint Rev 2 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SampleEncoding {
+    Pcm16Mono = 0,
+    Iq16 = 1,
+}
+
+/// Stream format descriptor for DMA-backed audio or IQ capture/playback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct SampleFormat {
+    pub rate_hz: u32,
+    pub block_samples: u16,
+    pub encoding: SampleEncoding,
+    pub _reserved: u8,
+}
+
+/// Timestamped DMA ring-buffer stream event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleEvent {
+    HalfReady { timestamp_us: u32 },
+    FullReady { timestamp_us: u32 },
+    Overrun { dropped_blocks: u16 },
+}
+
+/// Typed audio/baseband streaming error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SampleError {
+    Busy = 1,
+    UnsupportedRate = 2,
+    DmaFault = 3,
+}
+
+/// Timestamped, DMA-friendly baseband/audio stream contract.
+pub trait SampleStream {
+    fn format(&self) -> SampleFormat;
+    fn start(&mut self) -> Result<(), SampleError>;
+    fn poll_event(&mut self) -> Result<Option<SampleEvent>, SampleError>;
+    fn stop(&mut self);
+}

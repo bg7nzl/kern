@@ -306,6 +306,109 @@ impl TxPowerGovernor {
     }
 }
 
+/// Transmission payload family bound to an active `TxPermit` (Blueprint Rev 2 §C).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TxPayloadKind {
+    Voice = 0,
+    Tone1750 = 1,
+    FskPacket = 2,
+    SymbolStream = 3,
+    BasebandDac = 4,
+}
+
+/// Short-lived, auditable TX authorization permit issued by `TxGate` (Blueprint Rev 2 §C).
+///
+/// Binds every emission (PTT, VOX, FSK, `rf_bulk::SYMBOLS`, RigWire) to a validated
+/// frequency, power ceiling, payload kind, and hard deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TxPermit {
+    pub actor: Actor,
+    pub freq_hz: u32,
+    pub issued_ms: u32,
+    pub max_duration_ms: u32,
+    pub power_cap: u8,
+    pub payload: TxPayloadKind,
+}
+
+impl TxPermit {
+    /// Maximum aggregate duration (ms) permitted for a single `rf_bulk::SYMBOLS` burst.
+    pub const MAX_SYMBOL_BURST_MS: u32 = 2_000;
+    /// Maximum symbol count per burst call.
+    pub const MAX_SYMBOLS_PER_BURST: usize = 256;
+
+    /// Returns `true` if `now_ms` has passed this permit's hard deadline (wrap-safe).
+    #[inline(always)]
+    pub const fn is_expired(&self, now_ms: u32) -> bool {
+        now_ms.wrapping_sub(self.issued_ms) >= self.max_duration_ms
+    }
+
+    /// Validate a bounded symbol-stream burst against this permit's payload kind and deadline.
+    pub const fn admits_symbol_burst(&self, count: usize, total_us: u32, now_ms: u32) -> bool {
+        if !matches!(self.payload, TxPayloadKind::SymbolStream) {
+            return false;
+        }
+        if count == 0 || count > Self::MAX_SYMBOLS_PER_BURST || self.is_expired(now_ms) {
+            return false;
+        }
+        let burst_ms = total_us.div_ceil(1000);
+        if burst_ms > Self::MAX_SYMBOL_BURST_MS {
+            return false;
+        }
+        let elapsed_ms = now_ms.wrapping_sub(self.issued_ms);
+        elapsed_ms.saturating_add(burst_ms) <= self.max_duration_ms
+    }
+}
+
+/// Monotonic PVD brownout quench latch (Blueprint Rev 2 §C).
+///
+/// Unlike a read-and-clear flag (which any intermediate `radio_env()` call could drop),
+/// `PvdQuenchLatch` stays latched until radio-state reconciliation explicitly acknowledges
+/// hardware TX-off convergence.
+#[derive(Debug, Default)]
+pub struct PvdQuenchLatch {
+    epoch: core::sync::atomic::AtomicU32,
+    acked_epoch: core::sync::atomic::AtomicU32,
+}
+
+impl PvdQuenchLatch {
+    pub const fn new() -> Self {
+        Self {
+            epoch: core::sync::atomic::AtomicU32::new(0),
+            acked_epoch: core::sync::atomic::AtomicU32::new(0),
+        }
+    }
+
+    /// Called from the PVD brownout ISR (idempotent, wait-free, monotonic).
+    #[inline(always)]
+    pub fn latch_from_isr(&self) {
+        use core::sync::atomic::Ordering;
+        let cur = self.epoch.load(Ordering::Relaxed);
+        self.epoch.store(cur.wrapping_add(1), Ordering::Release);
+    }
+
+    /// Snapshot current quench state without clearing it.
+    #[inline(always)]
+    pub fn is_latched(&self) -> bool {
+        use core::sync::atomic::Ordering;
+        self.epoch.load(Ordering::Acquire) != self.acked_epoch.load(Ordering::Acquire)
+    }
+
+    /// Snapshot the current latch epoch before reconciling hardware TX-off.
+    #[inline(always)]
+    pub fn snapshot_epoch(&self) -> u32 {
+        self.epoch.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Acknowledge only up to `reconciled_epoch` — if a second PVD IRQ fired during
+    /// reconciliation, `is_latched()` remains `true`!
+    #[inline(always)]
+    pub fn acknowledge_after_reconcile(&self, reconciled_epoch: u32) {
+        self.acked_epoch
+            .store(reconciled_epoch, core::sync::atomic::Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +446,46 @@ mod tests {
         assert_eq!(gov.evaluate(&env, 1), (1, false));
         env.vdda_mv = 2900;
         assert_eq!(gov.evaluate(&env, 2), (0, true));
+    }
+
+    #[test]
+    fn tx_permit_bounds_symbol_bursts_and_expiry() {
+        let permit = TxPermit {
+            actor: Actor::Proc(1),
+            freq_hz: 144_800_000,
+            issued_ms: 1_000,
+            max_duration_ms: 1_500,
+            power_cap: 1,
+            payload: TxPayloadKind::SymbolStream,
+        };
+        assert!(permit.admits_symbol_burst(64, 500_000, 1_100));
+        // Exceeds remaining permit duration (elapsed 1000ms + burst 800ms > 1500ms)
+        assert!(!permit.admits_symbol_burst(64, 800_000, 2_000));
+        // Exceeds symbol count cap
+        assert!(!permit.admits_symbol_burst(300, 100_000, 1_100));
+        // Expired permit
+        assert!(permit.is_expired(2_500));
+        assert!(!permit.admits_symbol_burst(10, 10_000, 2_500));
+    }
+
+    #[test]
+    fn pvd_quench_latch_preserves_concurrent_isr_during_reconcile() {
+        let latch = PvdQuenchLatch::new();
+        assert!(!latch.is_latched());
+        latch.latch_from_isr();
+        assert!(latch.is_latched());
+        // Reading never clears
+        assert!(latch.is_latched());
+
+        let ep = latch.snapshot_epoch();
+        // A second brownout IRQ fires mid-reconciliation!
+        latch.latch_from_isr();
+        latch.acknowledge_after_reconcile(ep);
+        // Must STILL be latched because epoch advanced past `ep`
+        assert!(latch.is_latched());
+
+        let ep2 = latch.snapshot_epoch();
+        latch.acknowledge_after_reconcile(ep2);
+        assert!(!latch.is_latched());
     }
 }
